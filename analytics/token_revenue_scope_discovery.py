@@ -5,6 +5,7 @@ It enumerates the source ledger for a bounded period and resolves provider task
 metadata from the isolated analytics evidence store. No writes or API calls.
 """
 from datetime import datetime
+from uuid import NAMESPACE_URL, uuid5
 
 from analytics.token_revenue_reconciliation import _GENERATION_REFUND_REASONS
 
@@ -63,14 +64,48 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
                 # report the alias explicitly and refuse completeness.
                 cursor.execute(
                     """
-                    SELECT id, telegram_user_id
-                      FROM public.workspace_accounts
-                     WHERE id = ANY(%s::bigint[])
-                        OR telegram_user_id = ANY(%s::bigint[])
+                    SELECT account.id, account.telegram_user_id,
+                           EXISTS (
+                               SELECT 1 FROM public.workspace_accounts other
+                                WHERE other.id <> account.id
+                                  AND (other.id = account.telegram_user_id
+                                       OR other.telegram_user_id = account.telegram_user_id)
+                           ) AS alias_is_ambiguous,
+                           EXISTS (
+                               SELECT 1 FROM public.bot_user_balance balance
+                                WHERE balance.telegram_user_id = account.telegram_user_id
+                                  AND balance.balance_tokens IS DISTINCT FROM 0
+                           ) AS alias_has_nonzero_balance
+                      FROM public.workspace_accounts account
+                     WHERE (account.id = ANY(%s::bigint[])
+                            OR account.telegram_user_id = ANY(%s::bigint[]))
+                       AND account.telegram_user_id IS NOT NULL
+                       AND account.telegram_user_id > 0
+                       AND account.telegram_user_id <> account.id
                     """,
                     (sorted(period_owners), sorted(period_owners)),
                 )
                 linked_accounts = cursor.fetchall()
+                linked_history_ids = set()
+                for account_id, telegram_id, ambiguous, has_balance in linked_accounts:
+                    if (type(account_id) is int and account_id > 0
+                            and type(telegram_id) is int and telegram_id > 0
+                            and account_id != telegram_id
+                            and not ambiguous and not has_balance):
+                        linked_history_ids.update((account_id, telegram_id))
+                linked_history_ids.difference_update(period_owners)
+                if linked_history_ids:
+                    cursor.execute(
+                        """
+                        SELECT id::text, telegram_user_id, delta_tokens, reason,
+                               ref_id::text, meta, created_at
+                          FROM public.bot_balance_ledger
+                         WHERE telegram_user_id = ANY(%s::bigint[])
+                         ORDER BY created_at, id
+                        """,
+                        (sorted(linked_history_ids),),
+                    )
+                    rows.extend(cursor.fetchall())
             else:
                 rows = []
                 linked_accounts = []
@@ -90,7 +125,9 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
     if len(period_ids) != len(set(period_ids)):
         blockers.append({"reason": "duplicate_ledger_id_in_reporting_period"})
     linked_workspace_aliases = []
-    for account_id, telegram_id in linked_accounts:
+    eligible_alias_ids = set()
+    transfer_accounts = {}
+    for account_id, telegram_id, ambiguous, has_balance in linked_accounts:
         if (type(account_id) is not int or account_id <= 0
                 or type(telegram_id) is not int or telegram_id <= 0):
             blockers.append({"reason": "invalid_workspace_account_identity_mapping"})
@@ -100,11 +137,23 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
                 "account_id": account_id,
                 "telegram_user_id": telegram_id,
             })
-            blockers.append({
-                "account_id": account_id,
-                "telegram_user_id": telegram_id,
-                "reason": "linked_workspace_alias_history_not_enumerated",
-            })
+            if ambiguous:
+                blockers.append({
+                    "account_id": account_id,
+                    "telegram_user_id": telegram_id,
+                    "reason": "linked_workspace_alias_is_ambiguous",
+                })
+            elif has_balance:
+                blockers.append({
+                    "account_id": account_id,
+                    "telegram_user_id": telegram_id,
+                    "reason": "linked_workspace_alias_has_nonzero_balance",
+                })
+            else:
+                eligible_alias_ids.add(telegram_id)
+                # billing_db.merge_user_balance_records uses this reference for the transfer.
+                transfer_ref = str(uuid5(NAMESPACE_URL, f"astrabot:balance-merge:{telegram_id}->{account_id}"))
+                transfer_accounts[transfer_ref] = (telegram_id, account_id)
     linked_workspace_aliases.sort(
         key=lambda item: (item["account_id"], item["telegram_user_id"])
     )
@@ -188,6 +237,15 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
         else:
             blockers.append({"ledger_id": ledger_id, "reason": "unclassified_token_debit"})
 
+    for alias_id in sorted(eligible_alias_ids):
+        alias_event_count = sum(1 for row in rows if row[1] == alias_id)
+        if alias_event_count:
+            blockers.append({
+                "telegram_user_id": alias_id,
+                "alias_history_event_count": alias_event_count,
+                "reason": "linked_workspace_alias_history_requires_canonical_fifo_replay",
+            })
+
     for refund in refund_rows:
         expected_charge_reason = refund_reason_to_charge_reason.get(refund["refund_reason"])
         if (not refund["charge_ref"] or
@@ -270,6 +328,16 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
         "billing_owner_count": len(owners),
         "linked_workspace_alias_count": len(linked_workspace_aliases),
         "linked_workspace_aliases": linked_workspace_aliases,
+        "linked_workspace_alias_history_enumerated_count": sum(
+            1 for item in linked_workspace_aliases
+            if not any(blocker.get("account_id") == item["account_id"]
+                       and blocker.get("telegram_user_id") == item["telegram_user_id"]
+                       for blocker in blockers)
+        ),
+        "linked_workspace_alias_history_event_count": sum(
+            1 for row in rows if row[1] in eligible_alias_ids
+        ),
+        "linked_balance_transfer_evidence": _observe_balance_transfers(rows, transfer_accounts),
         "payment_ids": sorted(payment_ids),
         "generation_entries": sorted(generations, key=lambda row: row["charge_ref"]),
         "discovered_generation_charge_count": len(charge_refs),
@@ -280,11 +348,42 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
         "note": (
             "Discovery starts from owners active in the requested period and "
             "enumerates their full available ledger history for FIFO inputs. "
-            "It does not prove completeness of linked workspace aliases, source "
-            "manifest authenticity or external provider exports; all blockers "
+            "It includes eligible zero-balance Telegram alias histories, but does not "
+            "prove source manifest authenticity or external provider exports; all blockers "
             "must be resolved separately."
         ),
     }
+
+
+def _observe_balance_transfers(rows, transfer_accounts):
+    """Describe visible entries for each expected transfer reference."""
+    entries_by_ref = {ref: [] for ref in transfer_accounts}
+    for ledger_id, owner_id, delta, _, ref, _, _ in rows:
+        if ref in entries_by_ref:
+            entries_by_ref[ref].append((ledger_id, owner_id, delta))
+
+    evidence = []
+    for ref, (telegram_id, account_id) in sorted(transfer_accounts.items()):
+        entries = entries_by_ref[ref]
+        delta_by_owner = {owner_id: delta for _, owner_id, delta in entries}
+        debit = delta_by_owner.get(telegram_id)
+        credit = delta_by_owner.get(account_id)
+        ledger_ids = sorted(ledger_id for ledger_id, _, _ in entries)
+        status = "no_entries"
+        if entries:
+            status = "inconsistent_entries"
+            if (len(entries) == 2 and len(set(ledger_ids)) == 2
+                    and type(debit) is int and debit < 0
+                    and type(credit) is int and credit == -debit):
+                status = "observed_pair"
+        evidence.append({
+            "telegram_user_id": telegram_id,
+            "account_id": account_id,
+            "ref_id": ref,
+            "ledger_ids": ledger_ids,
+            "status": status,
+        })
+    return evidence
 
 
 def _aware_timestamp(value, field):

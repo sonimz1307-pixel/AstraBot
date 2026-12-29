@@ -117,7 +117,8 @@ def ensure_partner_profile(user_id: int) -> Dict[str, Any]:
 
     row = _select_one("partner_profiles", user_id=uid)
     if row:
-        _ensure_partner_balance(uid)
+        if partner_rewards_mode() == "rub":
+            _ensure_partner_balance(uid)
         return row
 
     for _ in range(12):
@@ -134,12 +135,14 @@ def ensure_partner_profile(user_id: int) -> Dict[str, Any]:
             ).execute()
             row = (getattr(res, "data", None) or [None])[0] or _select_one("partner_profiles", user_id=uid)
             if row:
-                _ensure_partner_balance(uid)
+                if partner_rewards_mode() == "rub":
+                    _ensure_partner_balance(uid)
                 return row
         except Exception:
             existing = _select_one("partner_profiles", user_id=uid)
             if existing:
-                _ensure_partner_balance(uid)
+                if partner_rewards_mode() == "rub":
+                    _ensure_partner_balance(uid)
                 return existing
             continue
 
@@ -253,6 +256,13 @@ def apply_topup_event(
     if float(payment_amount_rub or 0) <= 0:
         return {"ok": False, "reason": "bad_payment_amount"}
 
+    # The legacy RPC creates RUB commissions and mutates cash balances.
+    # Never route a top-up through it once token rewards or review mode is
+    # selected; token-mode delivery must use the separately verified flow.
+    mode = partner_rewards_mode()
+    if mode != "rub":
+        return {"ok": False, "reason": f"partner_rewards_mode_{mode}_requires_verified_settlement"}
+
     res = sb.rpc(
         "partner_apply_topup_commission_guarded",
         {
@@ -265,9 +275,12 @@ def apply_topup_event(
         },
     ).execute()
     data = getattr(res, "data", None)
-    if isinstance(data, dict):
+    # A missing/non-object RPC payload is not an acknowledgement. Treating it
+    # as success would let payment recovery clear its outbox without a durable
+    # partner commission (or an explicit no-referral skip).
+    if isinstance(data, dict) and isinstance(data.get("ok"), bool):
         return data
-    return {"ok": True, "data": data}
+    return {"ok": False, "reason": "invalid_partner_rpc_response"}
 
 
 def _count(table: str, **filters: Any) -> int:
@@ -279,11 +292,31 @@ def _count(table: str, **filters: Any) -> int:
     return int(getattr(res, "count", None) or 0)
 
 
+def partner_token_summary(db, channel: str, identity: int) -> Dict[str, Any]:
+    pending = {"status": "review"}
+    if channel not in ("workspace", "telegram") or type(identity) is not int or identity <= 0:
+        return pending
+    try:
+        row = db.rpc("nabex_partner_reward_summary", {
+            "p_channel": channel, "p_identity": identity,
+        }).execute().data
+    except Exception:
+        return pending
+    if not isinstance(row, dict) or row.get("status") != "ready":
+        return pending
+    earned, credited, carry = (row.get(k) for k in ("earned_tokens", "credited_tokens", "carry_tenths"))
+    if (any(type(n) is not int for n in (earned, credited, carry))
+            or not 0 <= credited == earned <= 9007199254740991 or not 0 <= carry < 10):
+        return pending
+    return {"status": "ready", "earned_tokens": earned,
+            "credited_tokens": credited, "carry_tenths": carry}
+
+
 def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
     sb = _require_supabase()
     uid = int(user_id)
     profile = ensure_partner_profile(uid)
-    balance = _ensure_partner_balance(uid)
+    mode = partner_rewards_mode()
 
     total_referrals = _count("partner_referrals", partner_user_id=uid)
     paid_res = (
@@ -295,6 +328,14 @@ def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
     )
     paid_referrals = int(getattr(paid_res, "count", None) or 0)
 
+    if mode != "rub":
+        summary = partner_token_summary(sb, "workspace", uid) if mode == "tokens" else {"status": "review"}
+        return {
+            "ok": True, "mode": mode, "status": summary.pop("status"),
+            "profile": _public_profile(profile),
+            "stats": {"total_referrals": total_referrals, "paid_referrals": paid_referrals, **summary},
+        }
+    balance = _ensure_partner_balance(uid)
     referrals_rows = (
         sb.table("partner_referrals")
         .select("id,referred_user_id,source,first_paid_at,created_at")
@@ -313,7 +354,7 @@ def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
     )
     payout_rows = (
         sb.table("partner_payouts")
-        .select("id,amount_rub,card_last4,card_holder_name,comment,status,admin_note,created_at,updated_at,paid_at,rejected_at")
+        .select("id,amount_rub,card_last4,status,created_at,paid_at,rejected_at")
         .eq("partner_user_id", uid)
         .order("created_at", desc=True)
         .limit(30)
@@ -356,11 +397,8 @@ def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
             {
                 "id": row.get("id"),
                 "amount_rub": _money(row.get("amount_rub")),
-                "card_last4": row.get("card_last4"),
-                "card_holder_name": row.get("card_holder_name"),
-                "comment": row.get("comment"),
+                "card_last4": _payout_last4(row),
                 "status": row.get("status"),
-                "admin_note": row.get("admin_note"),
                 "created_at": row.get("created_at"),
                 "paid_at": row.get("paid_at"),
                 "rejected_at": row.get("rejected_at"),
@@ -369,6 +407,7 @@ def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
 
     return {
         "ok": True,
+        "mode": "rub",
         "profile": _public_profile(profile),
         "stats": {
             "total_referrals": total_referrals,
@@ -385,6 +424,11 @@ def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
     }
 
 
+def partner_rewards_mode() -> str:
+    mode = os.getenv("PARTNER_REWARDS_MODE", "rub").strip().lower()
+    return mode if mode in ("rub", "tokens") else "review"
+
+
 def create_partner_payout(
     *,
     partner_user_id: int,
@@ -394,6 +438,8 @@ def create_partner_payout(
     comment: str = "",
     idempotency_key: str = "",
 ) -> Dict[str, Any]:
+    if partner_rewards_mode() != "rub":
+        raise PartnerProgramError("Вывод на карту отключён. Откройте раздел партнёрской программы.")
     sb = _require_supabase()
     amount = _money(amount_rub)
     if amount < PARTNER_MIN_PAYOUT_RUB:
@@ -418,9 +464,9 @@ def create_partner_payout(
         res = sb.rpc(rpc_name, params).execute()
     except Exception as exc:
         message = str(exc)
-        if idem_key and ("partner_create_payout_idempotent" in message or "PGRST202" in message):
+        if idem_key and "PGRST202" in message:
             raise PartnerProgramError(
-                "Защита от повторной выплаты ещё не активирована. Сначала выполни SQL из Telegram payout patch."
+                "Отправка заявок временно недоступна. Обратитесь в поддержку."
             ) from exc
         raise
 
@@ -432,12 +478,28 @@ def create_partner_payout(
         # one-row list shape too, because versions/configurations can differ.
         if isinstance(rpc_data, list) and len(rpc_data) == 1 and isinstance(rpc_data[0], dict):
             rpc_data = rpc_data[0]
-        if not isinstance(rpc_data, dict):
-            raise PartnerProgramError("Некорректный ответ сервера выплаты. Повтори запрос с тем же ключом.")
+        if (not isinstance(rpc_data, dict) or type(rpc_data.get("created")) is not bool
+                or rpc_data.get("ok", True) is not True):
+            raise RuntimeError("Статус заявки не подтверждён.")
         payout_id = rpc_data.get("payout_id")
-        created_new = bool(rpc_data.get("created", False))
+        created_new = rpc_data["created"]
 
-    row = _select_one("partner_payouts", id=str(payout_id)) if payout_id else None
+    # A committed payout can outlive a failed read-back. Never retry the write
+    # or report a rejection when confirmation is incomplete.
+    try:
+        payout_id = _safe_uuid(payout_id)
+        row = _select_one("partner_payouts", id=payout_id, partner_user_id=int(partner_user_id))
+        if (not isinstance(row, dict) or _safe_uuid(row.get("id")) != payout_id
+                or str(row.get("partner_user_id")) != str(int(partner_user_id))
+                or _money(row.get("amount_rub")) != amount
+                or (row.get("status") not in ("pending", "processing", "paid")
+                    and not (idem_key and not created_new and row.get("status") in
+                             ("rejected", "cancelled", "canceled")))
+                or (row.get("card_last4") and str(row["card_last4"]) != _clean_card_number(card_number)[-4:])
+                or (row.get("card_number") and _clean_card_number(row["card_number"]) != _clean_card_number(card_number))):
+            raise ValueError("unconfirmed payout")
+    except Exception:
+        raise RuntimeError("Статус заявки не подтверждён. Проверьте историю выплат.") from None
     return {
         "ok": True,
         "payout_id": str(payout_id),
@@ -451,16 +513,22 @@ def _clean_card_number(card_number: Any) -> str:
     return re.sub(r"\D", "", str(card_number or ""))
 
 
+def _payout_last4(row):
+    digits = str(row.get("card_last4") or "")
+    return digits if re.fullmatch(r"[0-9]{4}", digits) else ""
+
+
 def serialize_payout(row: Optional[Dict[str, Any]], *, include_sensitive: bool = False) -> Optional[Dict[str, Any]]:
     if not row:
         return None
     card_number = _clean_card_number(row.get("card_number"))
+    last4 = _payout_last4(row)
     item = {
         "id": row.get("id"),
         "partner_user_id": _int(row.get("partner_user_id")),
         "amount_rub": _money(row.get("amount_rub")),
-        "card_mask": mask_card(card_number) or (f"**** {row.get('card_last4')}" if row.get("card_last4") else ""),
-        "card_last4": row.get("card_last4"),
+        "card_mask": mask_card(card_number) or (f"**** {last4}" if last4 else ""),
+        "card_last4": last4,
         "card_holder_name": row.get("card_holder_name"),
         "comment": row.get("comment"),
         "status": row.get("status"),
@@ -482,18 +550,26 @@ def get_partner_payout_by_id(payout_id: str, *, include_sensitive: bool = False)
     return serialize_payout(row, include_sensitive=include_sensitive) if row else None
 
 
+def admin_payout_columns(mode: str) -> str:
+    return "*" if mode == "rub" else "id,partner_user_id,amount_rub,status,created_at,updated_at,paid_at,rejected_at"
+
+
 def admin_list_payouts(status: str = "pending", limit: int = 100) -> Dict[str, Any]:
     sb = _require_supabase()
     status_text = str(status or "pending").strip().lower()
     lim = max(1, min(int(limit or 100), 300))
-    q = sb.table("partner_payouts").select("*").order("created_at", desc=True).limit(lim)
+    mode = partner_rewards_mode()
+    columns = admin_payout_columns(mode)
+    q = sb.table("partner_payouts").select(columns).order("created_at", desc=True).limit(lim)
     if status_text and status_text != "all":
         q = q.eq("status", status_text)
     res = q.execute()
-    return {"ok": True, "items": [serialize_payout(row, include_sensitive=True) for row in (getattr(res, "data", None) or [])]}
+    return {"ok": True, "mode": mode, "read_only": mode != "rub", "items": [serialize_payout(row, include_sensitive=mode == "rub") for row in (getattr(res, "data", None) or [])]}
 
 
 def admin_mark_payout_paid(*, payout_id: str, admin_user_id: Optional[int] = None, admin_note: str = "") -> Dict[str, Any]:
+    if partner_rewards_mode() != "rub":
+        raise PartnerProgramError("На время сверки рублёвые заявки доступны только для просмотра.")
     sb = _require_supabase()
     res = sb.rpc(
         "partner_mark_payout_paid",
@@ -507,6 +583,8 @@ def admin_mark_payout_paid(*, payout_id: str, admin_user_id: Optional[int] = Non
 
 
 def admin_reject_payout(*, payout_id: str, admin_user_id: Optional[int] = None, admin_note: str = "") -> Dict[str, Any]:
+    if partner_rewards_mode() != "rub":
+        raise PartnerProgramError("На время сверки рублёвые заявки доступны только для просмотра.")
     sb = _require_supabase()
     res = sb.rpc(
         "partner_reject_payout",

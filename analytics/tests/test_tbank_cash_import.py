@@ -37,7 +37,10 @@ class TBankCashImportTests(unittest.TestCase):
 
         self.write_manifest(fee_files=["fees.csv"], expected_fee_ids=["fee-1"], expected_refund_ids=[])
         result = load_tbank_cash_statement(self.connection, self.manifest)
-        self.assertEqual(result["net_after_fees_rub"], Decimal("97.00"))
+        self.assertIsNone(result["net_after_fees_rub"])
+        self.assertEqual(result["recorded_payment_fees_rub"], Decimal("3.01"))
+        self.assertFalse(result["source_authenticity_verified"])
+        self.assertFalse(result["source_coverage_verified"])
         orders.assert_called_with(self.connection, [self.order_id])
 
     @patch("analytics.tbank_cash_import.reconcile_tbank_cash")

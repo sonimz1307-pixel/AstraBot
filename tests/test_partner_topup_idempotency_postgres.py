@@ -16,13 +16,17 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MIGRATION = ROOT / "sql/20261216_partner_topup_idempotency_guard.sql"
+MIGRATION = ROOT / "sql/20261220_partner_topup_payload_idempotency_guard.sql"
 
 FIXTURE = r"""
 CREATE TABLE public.partner_commissions (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     partner_user_id bigint NOT NULL,
     source_payment_id text NOT NULL,
+    referred_user_id bigint NOT NULL,
+    payment_provider text NOT NULL,
+    payment_amount_rub numeric(18,2) NOT NULL,
+    purchased_tokens integer NOT NULL,
     commission_amount_rub numeric(18,2) NOT NULL,
     CONSTRAINT partner_commissions_source_payment_id_key UNIQUE (source_payment_id)
 );
@@ -35,8 +39,8 @@ CREATE TABLE public.partner_balances (
 );
 
 -- This deliberately mirrors the deployed RPC's check-then-insert sequence.
--- The short sleep makes two concurrent sessions pass the initial SELECT before
--- either one attempts the unique insert, reproducing the race deterministically.
+-- The short sleep widens the critical section. The guarded wrapper must serialize
+-- same-payment calls so a concurrent retry observes the first committed row.
 CREATE OR REPLACE FUNCTION public.partner_apply_topup_commission(
     p_referred_user_id bigint,
     p_source_payment_id text,
@@ -82,9 +86,13 @@ BEGIN
     ON CONFLICT (partner_user_id) DO NOTHING;
 
     INSERT INTO public.partner_commissions (
-        partner_user_id, source_payment_id, commission_amount_rub
+        partner_user_id, source_payment_id, referred_user_id,
+        payment_provider, payment_amount_rub, purchased_tokens,
+        commission_amount_rub
     ) VALUES (
-        v_partner_user_id, btrim(p_source_payment_id), v_commission
+        v_partner_user_id, btrim(p_source_payment_id), p_referred_user_id,
+        p_payment_provider, p_payment_amount_rub, p_purchased_tokens,
+        v_commission
     )
     RETURNING id INTO v_commission_id;
 
@@ -132,7 +140,7 @@ class PartnerTopupIdempotencyPostgresTests(unittest.TestCase):
                 conn.execute(FIXTURE, prepare=False)
                 conn.execute(MIGRATION.read_text(encoding="utf-8"), prepare=False)
 
-            def call(payment_id, referred_user_id):
+            def call(payment_id, referred_user_id, amount="100.00", tokens=100, provider="yookassa"):
                 with psycopg.connect(test_dsn, autocommit=True) as conn:
                     return conn.execute(
                         """
@@ -140,7 +148,7 @@ class PartnerTopupIdempotencyPostgresTests(unittest.TestCase):
                             %s, %s, %s, %s, %s, %s::jsonb
                         )
                         """,
-                        (referred_user_id, payment_id, "100.00", 100, "yookassa", "{}"),
+                        (referred_user_id, payment_id, amount, tokens, provider, "{}"),
                     ).fetchone()[0]
 
             # Sequential retry: the existing pre-check returns duplicate successfully.
@@ -149,6 +157,12 @@ class PartnerTopupIdempotencyPostgresTests(unittest.TestCase):
             self.assertTrue(first["ok"])
             self.assertTrue(second["ok"])
             self.assertTrue(second["duplicate"])
+            # Reusing a payment ID with changed immutable payment facts is not
+            # an idempotent retry and must fail closed.
+            with self.assertRaises(psycopg.Error):
+                call("sequential-payment", 1, amount="101.00")
+            with self.assertRaises(psycopg.Error):
+                call("sequential-payment", 999)
 
             # Concurrent retry: both calls pass the legacy pre-check, but only one
             # commission insert and one balance increment may commit.

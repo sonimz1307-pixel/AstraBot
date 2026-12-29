@@ -33,8 +33,8 @@ def _read_verified_tbank_orders(connection, order_ids):
 
 def _verified_tbank_orders(cursor, order_ids):
     """Match applied orders and their token credits in the caller's snapshot."""
-    if not isinstance(order_ids, (list, tuple)):
-        raise ValueError("T-Bank order IDs must be a list or tuple")
+    if not isinstance(order_ids, (list, tuple)) or not order_ids:
+        raise ValueError("T-Bank order IDs must be a nonempty list or tuple")
     orders = set()
     for order_id in order_ids:
         canonical_id = _canonical_order_id(order_id)

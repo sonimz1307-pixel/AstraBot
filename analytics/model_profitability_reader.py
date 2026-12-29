@@ -15,7 +15,7 @@ def read_selected_model_profitability(
     billing, staging, *, payment_ids=(), generation_entries,
     provider_invoices=None, verified_bonus_credits=(), tbank_manifest_path=None,
     payment_fee_entries=None, expected_payment_fee_ids=None,
-    reporting_start_at=None, reporting_end_at=None,
+    reporting_start_at=None, reporting_end_at=None, replay_staging_merges=False,
 ):
     """Read selected evidence without assuming shared fee allocation or coverage.
 
@@ -37,6 +37,7 @@ def read_selected_model_profitability(
         replay_full_history=True, verified_bonus_credits=verified_bonus_credits,
         tbank_manifest_path=tbank_manifest_path,
         reporting_start_at=reporting_start_at, reporting_end_at=reporting_end_at,
+        replay_staging_merges=replay_staging_merges,
     )
     fees = _verified_model_payment_fees(fifo, payment_fee_entries, expected_payment_fee_ids)
     summaries = {}
@@ -117,6 +118,11 @@ def _verified_model_payment_fees(fifo, entries, expected_ids):
         fees[fee_id] = dict(entry, amount_rub=amount)
     if fees.keys() != set(expected_ids):
         raise ValueError("Model payment fee evidence does not match the independently verified IDs")
+    # A caller-provided empty ID list is not proof that the processor
+    # export was complete and contained zero fees. Until an authenticated
+    # signed scope manifest is wired into this reader, fail closed.
+    if not fees:
+        return None
     if fifo.get("full_history_verified") is not True or fifo.get("unattributed_tokens") != 0:
         return None
 

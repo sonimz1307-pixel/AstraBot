@@ -35,7 +35,7 @@ class ModelProfitabilityReaderTests(unittest.TestCase):
         row = self.run_with_payment_fees(payment_fee_entries=[])
         self.assertIsNone(row["payment_fees_rub"])
         row = self.run_with_payment_fees(payment_fee_entries=[], expected_payment_fee_ids=[])
-        self.assertEqual(row["payment_fees_rub"], Decimal("0.00"))
+        self.assertIsNone(row["payment_fees_rub"])
         row = self.run_with_payment_fees(payment_fee_entries=[], expected_payment_fee_ids=[], history_verified=False)
         self.assertIsNone(row["payment_fees_rub"])
 
@@ -81,7 +81,7 @@ class ModelProfitabilityReaderTests(unittest.TestCase):
         revenue_reader.assert_called_once_with(
             billing, payment_ids=["payment-1"], generation_entries=generations,
             replay_full_history=True, verified_bonus_credits=(), tbank_manifest_path="settlement.json",
-            reporting_start_at=None, reporting_end_at=None,
+            reporting_start_at=None, reporting_end_at=None, replay_staging_merges=False,
         )
         cost_reader.assert_called_once_with(
             staging, billing, provider="kie",

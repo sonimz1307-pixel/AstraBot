@@ -12,6 +12,7 @@ from decimal import Decimal, InvalidOperation
 _FIELDS = {
     "provider_cost": ("entry_id", "incurred_at"),
     "payment_fee": ("fee_id", "charged_at"),
+    "tbank_settlement": ("payment_id", "transfer_date"),
 }
 
 

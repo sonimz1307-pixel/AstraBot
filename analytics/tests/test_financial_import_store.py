@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import Mock
 
@@ -38,12 +39,24 @@ class FinancialImportStoreTests(unittest.TestCase):
         self.assertEqual(params[0:2], ("provider_cost", "invoice.csv"))
         self.assertEqual(len(params[2]), 64)
         self.assertEqual(params[3], "row-1")
+        self.assertEqual(json.loads(params[4])["entry_id"], "row-1")
 
     def test_identical_replay_is_reported_without_duplicate_insert(self):
         self.conn.execute.return_value.fetchone.return_value = (False,)
         result = self.call_store()
         self.assertEqual(result["inserted_count"], 0)
         self.assertEqual(result["replayed_count"], 1)
+
+    def test_identical_bytes_have_same_digest_even_under_another_document_name(self):
+        first = self.call_store()
+        self.conn.reset_mock()
+        self.conn.execute.return_value.fetchone.return_value = (True,)
+        second = self.call_store(
+            source_document="renamed-invoice.csv",
+            entries=[{**self.entries[0], "source_document": "renamed-invoice.csv"}],
+        )
+        self.assertEqual(first["content_sha256"], second["content_sha256"])
+        self.assertNotEqual(first["source_document"], second["source_document"])
 
     def test_changed_document_or_entry_is_a_conflict(self):
         self.conn.execute.side_effect = RuntimeError(

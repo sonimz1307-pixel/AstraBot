@@ -43,17 +43,31 @@ def calendar_cash_statement(*, start, end, sources):
         control_total = _nonnegative_rub(source.get("control_total_rub"))
         if row_count != control_count or total["export_total"] != control_total:
             raise ValueError("Settlement rows do not match the independent source control count and RUB total")
-        complete = covered_start <= start_date and end_date <= covered_end
+        period_covered = covered_start <= start_date and end_date <= covered_end
+        # The source_ref and control totals are caller-provided assertions.
+        # They prove internal consistency only, not signer identity or source
+        # enumeration. Preserve the calculated values for diagnostics, while
+        # explicitly refusing to label this category authenticated/complete.
         coverage[category] = dict(
             start=covered_start.isoformat(), end=covered_end.isoformat(),
-            source_ref=source_ref, complete=complete, controls_verified=True,
+            source_ref=source_ref, complete=False,
+            period_covered_by_declared_window=period_covered,
+            controls_match=True, source_authenticity_verified=False,
+            source_coverage_verified=False,
+            verification_status="unsigned_control_totals_only",
             entry_count=row_count, control_entry_count=control_count,
         )
-        if complete:
+        if period_covered:
             amounts[category] = total["period_total"]
 
-    return dict(**statement(**amounts), start=start_date.isoformat(), end=end_date.isoformat(),
-                timezone=_MOSCOW.key, coverage=coverage)
+    result = statement(**amounts)
+    # source_ref and caller-provided control totals are identifiers/claims,
+    # not cryptographic proof of origin. Keep component totals visible, but
+    # fail closed until signed source manifests are verified at this boundary.
+    result["cash_surplus_after_tax"] = None
+    result["cash_margin_pct"] = None
+    return dict(**result, start=start_date.isoformat(), end=end_date.isoformat(),
+                timezone=_MOSCOW.key, coverage=coverage, profit_verification_status="not_authenticated")
 
 
 def _period(start, end):

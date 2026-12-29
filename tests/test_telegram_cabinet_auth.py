@@ -43,9 +43,10 @@ class CabinetAuthTests(unittest.IsolatedAsyncioTestCase):
         self.scope = extract_functions({
             '_verify_telegram_webapp_init_data', '_tg_payment_authenticated', '_tg_user_id_from_request',
             'tg_topup_create', 'tg_subscription_create', '_handle_account_entry_message',
-            '_main_menu_keyboard',
+            '_main_menu_keyboard', '_video_preferences_url', '_tg_main_menu_v2_enabled',
+            '_tg_generation_center_enabled',
         }, dict(
-            Any=Any, Dict=Dict, Optional=Optional, Request=object, asyncio=asyncio, logging=logging,
+            Any=Any, Dict=Dict, Optional=Optional, Request=object, asyncio=asyncio, logging=logging, os=os,
             urllib=urllib, json=json, time=time, hmac=hmac, hashlib=hashlib,
             TELEGRAM_BOT_TOKEN=TOKEN, WEBAPP_ACCOUNT_URL='https://app.example.invalid/webapp/account',
             WEBAPP_KLING_URL='https://app.example.invalid/webapp/kling',

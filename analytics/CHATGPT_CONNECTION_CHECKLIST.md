@@ -18,7 +18,7 @@ If an aggregate could reveal an individual customer (for example, a very small c
 
 ## 1. Current implementation boundary
 
-The isolated staging MCP service is deployed at `https://nabex-analytics-mcp-staging-niin.onrender.com/mcp` from `feature/nabex-analytics`; automatic deployment is disabled. The ChatGPT plugin `NABEX Analytics Staging` was connected through WorkOS staging OAuth on 2026-12-08.
+The existing isolated staging MCP service is deployed at `https://nabex-analytics-mcp-staging-niin.onrender.com/mcp` from `feature/nabex-analytics-core-isolated-v2` (PR #80 branch); automatic deployment is disabled. It is not running the current PR #104 head (`feature/nabex-analytics-clean-v1`). The ChatGPT plugin `NABEX Analytics Staging` was connected through WorkOS staging OAuth on 2026-12-08.
 
 It exposes two aggregate read tools:
 
@@ -98,7 +98,7 @@ Do not apply the SQL migrations to Supabase or production under the current proj
 
 ## 6. Separate service hosting — not performed
 
-The deployment preparation in `analytics/DEPLOYMENT.md` describes a separate Python web service on `feature/nabex-analytics`:
+The deployment preparation in `analytics/DEPLOYMENT.md` describes the existing separate Python web service on `feature/nabex-analytics-core-isolated-v2` (PR #80 branch); it does not deploy PR #104:
 
 - Build: `pip install -r analytics/requirements.txt`
 - Start: `python -m analytics.remote_mcp`
@@ -180,7 +180,7 @@ The following require explicit approval before execution:
 - Deploying or enabling the remote MCP endpoint.
 - Connecting ChatGPT to the production endpoint.
 
-Until then, work remains limited to `feature/nabex-analytics`; no main-branch changes, Supabase changes, Render changes, deployment, or live payment/generation tests are authorized.
+Until then, current implementation work remains limited to `feature/nabex-analytics-clean-v1`; no main-branch changes, Supabase changes, Render changes, deployment, or live payment/generation tests are authorized.
 
 
 ## WorkOS OAuth staging configuration

@@ -1,4 +1,5 @@
 mcp>=1.12,<2
+fastapi>=0.115,<1
 psycopg[binary]>=3.2,<4
 PyJWT[crypto]>=2.10,<3
 redis>=5.2,<6

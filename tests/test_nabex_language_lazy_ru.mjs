@@ -24,12 +24,12 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.lang), 'ru');
   assert.equal(await page.evaluate(() => window.__nabexTreeWalkerCalls), 0,
     'Russian startup must not traverse the DOM for translation');
-  await page.locator('select[data-nabex-language]').first().selectOption('en');
+  await page.locator('.site-topbar--premium [data-header-action="set-language"][data-language="en"]').click();
   await page.waitForFunction(() => document.documentElement.lang === 'en');
   const englishWalks = await page.evaluate(() => window.__nabexTreeWalkerCalls);
   assert.ok(englishWalks >= 1, 'Switching to English must translate the current DOM');
   assert.equal(await page.evaluate(() => window.NabexLanguage.text('Настройки')), 'Settings');
-  await page.locator('select[data-nabex-language]').first().selectOption('ru');
+  await page.locator('.site-topbar--premium [data-header-action="set-language"][data-language="ru"]').click();
   await page.waitForFunction(() => document.documentElement.lang === 'ru');
   const restoredWalks = await page.evaluate(() => window.__nabexTreeWalkerCalls);
   assert.ok(restoredWalks > englishWalks, 'Switching back to Russian must restore translated nodes');

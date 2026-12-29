@@ -44,8 +44,14 @@ def _load_calendar_sources(manifest_path):
         if not isinstance(files, list) or not files or not all(isinstance(name, str) and name.strip() for name in files):
             raise ValueError(f"Manifest category {category} requires at least one normalized CSV file")
         entries = []
-        for filename in files:
-            entries.extend(_read_csv(manifest_path.parent / filename, _REQUIRED_COLUMNS, require_posting_date=True,
+        resolved_sources = set()
+        source_paths = [
+            _unique_source_path(manifest_path.parent, filename, resolved_sources)
+            for filename in files
+        ]
+        for source_path in source_paths:
+            entries.extend(_read_csv(source_path, _REQUIRED_COLUMNS,
+                                     require_posting_date=True,
                                      row_description="event ID, amount and one posting date"))
         sources[category] = dict(coverage_start=source["coverage_start"], coverage_end=source["coverage_end"],
                                  source_ref=source["source_ref"],
@@ -63,15 +69,19 @@ def _load_yookassa_sources(manifest_path):
         raise ValueError("YooKassa payout manifest requires at least one operation registry")
 
     folder = manifest_path.parent
+    resolved_sources = set()
     registries = []
     for spec in manifest["registries"]:
         if not isinstance(spec, dict) or spec.keys() != {"file", "kind", "shop_id"}:
             raise ValueError("Each YooKassa registry requires file, kind and shop_id")
-        content = _source_path(folder, spec["file"]).read_text(encoding="utf-8-sig")
+        source_path = _unique_source_path(folder, spec["file"], resolved_sources)
+        content = source_path.read_text(encoding="utf-8-sig")
         registries.append(parse_yookassa_registry(content, kind=spec["kind"], shop_id=spec["shop_id"]))
 
-    allocations = _read_allocations(_source_path(folder, manifest["allocations_file"]))
-    bank = _read_csv(_source_path(folder, manifest["bank_postings_file"]),
+    allocations_path = _unique_source_path(folder, manifest["allocations_file"], resolved_sources)
+    bank_path = _unique_source_path(folder, manifest["bank_postings_file"], resolved_sources)
+    allocations = _read_allocations(allocations_path)
+    bank = _read_csv(bank_path,
                      _PAYOUT_FIELDS | {"bank_entry_id", "amount_rub"}, require_posting_date=True,
                      row_description="bank posting details and one posting date")
     entries = reconcile_yookassa_payouts(registries, payout_allocations=allocations,
@@ -106,9 +116,32 @@ def _read_allocations(path):
 
 
 def _source_path(folder, filename):
-    if not isinstance(filename, str) or not filename.strip():
-        raise ValueError("YooKassa source paths must be nonempty")
-    return folder / filename
+    """Resolve a manifest path without allowing traversal or symlink escape."""
+    if (not isinstance(filename, str) or not filename.strip()
+            or filename != filename.strip()):
+        raise ValueError("Financial source paths must be canonical nonempty relative paths")
+    candidate = Path(filename)
+    if candidate.is_absolute():
+        raise ValueError("Absolute financial source paths are not allowed")
+    root = Path(folder).resolve()
+    resolved = (root / candidate).resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError:
+        raise ValueError("Financial source path escapes its manifest directory") from None
+    if resolved == root:
+        raise ValueError("Financial source path must identify a file")
+    if not resolved.is_file():
+        raise ValueError("Financial source path must identify an existing regular file")
+    return resolved
+
+
+def _unique_source_path(folder, filename, seen_paths):
+    resolved = _source_path(folder, filename)
+    if resolved in seen_paths:
+        raise ValueError("A financial source file cannot be reused under multiple manifest entries")
+    seen_paths.add(resolved)
+    return resolved
 
 
 def _read_csv(path, required, *, row_description, require_posting_date=False):

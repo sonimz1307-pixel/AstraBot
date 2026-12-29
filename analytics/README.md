@@ -1,6 +1,6 @@
 # NABEX analytics — isolated feature-branch staging
 
-This work is confined to `feature/nabex-analytics`. An isolated staging MCP service is deployed on Render and connected to ChatGPT through the WorkOS staging OAuth app. It uses synthetic data only and is not connected to production. No migration in this directory has been applied to Supabase or another production database.
+The current isolated implementation and verification work is on `feature/nabex-analytics-clean-v1` (PR #104). The existing Render staging MCP service is separate: it remains on `feature/nabex-analytics-core-isolated-v2` (PR #80 branch), with auto-deploy disabled; it is not running the current PR #104 head. The staging service is intended for synthetic data only and is not connected to production. No migration in this directory has been applied to Supabase or another production database.
 
 Current staging evidence and production blockers: [STAGING_VERIFICATION_2026-12-08.md](STAGING_VERIFICATION_2026-12-08.md).
 
@@ -25,7 +25,7 @@ Dates are Moscow calendar dates, with an exclusive end. The database views assum
 
 `analytics.token_revenue_attribution.attribute_paid_token_revenue` allocates paid top-up receipts to model debits using a separate FIFO queue per canonical billing `user_id`. Top-ups and model debit records require timezone-aware timestamps and a positive integer billing user ID. Debits exceeding the customer's known paid lots remain unattributed; unused paid token balances remain visible.
 
-The calculation also accepts explicitly verified full token refunds when the caller provides a complete timeline. A refund must match the original `charge_id`, `user_id` and token count, and have a `refunded_at` timestamp after the debit that does not tie with another debit for that user. The returned paid tokens become available again at that timestamp, at their original cost and FIFO position. The refunded debit contributes no model revenue at the end of the supplied history. Partial, duplicate and ambiguously ordered refunds are rejected.
+The calculation accepts explicitly verified token refunds when the caller provides a complete timeline. A full refund must match the original `charge_id` and token count. A different balance owner requires a verified transfer between the debit and refund. For a partial refund across that transfer, the last tokens consumed by the original debit return at their original cost and FIFO position. The unrefunded portion still contributes model revenue. Duplicate and ambiguously ordered refunds are rejected.
 
 `analytics.token_revenue_reconciliation.reconcile_token_revenue` accepts explicit payment IDs and independently verified successful generation records. It reads the applied YooKassa top-up intent and the original token credit, checks the payment reference, billing owner and token quantity, then resolves each generation to an exact negative ledger entry. The staging caller supplies an idle, separately authorized source connection with the necessary read privileges. The queries run in a read-only transaction and the result is for internal reconciliation.
 
@@ -36,6 +36,12 @@ For generation paths with verified refund reasons, the lookup checks the origina
 For full-history replay, `verified_bonus_credits` accepts independently verified non-sale grants with `ledger_id`, `user_id`, `tokens`, `reason`, and `credited_at`. Every field must match the ledger. Bonus tokens follow the same chronological FIFO policy, contribute zero cash revenue, and are reported separately from paid and unknown tokens. A paid and bonus credit with identical timestamps for the same owner requires source ordering. The repository confirms that AstraBot calls `grant_welcome_bonus`, but the deployed RPC's ledger write and reason need verification before selecting real welcome credits.
 
 An unambiguous linked Telegram ID with a zero closing balance can be included when every event on both balances is classified. Each balance replays its own credits and debits, in the order they were recorded. A balance transfer remains unresolved until its source, destination, amount and timing can be verified from the ledger.
+
+The standalone FIFO calculation can replay a fully verified balance transfer through `verified_balance_transfers`. It moves the entire remaining source balance, keeping each paid or bonus lot's original acquisition time and value. It rejects a quantity mismatch, ambiguous ordering, incomplete balance history, or a refund held across the move.
+
+The `billing-staging` job in [NABEX Analytics isolated verification](../.github/workflows/nabex-analytics-isolated.yml) provisions a separate PostgreSQL 16 container on each run and deploys [the synthetic billing RPC](fixtures/billing_staging.sql). It calls `public.nabex_balance_merge` using the application signature and deterministic reference. The staged contract records one registry row and a matched debit and credit atomically. The job verifies the transfer and runs FIFO as a read-only role. `replay_staging_merges=True` enables this contract only against `nabex_billing_staging` and requires full-history replay. The live RPC definition still needs independent verification before using transfer replay with real billing data.
+
+On the synthetic stand, cross-balance refunds require evidence identifying the exact original charge. The confirmation transaction locks the refund row and preserves its first charge reference. Conflicting confirmations, including concurrent deliveries, leave the recorded credit intact and block read-only FIFO until the conflict is resolved. A confirmation does not update a token balance.
 
 For YooKassa top-ups, the source connection must also be able to read the monetary refund ledger. Any recorded successful cash refund, including a partial one, leaves the selected token-revenue reconciliation unresolved. Confirming completeness of refunds against YooKassa data is part of the separate cash reconciliation.
 

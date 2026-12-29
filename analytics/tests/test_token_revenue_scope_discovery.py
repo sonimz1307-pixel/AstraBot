@@ -1,6 +1,7 @@
 import unittest
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from uuid import NAMESPACE_URL, uuid5
 
 from analytics.token_revenue_scope_discovery import discover_token_revenue_scope
 
@@ -371,11 +372,162 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
         self.assertEqual(staging.transactions, 0)
 
 
-    def test_linked_workspace_alias_blocks_completeness_until_alias_history_is_replayed(self):
+    def test_safe_zero_balance_alias_history_is_enumerated(self):
+        class AliasCursor(FakeCursor):
+            def fetchall(self):
+                statement = self.statements[-1] if self.statements else ""
+                if "created_at >= %s AND created_at < %s" in statement:
+                    return [
+                        ("ledger-charge", 99, -5, "seedance25_video",
+                         "charge-1", {}, datetime(2026, 12, 1, 1, tzinfo=timezone.utc)),
+                    ]
+                if "FROM public.workspace_accounts account" in statement:
+                    return [(99, 10, False, False)]
+                if "WHERE telegram_user_id = ANY(%s::bigint[])" in statement:
+                    ids = self.params[0]
+                    if ids == [99]:
+                        return [
+                            ("ledger-charge", 99, -5, "seedance25_video",
+                             "charge-1", {}, datetime(2026, 12, 1, 1, tzinfo=timezone.utc)),
+                        ]
+                    if ids == [10]:
+                        return [
+                            ("ledger-topup", 10, 100, "yookassa_topup",
+                             "payment-ref", {"payment_id": "pay-old"},
+                             datetime(2026, 10, 1, tzinfo=timezone.utc)),
+                        ]
+                return []
+
+        class AliasConnection(FakeConnection):
+            def __init__(self):
+                self.cursor_instance = AliasCursor([])
+                self.transactions = 0
+
+        billing = AliasConnection()
+        staging = FakeConnection([
+            ("task-1", "Seedance 2.5", "charge-1", "seedance25_video", ["success"]),
+        ])
+        result = discover_token_revenue_scope(
+            billing, staging, period_start=self.start, period_end=self.end,
+        )
+
+        self.assertFalse(result["is_discovery_complete"])
+        self.assertEqual(result["payment_ids"], ["pay-old"])
+        self.assertEqual(result["discovered_generation_charge_count"], 1)
+        self.assertEqual(result["linked_workspace_alias_history_enumerated_count"], 1)
+        self.assertIn({
+            "telegram_user_id": 10,
+            "alias_history_event_count": 1,
+            "reason": "linked_workspace_alias_history_requires_canonical_fifo_replay",
+        }, result["blockers"])
+        self.assertEqual(result["linked_workspace_aliases"], [{
+            "account_id": 99,
+            "telegram_user_id": 10,
+        }])
+        self.assertTrue(any(
+            "WHERE telegram_user_id = ANY(%s::bigint[])" in sql
+            for sql in billing.cursor_instance.statements
+        ))
+
+    def test_transfer_reference_reports_evidence_without_enabling_fifo_replay(self):
+        class AliasCursor(FakeCursor):
+            def fetchall(self):
+                statement = self.statements[-1]
+                if "FROM public.workspace_accounts" in statement:
+                    return [(99, 10, False, False)]
+                if "WHERE telegram_user_id = ANY(%s::bigint[])" in statement:
+                    return [row for row in self.rows if row[1] in self.params[0]]
+                return list(self.rows)
+
+        ref = str(uuid5(NAMESPACE_URL, "astrabot:balance-merge:10->99"))
+        topup = ("topup", 10, 12, "yookassa_topup", "topup-ref", {"payment_id": "pay-1"}, self.start)
+        moved_at = self.start.replace(minute=1)
+        debit = ("merge-out", 10, -12, "balance_merge", ref, {}, moved_at)
+        credit = ("merge-in", 99, 12, "balance_merge", ref, {}, moved_at)
+        wrong_amount = ("merge-in", 99, 11, "balance_merge", ref, {}, moved_at)
+        reversed_debit = ("merge-out", 99, -12, "balance_merge", ref, {}, moved_at)
+        reversed_credit = ("merge-in", 10, 12, "balance_merge", ref, {}, moved_at)
+        duplicate_credit = ("merge-in-duplicate", 99, 12, "balance_merge", ref, {}, moved_at)
+
+        cases = (
+            ([], "no_entries"),
+            ([debit, credit], "observed_pair"),
+            ([debit], "inconsistent_entries"),
+            ([debit, wrong_amount], "inconsistent_entries"),
+            ([reversed_debit, reversed_credit], "inconsistent_entries"),
+            ([debit, credit, duplicate_credit], "inconsistent_entries"),
+        )
+        for entries, status in cases:
+            with self.subTest(entries=entries):
+                billing = FakeConnection([])
+                billing.cursor_instance = AliasCursor([topup, *entries])
+                result = discover_token_revenue_scope(
+                    billing, FakeConnection([]), period_start=self.start, period_end=self.end,
+                )
+                self.assertEqual(result["linked_balance_transfer_evidence"], [{
+                    "account_id": 99,
+                    "telegram_user_id": 10,
+                    "ref_id": ref,
+                    "ledger_ids": sorted(row[0] for row in entries),
+                    "status": status,
+                }])
+                self.assertFalse(result["is_discovery_complete"])
+                self.assertEqual(result["payment_ids"], ["pay-1"])
+
+    def test_telegram_period_owner_also_enumerates_canonical_workspace_history(self):
+        class AliasCursor(FakeCursor):
+            def fetchall(self):
+                statement = self.statements[-1] if self.statements else ""
+                if "created_at >= %s AND created_at < %s" in statement:
+                    return [
+                        ("ledger-period-charge", 10, -5, "seedance25_video",
+                         "charge-1", {}, datetime(2026, 12, 1, 1, tzinfo=timezone.utc)),
+                    ]
+                if "FROM public.workspace_accounts account" in statement:
+                    return [(99, 10, False, False)]
+                if "WHERE telegram_user_id = ANY(%s::bigint[])" in statement:
+                    ids = self.params[0]
+                    if ids == [10]:
+                        return [
+                            ("ledger-period-charge", 10, -5, "seedance25_video",
+                             "charge-1", {}, datetime(2026, 12, 1, 1, tzinfo=timezone.utc)),
+                        ]
+                    if ids == [99]:
+                        return [
+                            ("ledger-account-topup", 99, 100, "yookassa_topup",
+                             "payment-ref", {"payment_id": "pay-account"},
+                             datetime(2026, 10, 1, tzinfo=timezone.utc)),
+                        ]
+                return []
+
+        class AliasConnection(FakeConnection):
+            def __init__(self):
+                self.cursor_instance = AliasCursor([])
+                self.transactions = 0
+
+        billing = AliasConnection()
+        staging = FakeConnection([
+            ("task-1", "Seedance 2.5", "charge-1", "seedance25_video", ["success"]),
+        ])
+        result = discover_token_revenue_scope(
+            billing, staging, period_start=self.start, period_end=self.end,
+        )
+
+        self.assertFalse(result["is_discovery_complete"])
+        self.assertEqual(result["payment_ids"], ["pay-account"])
+        self.assertEqual(result["discovered_generation_charge_count"], 1)
+        self.assertEqual(result["linked_workspace_alias_history_enumerated_count"], 1)
+        self.assertIn({
+            "telegram_user_id": 10,
+            "alias_history_event_count": 1,
+            "reason": "linked_workspace_alias_history_requires_canonical_fifo_replay",
+        }, result["blockers"])
+
+    def test_nonzero_balance_alias_blocks_discovery(self):
         class AliasCursor(FakeCursor):
             def fetchall(self):
                 if self.statements and "FROM public.workspace_accounts" in self.statements[-1]:
-                    return [(99, 10)]
+                    return [(99, 10, False, True)]
                 return self.rows
 
         class AliasConnection(FakeConnection):
@@ -384,33 +536,40 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
                 self.transactions = 0
 
         billing = AliasConnection([
-            ("ledger-1", 10, 100, "yookassa_topup", "payment-ref",
+            ("ledger-1", 99, 100, "yookassa_topup", "payment-ref",
              {"payment_id": "pay-1"}, self.start),
         ])
-        staging = FakeConnection([])
-
         result = discover_token_revenue_scope(
-            billing, staging, period_start=self.start, period_end=self.end,
+            billing, FakeConnection([]), period_start=self.start, period_end=self.end,
         )
 
         self.assertFalse(result["is_discovery_complete"])
         self.assertIn({
             "account_id": 99,
             "telegram_user_id": 10,
-            "reason": "linked_workspace_alias_history_not_enumerated",
+            "reason": "linked_workspace_alias_has_nonzero_balance",
         }, result["blockers"])
-        self.assertEqual(staging.transactions, 0)
-        self.assertEqual(result["linked_workspace_alias_count"], 1)
-        self.assertEqual(result["linked_workspace_aliases"], [{
-            "account_id": 99,
-            "telegram_user_id": 10,
-        }])
+        self.assertEqual(result["linked_workspace_alias_history_enumerated_count"], 0)
+
+    def test_workspace_account_without_telegram_link_is_not_an_alias_blocker(self):
+        billing = FakeConnection([
+            ("ledger-1", 99, 100, "yookassa_topup", "payment-ref",
+             {"payment_id": "pay-1"}, self.start),
+        ])
+        result = discover_token_revenue_scope(
+            billing, FakeConnection([]), period_start=self.start, period_end=self.end,
+        )
+        self.assertNotIn(
+            "invalid_workspace_account_identity_mapping",
+            {item["reason"] for item in result["blockers"]},
+        )
+        self.assertEqual(result["linked_workspace_alias_count"], 0)
 
     def test_invalid_workspace_identity_mapping_blocks_discovery(self):
         class InvalidAliasCursor(FakeCursor):
             def fetchall(self):
                 if self.statements and "FROM public.workspace_accounts" in self.statements[-1]:
-                    return [(None, 10)]
+                    return [(None, 10, False, False)]
                 return self.rows
 
         class InvalidAliasConnection(FakeConnection):

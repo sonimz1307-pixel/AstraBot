@@ -198,3 +198,42 @@ Otherwise revenue, cost, contribution and margin remain `null` with machine-read
 
 - Fixed the `test_period_ledger_event_missing_from_owner_history_blocks_discovery` cursor fixture to return an empty result for the additional read-only `workspace_accounts` lookup. The fixture now models the actual query sequence and preserves the intended missing-owner-history assertion.
 - No production code changed in this follow-up. Isolated analytics workflow was triggered for commit `bb1974f4f6bc28ab0d080a4a8bf0eef1ea0b3131`; result is pending and must be checked before declaring tests green.
+
+
+## Unsigned provider-coverage release gate (2026-12-19)
+
+- Found that `reconcile_imported_provider_costs` accepted caller-supplied `coverage_manifest` controls for a legacy completeness comparison and then promoted a matching count/total to `invoice_verified`.
+- This bypassed the Ed25519/raw-document verification boundary used by the authenticated import pipeline. Caller-supplied document names, counts and totals are diagnostic controls only; they do not prove source authenticity.
+- Closed the release gate: legacy coverage may still be calculated for diagnostics, but `source_coverage_verified`, `source_coverage_authenticity_verified` and `invoice_verified` remain false until signed manifest + original document bytes are verified at the reconciliation boundary.
+- Consequently provider cost totals, model profitability contributions and cash surplus/margin remain null when the only provenance is an unsigned coverage manifest.
+- Updated PostgreSQL integration expectations to assert this fail-closed behavior, including the cash statement and model reader paths.
+- Next implementation step: thread the original signed manifest and raw source document bytes through the reconciliation API, load trusted public keys only from operator-managed environment configuration, and verify exact account/source/period before release.
+- No SQL migrations, production changes, Supabase access or provider actions performed.
+
+
+### Immutable provenance persistence follow-up (2026-12-19)
+
+- Authenticated imports now attach the verified signed manifest, source system/account, reporting period, original document SHA-256, and import-time signature/row-coverage flags to each immutable staged entry payload.
+- The raw document digest is taken from the signed document control, not the hash of the manifest JSON.
+- Added an integration assertion that the persisted payload contains the exact signed manifest and verified raw document digest.
+- Important: this is an audit-retention step, not yet a release certification step. Provider reconciliation deliberately remains fail-closed until it independently verifies the persisted manifest signature against the operator-managed key registry and matches the signed digest to the immutable document record.
+
+
+## Canonical Workspace/Telegram FIFO audit (2026-12-19)
+
+- The latest isolated PR head `fa848ffd43d762e59e0b436962c288cd0ef0a4b6` passed all five configured PR workflows. The NABEX Analytics workflow log reports 591 tests passing. This verifies the current code/test contract only; it is not a live-data reconciliation.
+- Runtime billing identity resolution in `billing_db.py` is exact-Workspace-ID first, then unique Telegram-link lookup. `merge_user_balance_records` delegates the balance operation to the `nabex_balance_merge` database RPC using a deterministic source→target reference.
+- Workspace account synchronization invokes that merge as best effort and catches/logs failures rather than failing account linking. Therefore an account link alone is not proof that the legacy balance/history merge completed.
+- The RPC implementation for `nabex_balance_merge` is not present in the isolated branch's tracked SQL migrations. Its exact ledger-transfer semantics, locking, idempotency, historical-row treatment and rollback behavior cannot be independently verified from this repository snapshot. No Supabase access or migration was performed to inspect it.
+- Analytics currently fails closed: `_verified_history_aliases` rejects ambiguous mappings, nonzero legacy alias balances and aliases that collide with an active canonical owner; `_verify_full_history` rejects any remaining ledger rows under a linked alias rather than replaying that ledger as an independent FIFO stream. Period discovery also blocks when linked alias events exist.
+- This is intentionally safe but means canonical cross-ID FIFO is not implemented. Do not clear the blocker merely because a balance merge RPC returned success or because the alias balance is zero.
+- Partial attribution requires one physical source ledger per resolved billing owner. A payment intent recorded under the linked Telegram ID can still match a Workspace credit when the credit and generation debit are booked to the same ledger.
+- Before enabling transfer replay on real billing data, obtain and review the authoritative SQL contract for `nabex_balance_merge` through an approved, read-only source. Verify deterministic merge identity, transactional source/target balance updates, no double credit on retry, immutable transfer evidence, complete historical event coverage, and a single canonical ordering for FIFO replay. The separate synthetic `billing-staging` job exercises a reference contract with those rules.
+
+Run the [balance merge contract preflight](balance_merge_contract_preflight.sql) in an approved read-only PostgreSQL session on the billing database whose ledger will be reconciled. The query inspects `public.nabex_balance_merge` in the catalog and returns each overload's definition, owner, execution context, and permissions, or reports `MISSING`. Use the overload called by `billing_db.py` for the review above. Handle function definitions as internal evidence. The preflight neither invokes the RPC nor reads customer data, and its output requires separate review before enabling canonical FIFO replay.
+
+The catalog check on `nabex_analytics_mcp_staging_db` on 2026-12-22 reproduced the two source tables and found zero `public.nabex_balance_merge` overloads in a read-only transaction. This confirms the isolated analytics database lacks the billing RPC needed for a staging contract review.
+
+Scope discovery now reports `linked_balance_transfer_evidence` for unambiguous zero-balance Telegram aliases. It searches the visible ledger history for the deterministic reference built by `billing_db.py`. A paired debit and credit in the expected direction with equal amounts is `observed_pair`; missing rows are `no_entries`, and one-sided, duplicated or mismatched rows are `inconsistent_entries`. An observed pair is diagnostic evidence pending verification of the RPC and of the historical token lots carried by the transfer. Canonical replay stays gated on that verification.
+- Acceptance tests must cover: merge success; retry/idempotency; concurrent merge attempts; rollback on partial failure; source and target ledger history before/after merge; zero and nonzero legacy balances; refunds and bonuses on both identities; same-timestamp ordering; and exact agreement between replayed totals and current balances.
+- Until that contract and tests exist, linked identity periods remain incomplete and paid-token revenue/model contribution/margin stay blocked where affected. No merge, deployment, migration, production change or paid provider action is authorized by this audit.

@@ -43,6 +43,61 @@ class Payments(unittest.IsolatedAsyncioTestCase):
         self.finish = self.enterContext(patch.object(bank, "finish_delivery"))
         self.lookup = self.enterContext(patch.object(bank, "lookup", return_value=dict(ORDER)))
 
+    async def test_nano_banana_pack_checkout_preserves_kopecks(self):
+        async def init(method, fields):
+            self.assertEqual(method, "Init")
+            self.assertEqual(fields["Amount"], 4970)
+            self.assertEqual(fields["Receipt"]["Items"][0]["Amount"], 4970)
+            return {
+                "OrderId": fields["OrderId"], "TerminalKey": "live-unit", "Amount": 4970,
+                "PaymentId": "31015", "PaymentURL": "https://pay.tbank.ru/pay",
+            }
+
+        with patch.object(bank, "bank_call", side_effect=init):
+            await bank.create_payment(
+                amount_rub=None, tokens=0, nbp_1k_pack=True, payment_account="tbank",
+                authenticated_user=True, description="10 изображений 1K",
+                user_id=42, customer_email="test@example.com", return_url=None,
+            )
+        [order] = self.db.table.return_value.insert.call_args.args
+        self.assertEqual((order["nbp_1k_pack"], order["tokens"], order["amount_kopecks"]), (True, 0, 4970))
+
+    async def test_nano_banana_pack_reconcile_uses_verified_full_refund(self):
+        order = dict(ORDER, nbp_1k_pack=True, amount_kopecks=4970, tokens=0, state="applied")
+        self.db.rpc.return_value.execute.return_value.data = {"ok": True, "changed": True, "status": "refunded"}
+        with patch.object(bank, "bank_call", new_callable=AsyncMock) as request:
+            request.return_value = proof(Status="PARTIAL_REFUNDED", Amount=4473)
+            with self.assertRaises(RuntimeError):
+                await bank.reconcile(order)
+            self.db.rpc.assert_not_called()
+            request.return_value = proof(Status="REFUNDED", Amount=0)
+            result = await bank.reconcile(order)
+        self.assertEqual(result["status"], "refunded")
+        name, arguments = self.db.rpc.call_args.args
+        self.assertEqual(name, "nabex_apply_nbp_tbank_pack")
+        self.assertEqual(arguments["p_amount_kopecks"], 4970)
+        self.assertIs(arguments["p_refunded"], True)
+        self.partner.assert_not_called()
+
+    async def test_late_nano_banana_confirmation_keeps_refunded_status(self):
+        self.lookup.return_value = dict(ORDER, nbp_1k_pack=True, amount_kopecks=4970, tokens=0, state="applied")
+        self.db.rpc.return_value.execute.return_value.data = {"ok": True, "changed": False, "status": "refunded"}
+        with patch.object(bank, "bank_call", new_callable=AsyncMock, return_value=proof(Amount=4970)):
+            result = await bank.buyer_status("tb-" + OID, 42)
+        self.assertEqual(result, {"ok": True, "payment_id": "tb-" + OID, "status": "refunded"})
+        self.assertIs(self.db.rpc.call_args.args[1]["p_refunded"], False)
+
+    async def test_nano_banana_refund_before_credit_is_recorded_once(self):
+        order = dict(ORDER, nbp_1k_pack=True, amount_kopecks=4970, tokens=0)
+        self.db.rpc.return_value.execute.return_value.data = {"ok": True, "changed": True, "status": "refunded"}
+        with patch.object(bank, "bank_call", new_callable=AsyncMock, return_value=proof(Status="REFUNDED", Amount=0)) as request:
+            self.assertEqual((await bank.reconcile(order))["status"], "refunded")
+            self.assertIs(self.db.rpc.call_args.args[1]["p_refunded"], True)
+            saved = dict(order, state="canceled", nbp_1k_refunded_at="2026-12-29T00:00:00Z")
+            self.assertEqual((await bank.reconcile(saved, confirmed_notice=True))["status"], "refunded")
+            request.assert_awaited_once()
+        self.db.rpc.assert_called_once()
+
     def test_signature_official_notification_vector(self):
         data = {"TerminalKey": "1234567890DEMO", "OrderId": "000000", "Success": True, "Status": "AUTHORIZED",
                 "PaymentId": "0000000", "ErrorCode": "0", "Amount": "1111", "CardId": "000000",
@@ -181,6 +236,7 @@ class Payments(unittest.IsolatedAsyncioTestCase):
 
     def test_partner_delivery_uses_stable_tbank_payment_identity(self):
         bank.apply_topup_event.reset_mock()
+        bank.apply_topup_event.return_value = {"ok": True}
         DELIVER_PARTNER(ORDER)
         bank.apply_topup_event.assert_called_once_with(
             referred_user_id=42,
@@ -191,24 +247,64 @@ class Payments(unittest.IsolatedAsyncioTestCase):
             meta={"payment_type": "topup"},
         )
 
-    async def test_paid_order_retries_partner_without_new_credit(self):
-        with patch.object(bank, "bank_call", new=AsyncMock()) as call:
+    def test_subscription_does_not_create_partner_commission(self):
+        bank.apply_topup_event.reset_mock()
+        result = DELIVER_PARTNER(dict(ORDER, plan_code="spark"))
+        self.assertEqual(result, {"ok": True, "skipped": "subscription"})
+        bank.apply_topup_event.assert_not_called()
+
+    def test_no_referral_is_a_successful_skipped_partner_event(self):
+        bank.apply_topup_event.reset_mock()
+        bank.apply_topup_event.return_value = {"ok": True, "skipped": True, "reason": "no_referral"}
+        result = DELIVER_PARTNER(ORDER)
+        self.assertEqual(result["reason"], "no_referral")
+
+    def test_partner_delivery_failure_keeps_error_visible_for_outbox_retry(self):
+        bank.apply_topup_event.reset_mock()
+        bank.apply_topup_event.return_value = {"ok": False, "reason": "temporary_failure"}
+        with self.assertRaisesRegex(RuntimeError, "partner commission delivery"):
+            DELIVER_PARTNER(ORDER)
+        bank.apply_topup_event.assert_called_once()
+
+    async def test_paid_order_revalidates_provider_then_retries_partner_without_new_credit(self):
+        with patch.object(bank, "bank_call", new=AsyncMock(return_value=proof())) as call:
             result = await bank.reconcile(dict(ORDER, state="applied"))
             self.assertEqual(result["status"], "applied")
             self.partner.assert_called_once()
             self.apply.assert_not_called()
-            call.assert_not_awaited()
+            call.assert_awaited_once_with("GetState", {"PaymentId": ORDER["bank_payment_id"]})
+
+    async def test_pending_order_with_partial_refund_is_canceled_for_review(self):
+        partial = proof(Status="PARTIAL_REFUNDED", Amount=9000)
+        with patch.object(bank, "bank_call", new=AsyncMock(return_value=partial)):
+            with patch.object(bank, "cancel_pending") as canceled:
+                result = await bank.reconcile(dict(ORDER, state="pending"))
+        self.assertEqual(result["status"], "canceled")
+        canceled.assert_called_once()
+        self.apply.assert_not_called()
+        self.partner.assert_not_called()
+
+    async def test_paid_order_with_provider_refund_fails_closed_without_recredit(self):
+        refunded = proof(Status="REFUNDED", Success=True)
+        with patch.object(bank, "bank_call", new=AsyncMock(return_value=refunded)) as call:
+            with self.assertRaisesRegex(RuntimeError, "требуется отдельная сверка возврата"):
+                await bank.reconcile(dict(ORDER, state="applied"))
+            self.partner.assert_not_called()
+            self.apply.assert_not_called()
+            call.assert_awaited_once_with("GetState", {"PaymentId": ORDER["bank_payment_id"]})
 
     async def test_failed_telegram_edit_preserves_retry_and_partner_processing(self):
         order = dict(ORDER, state="applied")
         self.confirm_message.side_effect = TimeoutError()
-        self.assertEqual((await bank.reconcile(order))["status"], "applied")
-        self.partner.assert_called_once_with(order)
-        self.finish.assert_not_called()
-        self.confirm_message.side_effect = None
-        await bank.reconcile(order)
-        self.finish.assert_called_once_with(order)
-        self.apply.assert_not_called()
+        with patch.object(bank, "bank_call", new=AsyncMock(return_value=proof())) as call:
+            self.assertEqual((await bank.reconcile(order))["status"], "applied")
+            self.partner.assert_called_once_with(order)
+            self.finish.assert_not_called()
+            self.confirm_message.side_effect = None
+            await bank.reconcile(order)
+            self.finish.assert_called_once_with(order)
+            self.apply.assert_not_called()
+            self.assertEqual(call.await_count, 2)
 
     def test_chat_return_opens_bot_without_start_command(self):
         with patch.dict(os.environ, {"TELEGRAM_BOT_USERNAME": "@NabexDemoBot"}):

@@ -1,0 +1,623 @@
+/* Nabex Trend Marketplace. Cookie auth; all prices and generation recipes resolve on the server. */
+(() => {
+  'use strict';
+
+  /* BEGIN NABEX QUOTE DIAGNOSTICS V1 */
+  const __nabexQD = (() => {
+    try {
+      const target = '1db083f1-48f6-410d-986b-31fae160f8b6';
+      const params = new URLSearchParams(location.search);
+      if (params.get('quote_diag') !== '1' || params.get('edit') !== target) return null;
+      const build = 'nqd1-20260911', source = '685414c6d60667afe63ab3529c6b46e525048a1d862c70796f5d69ec4728fd3f';
+      const session = crypto.randomUUID();
+      const started = performance.now();
+      const receipts = new WeakMap();
+      let sequence = 0, quoteSequence = 0;
+      const round = value => typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : null;
+      const expiry = q => typeof q?.expires_at === 'number' ? round(q.expires_at * 1000) :
+        typeof q?.expires_at === 'string' ? round(new Date(q.expires_at).getTime()) : null;
+      const uuidOrNull = value => typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value) ? value : null;
+      const price = q => ({base_tokens:round(q?.base_tokens), markup_tokens:round(q?.markup_tokens), total_tokens:round(q?.total_tokens)});
+      function send(event, fields = {}) {
+        try {
+          if (sequence >= 20 || performance.now() - started > 1800000) return;
+          const record = {build, source, session, seq:++sequence, event, trend:target, ...fields};
+          const payload = JSON.stringify(record);
+          if (payload.length > 2200) return;
+          // A plain same-origin static file. Nginx records the numeric report
+          // in its access log. Never send cookies, quote_id, prompt or files.
+          void fetch('/_nabex_quote_diag_v1.txt?d=' + encodeURIComponent(payload), {
+            method:'GET', credentials:'omit', cache:'no-store', keepalive:true,
+            referrerPolicy:'no-referrer'
+          }).catch(() => {});
+        } catch {}
+      }
+      function begin(path, body) {
+        try {
+          if (path !== '/api/trends/' + target + '/quote' || body?.test !== true) return null;
+          return {wall:Date.now(), mono:performance.now()};
+        } catch {return null;}
+      }
+      function received(context, response, data) {
+        try {
+          if (!context) return;
+          const now = Date.now(), mono = performance.now();
+          if (!response.ok || !data || typeof data !== 'object') {
+            send('quote_http_error', {status:response.status, request_ms:round(mono-context.mono)});
+            return;
+          }
+          const expires = expiry(data), serverDate = round(Date.parse(response.headers.get('Date') || ''));
+          const record = {
+            quote_seq:++quoteSequence, status:response.status,
+            version:uuidOrNull(data.current_version_id || data.trend_version_id),
+            expires_type:typeof data.expires_at, expires_ms:expires,
+            client_received_ms:round(now), server_http_date_ms:serverDate,
+            request_ms:round(mono-context.mono),
+            request_wall_ms:round(now-context.wall),
+            remaining_at_receipt_ms:expires === null ? null : round(expires-now),
+            client_minus_http_date_ms:serverDate === null ? null : round(now-serverDate),
+            expires_minus_http_date_ms:serverDate === null || expires === null ? null : round(expires-serverDate),
+            ...price(data)
+          };
+          receipts.set(data, {record, mono, wall:now});
+          send('quote_received', record);
+        } catch {}
+      }
+      function expired(q) {
+        try {
+          const now=Date.now(), mono=performance.now(), saved=receipts.get(q), expires=expiry(q);
+          const elapsed=saved ? mono-saved.mono : null;
+          const wallElapsed=saved ? now-saved.wall : null;
+          send('quote_rejected_expired', {
+            quote_seq:saved?.record.quote_seq ?? null,
+            version:uuidOrNull(q?.current_version_id || q?.trend_version_id),
+            expires_type:typeof q?.expires_at, expires_ms:expires,
+            client_click_ms:round(now), remaining_at_click_ms:expires === null ? null : round(expires-now),
+            since_receipt_ms:round(elapsed), wall_since_receipt_ms:round(wallElapsed),
+            clock_jump_since_receipt_ms:saved ? round(wallElapsed-elapsed) : null,
+            ...price(q)
+          });
+        } catch {}
+      }
+      send('page_loaded', {client_ms:round(Date.now())});
+      return {begin, received, expired};
+    } catch {return null;}
+  })();
+  /* END NABEX QUOTE DIAGNOSTICS V1 */
+  const $ = (q, root = document) => root.querySelector(q);
+  const app = $('#tw-app');
+  const dialog = $('#tw-dialog');
+  const API = '/api/trends';
+  const CREATOR = '/api/creator';
+  const intentMemory = new Map();
+  const state = {user: null, config: {}, models: [], items: [], detail: null, editor: null, step: 0, quote: null, quoteRequest: 0, inputs: {}, busy: false, formTask: null, view: '', polls: new Set()};
+  const formTaskControls = new Map();
+  const statuses = {draft:'Черновик',test_required:'Нужна тестовая генерация',test_running:'Тестовая генерация',ready_for_review:'Готов к модерации',moderation:'На модерации',published:'Опубликован',rejected:'Отклонён',hidden:'Скрыт',suspended:'Приостановлен',archived:'В архиве',deleted:'Удалён',queued:'В очереди',running:'Создаётся',processing:'Создаётся',completed:'Готово',success:'Готово',failed:'Ошибка',cancelled:'Отменено',refunded:'Возврат',reserved:'Запрос принят',submitting:'Отправляем на генерацию',needs_reconciliation:'Проверяем статус — повторная оплата не требуется',pending:'Ожидает',available:'Доступно',approved:'Одобрен',paid:'Выплачено'};
+  const sorts = [['trending','В тренде'],['popular','Популярные'],['new','Новые'],['loved','Самые любимые'],['featured','Выбор Nabex']];
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const list = v => Array.isArray(v) ? v : (v?.items || []);
+  const n = v => Number(v || 0).toLocaleString('ru-RU');
+  const rub = v => `${(Number(v || 0) / 100).toLocaleString('ru-RU', {minimumFractionDigits:2, maximumFractionDigits:2})} ₽`;
+  const when = v => v ? new Date(v).toLocaleString('ru-RU') : '—';
+  const uid = () => crypto.randomUUID();
+  const attr = v => esc(v);
+  const checked = v => v ? ' checked' : '';
+  const selected = (a,b) => String(a) === String(b) ? ' selected' : '';
+  function safeUrl(value) { try { const u = new URL(String(value || ''), location.origin); return ['http:','https:'].includes(u.protocol) && value ? u.href : ''; } catch { return ''; } }
+  function toast(message, error = false) { const el = $('#tw-toast'); el.textContent = String(message); el.dataset.error = String(error); el.hidden = false; clearTimeout(toast.timer); toast.timer = setTimeout(() => { el.hidden = true; }, error ? 9000 : 5000); }
+  function requireIdleForm() {
+    if (state.formTask) throw new Error('Дождитесь завершения загрузки и сохранения файлов.');
+  }
+  function syncFormTask() {
+    const progress=$('#tw-form-progress');if(progress){progress.hidden=!state.formTask;progress.textContent=state.formTask || '';}
+
+    if (state.formTask) {
+      app.setAttribute('aria-busy','true');
+      for (const control of app.querySelectorAll('button, input, select, textarea')) {
+        const progress = control.dataset.action === 'editor-next' || control.id === 'tw-generate';
+        if (!formTaskControls.has(control)) formTaskControls.set(control,{disabled:control.disabled,text:progress ? control.textContent : null});
+        control.disabled = true;
+        if (progress) control.textContent = state.formTask;
+      }
+    } else {
+      for (const [control,previous] of formTaskControls) {
+        if (!control.isConnected) continue;
+        control.disabled = previous.disabled || control.dataset.locked === 'true';
+        if (previous.text !== null) control.textContent = previous.text;
+      }
+      formTaskControls.clear();
+      app.setAttribute('aria-busy','false');
+    }
+  }
+  async function withFormTask(label, operation) {
+    requireIdleForm();
+    if (state.busy) throw new Error('Дождитесь завершения текущего запроса.');
+    // Set before the first await: upload, draft binding and step changes share
+    // one lock, including controls recreated by an asynchronous render.
+    state.formTask = label;
+    syncFormTask();
+    try { return await operation(); }
+    finally { state.formTask = null; syncFormTask(); }
+  }
+  async function api(path, body, method) {
+    const options = {method: method || (body === undefined ? 'GET' : 'POST'), credentials:'include', cache:'no-store', headers:{Accept:'application/json'}};
+    if (body !== undefined) { options.body = body instanceof FormData ? body : JSON.stringify(body); if (!(body instanceof FormData)) options.headers['Content-Type'] = 'application/json'; }
+    const __qdStart = __nabexQD ? __nabexQD.begin(path, body) : null;
+    const response = await fetch(path, options);
+    const data = await response.json().catch(() => ({}));
+    if (__nabexQD) __nabexQD.received(__qdStart, response, data);
+    if (!response.ok) {
+      const detail = data.detail || data.message || data.error;
+      const message = typeof detail === 'string' ? detail : detail?.message || (Array.isArray(detail) ? 'Проверьте заполнение полей.' : `Не удалось выполнить действие (${response.status}).`);
+      const error = new Error(message); error.status = response.status; error.data = data; throw error;
+    }
+    return data;
+  }
+  function errorPanel(error) { app.innerHTML = `<div class="tw-empty"><h2>${error.status === 401 ? 'Войдите в Nabex' : error.status === 404 || error.status === 410 ? 'Этот тренд недоступен' : 'Не удалось загрузить'}</h2><p>${esc(error.message)}</p><div class="tw-actions"><a class="tw-button" href="/index.html#workspace">${error.status === 401 ? 'Войти' : 'Открыть Nabex'}</a><a class="tw-button tw-quiet" href="/trends">В каталог</a></div></div>`; }
+  function needAuth() { if (state.user) return true; showDialog('<h2>Войдите, чтобы продолжить</h2><p class="tw-muted">Используйте свой аккаунт Nabex. После входа вернитесь к этому тренду.</p><div class="tw-spacer"></div><a class="tw-button" href="/index.html#workspace">Войти в Nabex</a>'); return false; }
+  function showDialog(html) { $('#tw-dialog-content').innerHTML = html; if (!dialog.open) dialog.showModal(); }
+  function markNav(name) { document.querySelectorAll('[data-nav]').forEach(a => { if (a.dataset.nav === name) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current'); }); }
+  function badge(value) { return `<span class="tw-badge tw-status-${attr(value)}">${esc(statuses[value] || value || 'Черновик')}</span>`; }
+  function creatorName(item) { const c = item.creator || {}; return c.display_name || (c.username ? `@${c.username}` : '') || item.creator_name || 'Автор Nabex'; }
+  function creatorId(item) { return item.creator?.id || item.creator?.user_id || item.creator_id; }
+  function trendUrl(item) { return `/trend/${encodeURIComponent(item.slug || item.id)}`; }
+  function media(item, detail = false) {
+    const type = item.type || item.trend_type;
+    const src = safeUrl(type === 'video' && !detail ? item.cover_url : item.preview_url || item.preview_asset_url);
+    if (!src) return '<div class="tw-media-empty">Результат появится после тестовой генерации</div>';
+    if (type === 'video' && detail) return window.NabexTrendMedia.video(src, item.cover_url);
+    return window.NabexTrendMedia.image(src, {alt:item.title || 'Результат генерации', variant:detail ? 'preview' : 'thumb', lazy:!detail});
+  }
+  function card(item, own = false) {
+    const ownStatus = item.review_pending ? 'moderation' : item.draft_status || item.status;
+    return `<article class="tw-card"><a class="tw-card-media" href="${own ? `/trends?edit=${encodeURIComponent(item.id)}` : trendUrl(item)}">${media(item)}<span class="tw-badge">${item.type === 'video' ? 'Видео' : 'Фото'}</span></a><div class="tw-card-body"><h3><a href="${own ? `/trends?edit=${encodeURIComponent(item.id)}` : trendUrl(item)}">${esc(item.title || 'Без названия')}</a></h3>${own ? `<div>${badge(ownStatus)}</div>` : `<a class="tw-card-author" href="/trends?creator=${encodeURIComponent(creatorId(item) || '')}">${esc(creatorName(item))}</a>`}<div class="tw-card-bottom"><span>♡ ${n(item.likes_count ?? item.likes)} · Сделали ${n(item.successful_runs ?? item.successful_uses ?? item.successful_count)}</span><span class="tw-price">${(item.price_tokens ?? item.price?.total_tokens) != null ? `${n(item.price_tokens ?? item.price.total_tokens)} ток.` : '—'}</span></div>${own ? `<span class="tw-muted tw-text-small">Доход: ${item.earned_kopecks == null ? 'в статистике' : rub(item.earned_kopecks)}</span><div class="tw-actions"><a class="tw-button tw-quiet tw-small" href="/trends?edit=${encodeURIComponent(item.id)}">Редактировать</a><button class="tw-button tw-quiet tw-small" data-action="stats" data-id="${attr(item.id)}">Статистика</button>${item.status === 'hidden' && item.current_version_id ? `<button class="tw-button tw-quiet tw-small" data-action="restore" data-id="${attr(item.id)}">Вернуть в каталог</button>` : ''}${item.status === 'published' ? `<button class="tw-button tw-quiet tw-small" data-action="share" data-id="${attr(item.id)}">Поделиться</button><button class="tw-button tw-quiet tw-small" data-action="hide" data-id="${attr(item.id)}">Скрыть</button>` : ''}<button class="tw-button tw-danger tw-small" data-action="delete" data-id="${attr(item.id)}">Удалить</button></div>` : ''}</div></article>`;
+  }
+  async function catalog(append = false) {
+    state.view='catalog';
+    markNav('catalog');
+    const params = new URLSearchParams(location.search);
+    const query = new URLSearchParams({sort: params.get('sort') || 'trending'});
+    if (params.get('type')) query.set('type',params.get('type'));
+    if (params.get('q')) query.set('q',params.get('q'));
+    
+    if (append && state.cursor) query.set('cursor',state.cursor);
+    const data = await api(`${API}?${query}`);
+    state.items = append ? [...state.items,...list(data)] : list(data); state.cursor = data.next_cursor;
+    app.innerHTML = `<div class="tw-heading"><div><div class="tw-eyebrow">Nabex / Мастерская</div><h1>Выберите эффект.<br>Сделайте его своим.</h1><p>Готовые рецепты фото и видео: загрузите свои материалы и создайте результат.</p></div>${state.config.creation_enabled ? '<a class="tw-button" href="/trends?create=1">+ Создать тренд</a>' : ''}</div><div class="tw-filters"><div class="tw-tabs" aria-label="Тип тренда">${[['','Все'],['video','Видео'],['photo','Фото']].map(([v,t])=>`<button class="tw-tab" data-action="filter-type" data-type="${v}" aria-pressed="${(params.get('type') || '') === v}">${t}</button>`).join('')}</div><form class="tw-search" id="tw-search"><input aria-label="Поиск тренда" name="q" type="search" value="${attr(params.get('q') || '')}" placeholder="Найти тренд…"></form><select id="tw-sort" aria-label="Сортировка">${sorts.map(([v,t])=>`<option value="${v}"${selected(v,query.get('sort'))}>${t}</option>`).join('')}</select></div>${state.items.length ? `<div class="tw-grid">${state.items.map(i=>card(i)).join('')}</div>` : '<div class="tw-empty"><h2>Трендов пока нет</h2><p>Здесь появятся опубликованные рецепты авторов.</p></div>'}${state.cursor ? '<div class="tw-pager"><button class="tw-button tw-quiet" data-action="load-more">Показать ещё</button></div>' : ''}`;
+  }
+  function inputSlots(slots, test = false) { return (slots || []).map(s => `<div class="tw-upload"><strong>${esc(s.title || 'Ваш файл')}${s.required ? ' <span class="tw-required">*</span>' : ''}</strong>${s.instruction ? `<p>${esc(s.instruction)}</p>` : ''}<input type="file" data-slot="${attr(s.id)}" data-input-type="${attr(s.input_type || 'image')}" data-test="${test}" aria-label="${attr(s.title || 'Ваш файл')}" accept="${(s.input_type || 'image')==='image' ? 'image/jpeg,image/png,image/webp' : `${attr(s.input_type)}/*`}"${Number(s.max_files || 1) > 1 ? ' multiple' : ''}><p>Файлов: ${Number(s.min_files ?? (s.required ? 1 : 0))}–${Number(s.max_files || 1)}. ${s.input_type === 'video' ? 'Видео' : s.input_type === 'audio' ? 'Аудио' : 'JPG, PNG, WEBP'}.${s.validation_json?.max_bytes ? ` До ${n(s.validation_json.max_bytes/1048576)} МБ.` : ''}${s.validation_json?.min_width || s.validation_json?.min_height ? ` Минимум ${n(s.validation_json.min_width || 1)} × ${n(s.validation_json.min_height || 1)} px.` : ''}</p><div id="tw-slot-${attr(s.id)}" class="tw-file-list"></div></div>`).join(''); }
+  async function detail(slug) {
+    state.view='detail';
+    markNav('catalog'); state.inputs = {}; state.quote = null;
+    const data = await api(`${API}/${encodeURIComponent(slug)}`); const item = data.trend || data; state.detail = item;
+    document.title = `${item.title} — Мастерская Nabex`;
+    app.innerHTML = `<a class="tw-back" href="/trends">← Мастерская трендов</a><div class="tw-detail"><div class="tw-stack"><div class="tw-preview">${media(item,true)}</div><p class="tw-muted tw-text-small">Реальный результат генерации автора. Ваш результат может отличаться: эффект зависит от загруженных материалов.</p></div><div class="tw-detail-copy"><div class="tw-eyebrow">${item.type === 'video' ? 'Видео-тренд' : 'Фото-тренд'}</div><h1>${esc(item.title)}</h1><a class="tw-card-author" href="/trends?creator=${encodeURIComponent(creatorId(item) || '')}">${esc(creatorName(item))}</a><p class="tw-description">${esc(item.description)}</p><div class="tw-actions"><button class="tw-button tw-quiet" data-action="like" aria-pressed="${!!item.liked}"><span id="tw-like-label">${item.liked ? '♥' : '♡'} ${n(item.likes_count ?? item.likes)}</span></button><span class="tw-muted">Сделали ${n(item.successful_runs ?? item.successful_uses ?? item.successful_count)} раз</span><button class="tw-button tw-quiet tw-small" data-action="share-detail">Поделиться</button></div><div class="tw-panel tw-stack"><h2>Создать такой же</h2>${inputSlots(item.slots || item.input_slots)}${!(item.slots || item.input_slots || []).length ? '<p class="tw-muted">Для этого тренда дополнительные файлы не нужны.</p>' : ''}<div id="tw-quote" class="tw-pay"><div><span class="tw-muted tw-text-small">Стоимость</span><br><strong>${item.price_tokens != null ? `${n(item.price_tokens)} токенов` : 'Уточняем…'}</strong></div><button class="tw-button" id="tw-generate" data-action="run" disabled>Создать</button></div><div id="tw-run-status" aria-live="polite"></div></div><button class="tw-button tw-quiet tw-small" data-action="report">Пожаловаться</button></div></div>`;
+    api(`${API}/${encodeURIComponent(item.id)}/view`, {session_id:sessionId(),utm_source:new URLSearchParams(location.search).get('utm_source') || null,utm_medium:new URLSearchParams(location.search).get('utm_medium') || null,utm_campaign:new URLSearchParams(location.search).get('utm_campaign') || null,ref:new URLSearchParams(location.search).get('ref') || null,referrer:document.referrer || null}).catch(()=>{});
+    if (item.available === false) { $('#tw-run-status').innerHTML='<div class="tw-note">Этот тренд временно недоступен.</div>'; } else if (state.user) await updateQuote(false).then(current=>current && resumeIntent(item,false)).catch(error=>toast(error.message,true)); else { $('#tw-generate').disabled = false; $('#tw-generate').textContent = 'Войти и создать'; }
+  }
+  function sessionId() { try { let value = sessionStorage.getItem('nabex:trend-view-session'); if (!value) { value = uid(); sessionStorage.setItem('nabex:trend-view-session',value); } return value; } catch { return uid(); } }
+  async function updateQuote(test) {
+    const item = test ? state.editor : state.detail;
+    const target = $('#tw-quote'), user = state.user, request = ++state.quoteRequest;
+    const current = () => target?.isConnected && $('#tw-quote')===target && user===state.user && item===(test ? state.editor : state.detail) && request===state.quoteRequest;
+    state.quote = null;
+    const button = $('#tw-generate'); if (button) button.disabled=true;
+    try {
+      const quote = await api(`${API}/${encodeURIComponent(item.id)}/quote`,{test:!!test});
+      if (!current()) return false;
+      state.quote = quote;
+      if (target) target.innerHTML = `<div><span class="tw-muted tw-text-small">${test ? 'Тестовая генерация' : 'Стоимость'}</span><br><strong>${n(state.quote.total_tokens)} токенов</strong></div><button class="tw-button" id="tw-generate" data-action="${test ? 'test-run' : 'run'}">${test ? 'Оплатить и запустить тест' : 'Создать'}</button>`;
+      syncFormTask();
+      if (test && $('#tw-author-price')) $('#tw-author-price').innerHTML = priceLines(state.quote);
+      return true;
+    } catch (error) { if (!current()) return false; const el = $('#tw-run-status'); if (el) el.innerHTML = `<div class="tw-note tw-error">${esc(error.message)}</div>`; throw error; }
+  }
+  function priceLines(q) { return `<div class="tw-price-lines"><div><span>Базовая стоимость сейчас</span><strong>${n(q.base_tokens)} ток.</strong></div><div><span>Ваша наценка</span><strong>+${n(state.editor?.creator_markup_tokens ?? q.markup_tokens)} ток.</strong></div><div><span>Цена покупателю</span><strong>${q.buyer_total_tokens == null ? '—' : n(q.buyer_total_tokens)} ток.</strong></div></div><p class="tw-muted tw-text-small">Ориентировочный доход: ${rub(q.estimated_creator_reward_kopecks ?? q.expected_creator_reward_kopecks ?? q.creator_reward_kopecks)} за успешную покупку. Собственные запуски оплачиваются по базовой цене.</p>`; }
+  function showSelectedFiles(input, files) {
+    if (typeof URL.createObjectURL!=='function') return () => {};
+    const box=document.createElement('div');box.className='tw-local-files';
+    const urls=[];
+    for (const file of files) {
+      if (!file.type.startsWith('image/')) continue;
+      const img=document.createElement('img');const url=URL.createObjectURL(file);urls.push(url);
+      img.src=url;img.alt=file.name;box.append(img);
+    }
+    input.insertAdjacentElement('afterend',box);
+    return () => {box.remove();urls.forEach(url=>URL.revokeObjectURL(url));};
+  }
+  async function upload(file, kind, trend, resultType, versionId) {
+    const form = new FormData(); form.append('file',file); form.append('kind',kind); form.append('trend_id',String(trend.id)); form.append('result_type',resultType);
+    if (versionId) form.append('trend_version_id',String(versionId));
+    return api(`${API}/assets`,form);
+  }
+  async function slotUpload(input) {
+    if (!needAuth()) { input.value = ''; return; }
+    const test = input.dataset.test === 'true'; const trend = test ? state.editor : state.detail;
+    const slots = test ? state.editor.recipe.slots : trend.slots || trend.input_slots || [];
+    const slot = slots.find(s=>String(s.id) === input.dataset.slot); const files = [...input.files];
+    if (!files.length) return;
+    requireIdleForm();
+    if (!slot) throw new Error('Слот больше недоступен. Обновите страницу.');
+    if (files.length > Number(slot.max_files || 1)) { input.value=''; throw new Error(`В этот слот можно загрузить не больше ${slot.max_files || 1} файлов.`); }
+    for(const file of files){if(slot.validation_json?.max_bytes && file.size>slot.validation_json.max_bytes)throw new Error(`Файл превышает размер, разрешённый для слота «${slot.title}».`);}
+    return withFormTask('Загружаем файлы…',async () => {
+    const cleanup=showSelectedFiles(input,files);
+    const target = $(`#tw-slot-${CSS.escape(slot.id)}`); target.textContent = 'Сохраняем файлы…'; state.inputs[slot.id] = [];
+    try {
+      const assets = [];
+      for (const file of files) { const result = await upload(file,test ? 'test_input' : 'input',trend,slot.input_type || 'image', test ? state.editor.version?.id || state.editor.draft_version_id || state.editor.current_version_id : state.detail.current_version_id); assets.push({id:result.id || result.asset?.id,name:file.name}); }
+      state.inputs[slot.id] = assets;
+      target.innerHTML = assets.map(a=>`<span class="tw-file-chip">✓ ${esc(a.name)}</span>`).join('');
+    } catch (error) { target.textContent = 'Загрузка не завершена. Выберите файлы ещё раз.'; throw error; }
+    finally { input.value = ''; cleanup(); }
+    });
+  }
+  function validateInputs(test) {
+    const slots = test ? state.editor.recipe.slots : state.detail.slots || state.detail.input_slots || [];
+    for (const slot of slots) { const count = (state.inputs[slot.id] || []).length; if (count < Number(slot.min_files ?? (slot.required ? 1 : 0)) || count > Number(slot.max_files || 1)) throw new Error(`Проверьте файлы в слоте «${slot.title}».`); }
+    if ([...document.querySelectorAll('input[data-slot]')].some(i=>i.disabled)) throw new Error('Дождитесь завершения загрузки файлов.');
+  }
+  function intentStorageKey(id,test=false) {return `nabex:trend-intent:${state.user?.id || state.user?.workspace_user_id || state.user?.telegram_user_id || 'anonymous'}:${test ? 'test' : 'run'}:${id}`;}
+  function savedIntent(id,test=false) {
+    const key=intentStorageKey(id,test);
+    let record=intentMemory.get(key);
+    if (!record) try {record=JSON.parse(sessionStorage.getItem(key) || 'null');} catch {}
+    // V1's unscoped key is only recovered by an authenticated, buyer-scoped API
+    // lookup. Never assume a run belongs to the newly signed-in account.
+    if (!record) try {const legacy=JSON.parse(sessionStorage.getItem(`nabex:trend-intent:${id}`) || 'null');if(legacy)record={...legacy,legacy:true};} catch {}
+    return record && typeof record.id==='string' ? record : null;
+  }
+  function storeIntent(id,record,test=false) {
+    const key=intentStorageKey(id,test);intentMemory.set(key,record);
+    try {sessionStorage.setItem(key,JSON.stringify(record));} catch {}
+  }
+  function intentKey(item,quote,slotAssets,test=false) {
+    const fingerprint=JSON.stringify({version:quote.current_version_id || quote.trend_version_id || quote.quote_id,slots:slotAssets});
+    const old=savedIntent(item.id,test);
+    if (old?.fingerprint===fingerprint) {storeIntent(item.id,old,test);return old.id;}
+    const record={fingerprint,id:uid()};storeIntent(item.id,record,test);return record.id;
+  }
+  function forgetIntent(id,test=false) {
+    const key=intentStorageKey(id,test);intentMemory.delete(key);
+    try {sessionStorage.removeItem(key);sessionStorage.removeItem(`nabex:trend-intent:${id}`);} catch {}
+  }
+  async function resumeIntent(item,test=false) {
+    const record=savedIntent(item.id,test);if (!record) return false;
+    const btn=$('#tw-generate');
+    const setButton=(disabled,text)=>{if (btn) {btn.disabled=disabled;btn.textContent=text;const previous=formTaskControls.get(btn);if(previous){previous.disabled=disabled;previous.text=text;}}};
+    setButton(true,'Проверяем предыдущий запуск…');
+    const target=$('#tw-run-status'),user=state.user,inputs=JSON.stringify(state.inputs);
+    const current=()=>target?.isConnected && $('#tw-run-status')===target && $('#tw-generate')===btn && user===state.user && item===(test ? state.editor : state.detail);
+    try {
+      const data=await api(record.run_id ? `${API}/runs/${encodeURIComponent(record.run_id)}` : `${API}/operations/${encodeURIComponent(record.id)}`);
+      if (!current()) return false;
+      const runItem=data.run || data;
+      if (String(runItem.trend_id)!==String(item.id)) throw new Error('Не удалось сопоставить запуск. Проверьте историю Nabex.');
+      if (!!runItem.is_test!==!!test) {
+        if (!record.legacy) throw new Error('Не удалось сопоставить запуск. Проверьте историю Nabex.');
+        forgetIntent(item.id,test);
+        storeIntent(item.id,{...record,legacy:false,run_id:runItem.id},!!runItem.is_test);
+        setButton(false,test ? 'Оплатить и запустить тест' : 'Создать');
+        return false;
+      }
+      record.run_id=runItem.id;storeIntent(item.id,record,test);
+      if (btn) btn.dataset.locked='true';setButton(true,'Генерация запущена');
+      pollRun(runItem.id,test,item.id,runItem);return true;
+    } catch (error) {
+      if (!current()) return false;
+      if (error.status===404 && !record.run_id) {
+        // The request may still be in flight. Keep its key and saved asset IDs
+        // for an explicit retry; never create a new automatic paid operation.
+        if (record.slot_assets && !state.formTask && JSON.stringify(state.inputs)===inputs) state.inputs=Object.fromEntries(Object.entries(record.slot_assets).map(([k,ids])=>[k,ids.map(id=>({id}))]));
+        setButton(false,'Повторить запрос');
+        return false;
+      }
+      setButton(false,'Проверить запуск');if (btn) btn.dataset.action=test ? 'resume-test' : 'resume-run';
+      throw error;
+    } finally {syncFormTask();}
+  }
+  async function run(test) {
+    if (!needAuth() || state.busy) return;
+    requireIdleForm();
+    const existingItem=test ? state.editor : state.detail;
+    if (savedIntent(existingItem.id,test)?.run_id) {await resumeIntent(existingItem,test);return;}
+    validateInputs(test);
+    if (!state.quote) { if (!await updateQuote(test)) return; throw new Error('Стоимость обновлена. Проверьте её и нажмите кнопку ещё раз.'); }
+    if (state.quote.expires_at && (typeof state.quote.expires_at==='number' ? state.quote.expires_at*1000 : new Date(state.quote.expires_at).getTime()) < Date.now()) { if (__nabexQD) __nabexQD.expired(state.quote); if (!await updateQuote(test)) return; throw new Error('Стоимость обновлена. Подтвердите запуск ещё раз.'); }
+    const item = test ? state.editor : state.detail; const slotAssets = Object.fromEntries(Object.entries(state.inputs).map(([key,values])=>[key,values.map(v=>v.id)]));
+    state.busy = true; const btn = $('#tw-generate'); if (btn) { btn.disabled=true; btn.textContent='Принимаем запрос…'; }
+    let accepted = false;
+    try {
+      const payload = {quote_id:state.quote.quote_id,slot_assets:slotAssets,idempotency_key:intentKey(item,state.quote,slotAssets,test)};
+      const record=savedIntent(item.id,test);record.slot_assets=slotAssets;storeIntent(item.id,record,test);
+      const result = await api(test ? `${CREATOR}/trends/${encodeURIComponent(item.id)}/test-generate` : `${API}/${encodeURIComponent(item.id)}/run`,payload);
+      accepted = true; if (btn) btn.dataset.locked='true'; const runItem = result.run || result; const runId = runItem.id || runItem.trend_run_id || runItem.run_id;
+      if (!runId) { $('#tw-run-status').innerHTML='<div class="tw-note tw-success">Запрос принят. Результат появится в истории генераций.</div>'; return; }
+      record.run_id=runId;storeIntent(item.id,record,test);
+      $('#tw-run-status').innerHTML = '<div class="tw-note">Генерация запущена. Результат также появится в вашей истории Nabex.</div>';
+      if (btn) btn.textContent='Генерация запущена';
+      pollRun(runId,test,item.id);
+    } catch (error) {
+      if (error.status===409 && /(цен|услов|расч[её]т)/i.test(error.message)) {state.quote=null;await updateQuote(test);throw new Error('Стоимость обновлена. Проверьте цену и подтвердите запуск ещё раз.');}
+      throw error;
+    } finally { state.busy = false; if (btn && !accepted) { btn.disabled=false; btn.textContent=test ? 'Оплатить и запустить тест' : 'Создать'; } }
+  }
+  function pollRun(id,test,trendId,initial=null) {
+    let count=0;
+    const originalTarget=$('#tw-run-status'),user=state.user;
+    const current=()=>originalTarget?.isConnected && $('#tw-run-status')===originalTarget && user===state.user;
+    const tick = async () => {
+      if (!document.body.contains(app) || !current() || count++ > 1440) return;
+      if (test && (state.view && state.view!=='editor' || String(state.editor?.id)!==String(trendId))) return;
+      if (state.formTask) {const timer=setTimeout(()=>{state.polls.delete(timer);tick();},3000);state.polls.add(timer);return;}
+      try {
+        const data = initial || await api(`${API}/runs/${encodeURIComponent(id)}`); initial=null;
+        if (!current()) return;
+        if (test && (state.view && state.view!=='editor' || String(state.editor?.id)!==String(trendId))) return;
+        if (state.formTask) {initial=data;const timer=setTimeout(()=>{state.polls.delete(timer);tick();},3000);state.polls.add(timer);return;}
+        const item = data.run || data; const status = item.status;
+        const target = $('#tw-run-status'); if (!target) return;
+        target.innerHTML = `<div class="tw-note${['completed','success'].includes(status) ? ' tw-success' : ['failed','refunded','cancelled'].includes(status) ? ' tw-error' : ''}">${esc(item.message || statuses[status] || 'Генерация выполняется')}${['failed','refunded'].includes(status) ? '. Возврат списанных токенов обрабатывается автоматически.' : ''}</div><div class="tw-spacer"></div><a class="tw-button tw-quiet tw-small" href="/index.html#workspace">Открыть историю в Nabex</a>`;
+        if (['completed','success','failed','cancelled','refunded'].includes(status)) {
+          forgetIntent(trendId,test);
+          if (test && ['completed','success'].includes(status)) { toast('Тест готов. Теперь можно отправить тренд на модерацию.'); await edit(trendId,4); }
+          else if (test) {
+            const btn = $('#tw-generate');
+            if (btn) { btn.disabled=false; delete btn.dataset.locked; btn.dataset.action='test-run'; btn.textContent='Оплатить и запустить тест'; }
+            // Reload the version and price after terminal failure. A fresh paid
+            // operation is created only by the author's next explicit click.
+            await edit(trendId,3);
+            toast(item.message || 'Тест не завершён. Можно подготовить и запустить новый тест.',true);
+          }
+          else if (!test) { const btn = $('#tw-generate'); if (btn) { btn.disabled=false; delete btn.dataset.locked; btn.dataset.action='new-run'; btn.textContent='Создать ещё'; } }
+          return;
+        }
+      } catch (error) { if (error.status===401) return; }
+      const timer=setTimeout(()=>{state.polls.delete(timer);tick();},3000); state.polls.add(timer);
+    }; return tick();
+  }
+  async function studio() {
+    state.view='studio';
+    const previousFilter=$('#tw-own-status')?.value || '';
+    markNav('studio'); if (!needAuth()) { app.innerHTML='<div class="tw-empty"><h2>Мои тренды</h2><p>Войдите в Nabex, чтобы создавать рецепты и видеть статистику.</p><div class="tw-actions"><a class="tw-button" href="/index.html#workspace">Войти</a></div></div>'; return; }
+    const data = await api(`${CREATOR}/trends`); if(state.view!=='studio')return;
+    const snapshot=JSON.stringify(data);if($('#tw-own-status') && state.studioSnapshot===snapshot)return;
+    state.studioSnapshot=snapshot;state.items=list(data);
+    app.innerHTML=`<div class="tw-heading"><div><div class="tw-eyebrow">Creator Studio</div><h1>Мои тренды</h1><p>Ваши идеи, генерации и доход.</p></div><div class="tw-actions"><button class="tw-button tw-quiet" data-action="refresh-studio">Обновить статусы</button><button class="tw-button tw-quiet" data-action="wallet">Кошелёк автора</button>${state.config.creation_enabled ? '<a class="tw-button" href="/trends?create=1">+ Создать тренд</a>' : ''}</div></div><div class="tw-money-grid">${metric('Опубликовано',n(data.stats?.published ?? data.stats?.published_trends ?? state.items.filter(i=>i.status==='published').length))}${metric('Лайки',n(data.stats?.likes ?? state.items.reduce((s,i)=>s+Number(i.likes_count || 0),0)))}${metric('Успешные создания',n(data.stats?.successful_runs ?? data.stats?.successful_generations ?? state.items.reduce((s,i)=>s+Number(i.successful_runs || 0),0)))}${metric('Доход',rub(data.stats?.earned_kopecks ?? state.items.reduce((s,i)=>s+Number(i.earned_kopecks || 0),0)))}</div><div class="tw-spacer"></div><div class="tw-filters"><select id="tw-own-status" aria-label="Статус тренда"><option value="">Все статусы</option>${['draft','test_required','test_running','ready_for_review','moderation','published','rejected','hidden','suspended'].map(s=>`<option value="${s}">${statuses[s]}</option>`).join('')}</select></div><div id="tw-own-list">${state.items.length ? `<div class="tw-grid">${state.items.map(i=>card(i,true)).join('')}</div>` : '<div class="tw-empty"><h2>Первый тренд начинается с идеи</h2><p>Настройте рецепт, создайте пробный результат и отправьте его на публикацию.</p></div>'}</div>`;
+    const filter=$('#tw-own-status');if(filter && previousFilter){filter.value=previousFilter;filter.dispatchEvent(new Event('change',{bubbles:true}));}
+  }
+  function metric(label,value) { return `<div class="tw-metric"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`; }
+  async function creatorProfile(id) {
+    state.view='creator';
+    markNav('catalog'); const data = await api(`${API}/creators/${encodeURIComponent(id)}`); const creator=data.creator || data; state.items=list(data.trends || data.items);
+    app.innerHTML=`<a class="tw-back" href="/trends">← В каталог</a><div class="tw-heading"><div class="tw-profile">${safeUrl(creator.avatar_url) ? `<img class="tw-avatar" src="${attr(safeUrl(creator.avatar_url))}" alt="">` : ''}<div><div class="tw-eyebrow">Автор Nabex</div><h1>${esc(creator.display_name || creator.username || 'Автор')}</h1><p>${n(creator.published_count ?? creator.published_trends ?? state.items.length)} трендов · ${n(creator.likes_count)} лайков · ${n(creator.successful_runs)} созданий</p></div></div></div>${state.items.length ? `<div class="tw-grid">${state.items.map(i=>card(i)).join('')}</div>` : '<div class="tw-empty">Пока нет опубликованных трендов.</div>'}`;
+  }
+  async function loadModels() { if (!state.models.length) state.models=list(await api(`${API}/models`)); }
+  function modelOf(editor=state.editor) { return state.models.find(m=>(m.model_key || m.key)===editor?.recipe?.model_key); }
+  function defaultSlot() { return {id:uid(),position:0,input_type:'image',title:'Ваше фото',instruction:'Загрузите чёткое фото, подходящее для этого эффекта.',required:true,min_files:1,max_files:1,provider_mapping:'references'}; }
+  function chooseModel(key) {
+    const model=state.models.find(m=>(m.model_key || m.key)===key); if (!model) return;
+    state.editor.recipe={model_key:key,mode:model.modes?.[0] || 'default',prompt:'',settings:{...(model.defaults || {})},slots:[],fixed_assets:[]};
+    if (Number(model.max_references)>0 && state.editor.recipe.mode !== 'text_to_video' && state.editor.recipe.mode !== 'text_to_image') state.editor.recipe.slots=[defaultSlot()];
+  }
+  async function edit(id,step=0) {
+    state.view='editor';
+    markNav('studio'); if (!needAuth()) { app.innerHTML='<div class="tw-empty">Для создания тренда войдите в Nabex.</div>'; return; }
+    await loadModels(); state.inputs={}; state.quote=null; state.step=step;
+    if (id) {
+      const data=await api(`${CREATOR}/trends/${encodeURIComponent(id)}`); const trend=data.trend || data; const version=data.version || trend.version || {};
+      state.editor={...trend,revision:data.revision ?? trend.revision,version,recipe:JSON.parse(JSON.stringify(data.recipe || version.recipe || version.recipe_json || trend.recipe || {}))};
+      const r=state.editor.recipe; r.slots = r.slots || data.slots || version.slots || []; r.fixed_assets=r.fixed_assets || data.fixed_assets || version.fixed_assets || []; r.settings=r.settings || {}; r.prompt=r.prompt || version.prompt || ''; r.model_key=r.model_key || version.model_key;
+      if (trend.pending_metadata) Object.assign(state.editor,trend.pending_metadata);
+      state.editor._saved=editorSnapshot(state.editor);
+    } else {
+      if (!state.config.creation_enabled) throw new Error('Создание новых трендов временно закрыто.');
+      state.editor={type:'photo',title:'',description:'',language:'ru',creator_markup_tokens:Math.max(Number(state.config.min_markup_tokens || 0),state.config.allow_zero_markup===false ? 1 : 0),recipe:{}};
+      const model=state.models.find(m=>m.type==='photo'); if (model) chooseModel(model.model_key || model.key);
+    }
+    renderEditor();
+  }
+  function field(label,name,value,type='text',extra='') { return `<label class="tw-field"><span>${esc(label)}</span><input name="${attr(name)}" type="${attr(type)}" value="${attr(value)}" ${extra}></label>`; }
+  function settingsFields(model) {
+    const fields=model?.fields || Object.entries(model?.settings || {}).map(([key,values])=>({key,label:key,type:'select',options:values,default:model.defaults?.[key]}));
+    return fields.map(f=>{ const val=state.editor.recipe.settings[f.key] ?? f.default;
+      if (f.type==='boolean') return `<label class="tw-checkbox"><input type="checkbox" data-setting="${attr(f.key)}"${checked(val)}><span>${esc(f.label || f.key)}</span></label>`;
+      if (f.type==='select' || Array.isArray(f.options)) return `<label class="tw-field"><span>${esc(f.label || f.key)}</span><select data-setting="${attr(f.key)}" data-value-type="${typeof (f.options?.[0]?.value ?? f.options?.[0])}">${(f.options || []).map(o=>{const v=typeof o==='object' ? o.value : o;return `<option value="${attr(v)}"${selected(v,val)}>${esc(typeof o==='object' ? o.label : v)}</option>`;}).join('')}</select></label>`;
+      return `<label class="tw-field"><span>${esc(f.label || f.key)}</span><input type="number" data-setting="${attr(f.key)}" value="${attr(val)}"${f.min!=null ? ` min="${attr(f.min)}"` : ''}${f.max!=null ? ` max="${attr(f.max)}"` : ''}></label>`;
+    }).join('');
+  }
+  function renderSubmission() {
+    state.view='submitted';
+    app.innerHTML=`<section class="tw-editor tw-panel tw-stack tw-submitted"><span class="tw-badge tw-status-moderation">Ожидает проверки</span><h1>Тренд отправлен на модерацию</h1><p>Ожидайте проверки. Статус и решение модератора можно посмотреть в разделе «Мои тренды».</p><div class="tw-actions"><a class="tw-button" href="/trends.html?studio=1">Перейти в мои тренды</a></div></section>`;
+    syncFormTask();
+  }
+  function renderPublished() {
+    app.innerHTML=`<section class="tw-editor tw-panel tw-stack tw-submitted"><span class="tw-badge tw-status-published">Опубликован</span><h1>Тренд опубликован</h1><div class="tw-preview">${media(state.editor,true)}</div><p>Тренд появился в каталоге. Статистика доступна в разделе «Мои тренды».</p><div class="tw-actions"><a class="tw-button" href="/trends.html?studio=1">Мои тренды</a><button class="tw-button tw-quiet" data-action="share-editor">Поделиться</button><button class="tw-button tw-quiet" data-action="editor-step" data-step="0">Редактировать</button></div></section>`;
+    syncFormTask();
+  }
+  function renderEditor() {
+    const e=state.editor,r=e.recipe,m=modelOf(), steps=['Информация','Рецепт','Материалы','Тест','Публикация'];
+    if (e.review_pending) {renderSubmission();return;}
+    if (state.step===4 && e.status==='published' && !e.draft_version_id && !Object.keys(e.pending_metadata || {}).length) {renderPublished();return;}
+    let content='';
+    if (state.step===0) content=`<div class="tw-type-options">${[['photo','Фото','Карточкой станет сгенерированное изображение.'],['video','Видео','Реальный ролик и отдельная загруженная обложка.']].map(([v,t,d])=>`<button class="tw-type" type="button" data-action="editor-type" data-type="${v}" aria-pressed="${e.type===v}"${e.id ? ' disabled' : ''}><strong>${t}</strong><span>${d}</span></button>`).join('')}</div>${field('Название','title',e.title,'text','maxlength="100" required') }<label class="tw-field"><span>Короткое описание</span><textarea name="description" maxlength="2000" required>${esc(e.description)}</textarea></label>${field('Язык','language',e.language || 'ru','text','maxlength="16"')}<p class="tw-muted tw-text-small">Расскажите, какой эффект получит пользователь и какие материалы лучше подходят.</p>`;
+    if (state.step===1) content=`<label class="tw-field"><span>Модель</span><select name="model_key">${state.models.filter(x=>x.type===e.type).map(x=>`<option value="${attr(x.model_key || x.key)}"${selected(x.model_key || x.key,r.model_key)}>${esc(x.label || x.title || x.model_key || x.key)}</option>`).join('')}</select></label>${!m ? '<div class="tw-note">Для этого типа пока нет доступных моделей.</div>' : `<label class="tw-field"><span>Режим</span><select name="mode">${(m.modes || []).map(v=>`<option value="${attr(v)}"${selected(v,r.mode)}>${esc(modeLabel(v))}</option>`).join('')}</select></label><label class="tw-field"><span>Промпт</span><textarea name="prompt" maxlength="10000" required placeholder="Опишите эффект и роль каждого референса…">${esc(r.prompt || '')}</textarea><small>Промпт доступен вам и модерации. Покупатели видят только результат и поля для своих файлов.</small></label>${(m.fields || []).some(f=>f.key==='negative_prompt') ? `<label class="tw-field"><span>Негативный промпт</span><textarea name="negative_prompt">${esc(r.negative_prompt || '')}</textarea></label>` : ''}<div class="tw-two">${settingsFields(m)}</div>`}`;
+    if (state.step===2) content=`<div><h3>Материалы покупателя</h3><p class="tw-muted tw-text-small">Создайте по одному слоту для каждого нужного материала: например, «Ваше лицо» и «Фото одежды». Покупатель загрузит в них свои файлы. Свои фото для пробной генерации вы загрузите на следующем этапе «Тест». Сначала модель получает файлы из слотов, затем постоянные референсы.</p></div><div id="tw-slots" class="tw-stack">${(r.slots || []).map((s,i)=>`<div class="tw-slot" data-slot-editor="${attr(s.id)}"><div class="tw-slot-head"><h3>Слот ${i+1}</h3><button type="button" class="tw-button tw-danger tw-small" data-action="remove-slot" data-id="${attr(s.id)}">Удалить</button></div><div class="tw-two"><label class="tw-field"><span>Название</span><input data-slot-field="title" value="${attr(s.title)}" maxlength="100" required></label><label class="tw-field"><span>Тип файла</span><select data-slot-field="input_type">${(m?.input_types || ['image']).map(t=>`<option value="${t}"${selected(t,s.input_type)}>${t==='image' ? 'Фото' : t==='video' ? 'Видео' : 'Аудио'}</option>`).join('')}</select></label></div><label class="tw-field"><span>Подсказка</span><textarea data-slot-field="instruction" maxlength="500">${esc(s.instruction)}</textarea></label><label class="tw-checkbox"><input type="checkbox" data-slot-field="required"${checked(s.required)}><span>Обязательный материал</span></label><p class="tw-muted tw-text-small">${Number(s.max_files || 1)===1 ? 'Один файл в этом слоте.' : `До ${Number(s.max_files)} файлов в этом слоте.`}</p><details${Number(s.max_files || 1)>1 ? ' open' : ''}><summary>Несколько файлов в одном слоте</summary><p class="tw-muted tw-text-small">Используйте, например, для нескольких ракурсов одного лица. Для разных материалов добавьте отдельные слоты.</p><div class="tw-two"><label class="tw-field"><span>Минимум файлов</span><input type="number" data-slot-field="min_files" min="${s.required ? 1 : 0}" max="${Number(m?.max_references || 0)}" value="${Number(s.min_files ?? (s.required ? 1 : 0))}"></label><label class="tw-field"><span>Максимум файлов</span><input type="number" data-slot-field="max_files" min="1" max="${Number(m?.max_references || 0)}" value="${Number(s.max_files || 1)}"></label></div></details>${slotRuleFields(s,m)}</div>`).join('')}</div><button class="tw-button tw-quiet" type="button" data-action="add-slot"${Number(m?.max_references || 0)===0 ? ' disabled' : ''}>+ Добавить слот</button><div class="tw-slot"><h3>Постоянные референсы</h3><p class="tw-muted tw-text-small">Необязательные материалы автора, которые используются при каждом запуске: например, стиль или фон. Личное фото для пробного запуска загрузите на этапе «Тест» в нужный слот.</p><div class="tw-file-list">${(r.fixed_assets || []).map((a,i)=>`<span class="tw-file-chip">${window.NabexTrendMedia.image(`${API}/assets/${encodeURIComponent(a.asset_id)}`,{alt:`Референс ${i+1}`,variant:"thumb",small:true})}Референс ${i+1}<button type="button" data-action="remove-fixed" data-id="${attr(a.asset_id)}" aria-label="Убрать референс ${i+1}">×</button></span>`).join('')}</div><input type="file" id="tw-fixed-upload" multiple accept="${(m?.input_types || ['image']).map(t=>`${t}/*`).join(',')}" aria-label="Постоянные референсы"${Number(m?.max_references || 0)===0 ? ' disabled' : ''}><small class="tw-muted">Всего постоянных референсов и файлов покупателя: не больше ${Number(m?.max_references || 0)}.</small></div>${e.type==='video' ? `<div class="tw-slot"><h3>Обложка видео</h3>${safeUrl(e.cover_url) ? `${window.NabexTrendMedia.image(e.cover_url,{alt:"Обложка",variant:"thumb"})}` : ''}<input id="tw-cover-upload" type="file" accept="image/jpeg,image/png,image/webp" aria-label="Обложка видео"><p class="tw-muted tw-text-small">Для каталога и ссылки на тренд. Сам демонстрационный ролик появится только после генерации.</p>${e.video_cover_asset_id ? '<span class="tw-text-small">✓ Обложка сохранена</span>' : ''}</div>` : ''}`;
+    if (state.step===3) content=`<div class="tw-note">Загрузите свои пробные материалы в слоты ниже — так же, как это сделает покупатель. Эти файлы не станут постоянными референсами. Тест оплачивается по базовой цене модели, без авторской наценки.</div><div class="tw-preview">${media({...e,preview_url:e.version?.preview_url || e.preview_url},true)}</div>${inputSlots(r.slots,true)}<div id="tw-quote" class="tw-pay"><span class="tw-muted">Уточняем стоимость…</span></div><div id="tw-run-status" aria-live="polite"></div>`;
+    if (state.step===4) { const status=e.review_pending ? 'moderation' : e.draft_status || e.version?.status || e.status; const ready=['ready_for_review','rejected','published','hidden'].includes(status) && !!(e.version?.preview_asset_id || e.preview_asset_id || e.version?.preview_url || e.preview_url); content=`<div>${badge(status)}</div>${e.rejection_reason || e.moderation_reason || e.version?.rejection_reason ? `<div class="tw-note tw-error">${esc(e.rejection_reason || e.moderation_reason || e.version?.rejection_reason)}</div>` : ''}<div class="tw-preview">${media({...e,preview_url:e.version?.preview_url || e.preview_url},true)}</div>${field('Ваша наценка, токенов','creator_markup_tokens',e.creator_markup_tokens,'number',`min="${Math.max(Number(state.config.min_markup_tokens || 0),state.config.allow_zero_markup===false ? 1 : 0)}" max="${Number(state.config.max_markup_tokens ?? 10000)}" step="1"`)}<div class="tw-panel tw-stack" id="tw-author-price"><p class="tw-muted">Сохраните изменения, чтобы увидеть актуальную стоимость.</p></div><div class="tw-note">${e.current_version_id && e.draft_version_id ? 'Опубликованная версия продолжит работать до одобрения новой. Для нового рецепта нужен новый успешный тест.' : 'Первая публикация проходит модерацию. Изменение рецепта потребует нового платного теста.'}</div><button type="button" class="tw-button" data-action="submit"${ready ? '' : ' disabled'}>Отправить на модерацию</button>${!ready ? '<p class="tw-muted tw-text-small">Отправка станет доступна после успешной тестовой генерации.</p>' : ''}`; }
+    app.innerHTML=`<div class="tw-editor"><a class="tw-back" href="/trends?studio=1">← Мои тренды</a><div class="tw-heading"><div><div class="tw-eyebrow">Creator Studio</div><h1>${e.id ? 'Редактировать тренд' : 'Создать тренд'}</h1></div>${e.id ? '<button class="tw-button tw-quiet" type="button" data-action="save-draft">Сохранить</button>' : ''}</div><nav class="tw-stepper" aria-label="Этапы создания">${steps.map((s,i)=>`<button class="tw-step" type="button" data-action="editor-step" data-step="${i}"${state.step===i ? ' aria-current="step"' : ''}>${i+1}. ${s}</button>`).join('')}</nav><section class="tw-panel"><div class="tw-step-title"><h2>${steps[state.step]}</h2></div><form id="tw-editor-form" class="tw-stack">${content}</form><div id="tw-form-progress" class="tw-note" role="status" hidden></div><div class="tw-editor-footer"><button class="tw-button tw-quiet" type="button" data-action="editor-back"${state.step===0 ? ' disabled' : ''}>Назад</button>${state.step<4 ? '<button class="tw-button" type="button" data-action="editor-next">Далее</button>' : '<button class="tw-button tw-quiet" type="button" data-action="save-draft">Сохранить изменения</button>'}</div></section></div>`;
+    syncFormTask();
+    if (state.step===3 && e.id) updateQuote(true).then(current=>current && resumeIntent(e,true)).catch(error=>toast(error.message,true));
+    if (state.step===4 && e.id) {const priceTarget=$('#tw-author-price');api(`${API}/${encodeURIComponent(e.id)}/quote`,{test:true}).then(q=>{if (priceTarget?.isConnected && $('#tw-author-price')===priceTarget && state.editor===e) priceTarget.innerHTML=priceLines(q);}).catch(()=>{});}
+  }
+  function slotRuleFields(slot,model) {
+    const rules=slot.validation_json || {};
+    return `<details><summary>Требования к файлам</summary><div class="tw-spacer"></div><div class="tw-inline-fields"><label class="tw-field"><span>Максимальный размер, МБ</span><input type="number" data-slot-rule="max_bytes" min="1" max="${Number(model?.max_input_bytes || 10485760)/1048576}" step="1" value="${rules.max_bytes ? rules.max_bytes/1048576 : ''}" placeholder="До ${Number(model?.max_input_bytes || 10485760)/1048576}"></label>${[['min_width','Мин. ширина, px'],['min_height','Мин. высота, px'],['max_width','Макс. ширина, px'],['max_height','Макс. высота, px']].map(([key,label])=>`<label class="tw-field"><span>${label}</span><input type="number" data-slot-rule="${key}" min="1" max="30000" step="1" value="${attr(rules[key] || '')}" placeholder="Без ограничения"></label>`).join('')}</div></details>`;
+  }
+  function modeLabel(v) { return ({image:'Фото',video:'Видео',text_to_image:'Из текста',image_to_image:'Из изображения',text_to_video:'Видео из текста',image_to_video:'Видео из изображения',reference_to_video:'Видео по референсам',t2i:'Из текста',i2i:'Из изображения',t2v:'Видео из текста',i2v:'Видео из изображения',reference:'По референсам',omni_reference:'По референсам'})[v] || v; }
+  function captureEditor() {
+    if (!state.editor) return; const e=state.editor,r=e.recipe, form=$('#tw-editor-form'); if (!form) return;
+    for (const name of ['title','description','language']) { const el=form.elements.namedItem(name); if (el) e[name]=el.value.trim(); }
+    if (form.elements.namedItem('creator_markup_tokens')) e.creator_markup_tokens=Number(form.elements.namedItem('creator_markup_tokens').value);
+    for (const name of ['mode','prompt','negative_prompt']) { const el=form.elements.namedItem(name); if (el) r[name]=el.value; }
+    form.querySelectorAll('[data-setting]').forEach(el=>{ r.settings[el.dataset.setting] = el.type==='checkbox' ? el.checked : el.type==='number' || el.dataset.valueType==='number' ? Number(el.value) : el.dataset.valueType==='boolean' ? el.value==='true' : el.value; });
+    form.querySelectorAll('[data-slot-editor]').forEach(el=>{ const slot=r.slots.find(s=>s.id===el.dataset.slotEditor); if (!slot) return; el.querySelectorAll('[data-slot-field]').forEach(input=>{slot[input.dataset.slotField]=input.type==='checkbox' ? input.checked : input.type==='number' ? Number(input.value) : input.value;}); el.querySelectorAll('[data-slot-rule]').forEach(input=>{slot.validation_json=slot.validation_json || {};if(!input.value)delete slot.validation_json[input.dataset.slotRule];else slot.validation_json[input.dataset.slotRule]=Number(input.value)*(input.dataset.slotRule==='max_bytes' ? 1048576 : 1);}); });
+    r.slots?.forEach((s,i)=>{s.position=i;s.provider_mapping='references';});
+    r.fixed_assets?.forEach((a,i)=>{a.position=i;a.provider_mapping='references';});
+  }
+  function validateEditor() {
+    const e=state.editor,r=e.recipe,m=modelOf();
+    if (!e.title) throw new Error('Введите название тренда.');
+    if (!e.description?.trim()) throw new Error('Добавьте короткое описание эффекта.');
+    if (!m) throw new Error('Выберите доступную модель.');
+    if (!r.prompt?.trim()) throw new Error('Заполните промпт на этапе «Рецепт».');
+    const max=Number(m.max_references || 0); const total=(r.fixed_assets || []).length+(r.slots || []).reduce((v,s)=>v+Number(s.max_files || 1),0);
+    if (total>max) throw new Error(`Эта модель поддерживает до ${max} референсов. Уменьшите количество файлов или слотов.`);
+    for (const s of r.slots || []) if (!s.title?.trim() || s.min_files<0 || s.max_files<1 || s.max_files<s.min_files || s.required && s.min_files<1) throw new Error('Проверьте названия и ограничения слотов. У обязательного слота минимум один файл.');
+  }
+  function editorSnapshot(e) {return JSON.parse(JSON.stringify({title:e.title,description:e.description || '',language:e.language || 'ru',creator_markup_tokens:e.creator_markup_tokens,video_cover_asset_id:e.video_cover_asset_id || null,recipe:e.recipe}));}
+  async function saveDraft(silent=false) {
+    captureEditor(); const e=state.editor;
+    const payload={revision:e.revision,type:e.type,...editorSnapshot(e)};
+    if (!e.id || !e._saved || JSON.stringify(payload.recipe)!==JSON.stringify(e._saved.recipe)) validateEditor();
+    if (!e.title?.trim()) throw new Error('Введите название тренда.');
+    if (e.id && e._saved) for (const key of Object.keys(e._saved)) if (JSON.stringify(payload[key])===JSON.stringify(e._saved[key])) delete payload[key];
+    if (e.id && e._saved && !Object.keys(payload).some(k=>!['revision','type'].includes(k))) {if (!silent) toast('Изменения сохранены.');return e;}
+    const data=await api(`${CREATOR}/trends${e.id ? `/${encodeURIComponent(e.id)}` : ''}`,payload,e.id ? 'PATCH' : 'POST');
+    const saved=data.trend || data; const version=data.version || saved.version || {}; const previousRecipe=e.recipe;
+    Object.assign(e,saved); if (version.id) e.version=version;
+    const savedRecipe=data.recipe || version.recipe || version.recipe_json || previousRecipe;
+    e.recipe=JSON.parse(JSON.stringify({...savedRecipe,slots:data.slots || version.slots || savedRecipe.slots || previousRecipe.slots || [],fixed_assets:data.fixed_assets || version.fixed_assets || savedRecipe.fixed_assets || previousRecipe.fixed_assets || []}));
+    if (data.revision != null) e.revision=data.revision;
+    if (saved.pending_metadata) Object.assign(e,saved.pending_metadata);
+    e._saved=editorSnapshot(e);
+    if (e.id) history.replaceState({},'',`/trends?edit=${encodeURIComponent(e.id)}`);
+    if (!silent) toast('Тренд сохранён.'); return e;
+  }
+  async function changeStep(next) {
+    requireIdleForm();
+    if (next===state.step) return;
+    const form=$('#tw-editor-form');if(next>state.step && form && !form.reportValidity())return;
+    return withFormTask('Сохраняем…',async () => {
+    captureEditor();
+    if (next>0 && !state.editor.title) throw new Error('Сначала введите название тренда.');
+    if (next>=2) await saveDraft(true);
+    if (next!==state.step) state.inputs={}; state.quote=null; state.step=Math.max(0,Math.min(4,next));renderEditor();
+    });
+  }
+  async function uploadEditor(input,fixed) {
+    const files=[...input.files]; if (!files.length) return;
+    return withFormTask('Загружаем и сохраняем…',async () => {
+    const cleanup=showSelectedFiles(input,files);
+    try {
+      await saveDraft(true);
+      const e=state.editor,m=modelOf(); const total=(e.recipe.fixed_assets || []).length+(e.recipe.slots || []).reduce((s,x)=>s+Number(x.max_files || 1),0)+files.length;
+      if (fixed && total>Number(m.max_references || 0)) throw new Error('Превышено допустимое число референсов модели.');
+      for (const file of files) {
+        const type=file.type.split('/')[0]; if (!(fixed ? m.input_types : ['image']).includes(type)) throw new Error('Этот тип файла не поддерживается.');
+        const result=await upload(file,fixed ? 'fixed' : 'cover',e,type,e.version?.id || e.draft_version_id || e.current_version_id);
+        if (fixed) e.recipe.fixed_assets.push({asset_id:result.id || result.asset?.id,position:e.recipe.fixed_assets.length,provider_mapping:'references'});
+        else {e.video_cover_asset_id=result.id || result.asset?.id;e.cover_url=result.url || result.cover_url || result.asset?.url || '';}
+      }
+      await saveDraft(true); renderEditor(); toast(fixed ? 'Постоянные референсы сохранены.' : 'Обложка сохранена.');
+    } finally { input.value=''; cleanup(); }
+    });
+  }
+  async function stats(id) {
+    const data=await api(`${CREATOR}/trends/${encodeURIComponent(id)}/stats`);const s=data.stats || data;
+    const days=list(data.days || data.daily); const sources=list(data.sources || data.traffic);
+    showDialog(`<h2>Статистика тренда</h2><div class="tw-money-grid">${metric('Просмотры',n(s.views))}${metric('Уникальные просмотры',n(s.unique_views))}${metric('Лайки',n(s.likes ?? s.likes_count))}${metric('Успешные создания',n(s.successful_runs ?? s.successful_generations))}${metric('Ошибки генерации',n(s.failed_runs ?? s.failed_generations))}${metric('Созданий на 100 просмотров',`${Number(s.conversion || 0).toLocaleString('ru-RU',{maximumFractionDigits:2})}`)}${metric('Доход',rub(s.earned_kopecks))}${metric('На удержании',rub(s.pending_kopecks))}${metric('Прошло удержание',rub(s.available_earned_kopecks ?? s.available_kopecks))}</div>${days.length ? `<div class="tw-spacer"></div><h3>По дням</h3>${table(['Дата','Просмотры','Создания','Доход'],days.map(d=>[esc(d.day || d.date),n(d.views),n(d.successful_runs ?? d.successful_generations),d.earned_kopecks == null ? '—' : rub(d.earned_kopecks)]))}` : '<div class="tw-spacer"></div><p class="tw-muted">Дневная статистика появится после первых посещений.</p>'}${sources.length ? `<div class="tw-spacer"></div><h3>Источники переходов</h3>${table(['Источник','Переходы'],sources.map(s=>[esc(s.source || 'direct'),n(s.views || s.count)]))}` : ''}`);
+  }
+  function table(headers,rows) { return `<div class="tw-table-wrap"><table class="tw-table"><thead><tr>${headers.map(h=>`<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.length ? rows.map(row=>`<tr>${row.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${headers.length}">Пока нет операций</td></tr>`}</tbody></table></div>`; }
+  async function wallet() {
+    if (!needAuth()) return;
+    const results=await Promise.all([api(`${CREATOR}/wallet`),api(`${CREATOR}/ledger`),api(`${CREATOR}/payouts`)]);
+    const data=results[0],w=data.wallet || data;
+    showDialog(`<h2>Кошелёк автора</h2><div class="tw-money-grid">${metric('На удержании',rub(w.pending_kopecks))}${metric('Доступно',rub(w.available_kopecks))}${metric('Выплачено',rub(w.paid_kopecks))}${metric('В выплатах',rub(w.reserved_kopecks || w.payout_pending_kopecks))}</div><div class="tw-spacer"></div>${w.balance_frozen || w.payouts_frozen ? '<div class="tw-note">Выплаты временно приостановлены. Обратитесь в поддержку.</div>' : ''}${state.config.payouts_enabled ? `<form id="tw-payout-form" class="tw-stack"><label class="tw-field"><span>Сумма вывода, ₽</span><input name="amount" type="number" min="${Number(state.config.min_payout_kopecks || 0)/100}" max="${Number(w.available_kopecks || 0)/100}" step="0.01" required><small>Минимум ${rub(state.config.min_payout_kopecks)}.</small></label><label class="tw-field"><span>Реквизиты для выплаты</span><textarea name="details" maxlength="2000" required placeholder="Укажите реквизиты по условиям работы с авторами"></textarea></label><button class="tw-button"${w.balance_frozen || w.payouts_frozen ? ' disabled' : ''}>Запросить вывод</button></form>` : '<div class="tw-note">Вывод средств пока закрыт. Доступность выплат будет объявлена отдельно.</div>'}<div class="tw-spacer"></div><h3>История выплат</h3>${table(['Дата','Сумма','Статус','Действие'],list(results[2]).map(p=>[when(p.created_at),rub(p.amount_kopecks),badge(p.status),p.status==='pending' ? `<button class="tw-button tw-quiet tw-small" data-action="cancel-payout" data-id="${attr(p.id)}">Отменить</button>` : '—']))}<div class="tw-spacer"></div><h3>Движение авторских средств</h3>${table(['Дата','Операция','Сумма'],list(results[1]).map(l=>[when(l.created_at),esc(ledgerLabel(l.operation_type || l.kind || l.type)),rub(l.amount_kopecks ?? l.delta_kopecks)]))}`);
+  }
+  function ledgerLabel(v) { return ({reward_pending:'Доход на удержании',reward_released:'Доход доступен',reward_reversed:'Доход отменён',manual_adjustment:'Корректировка',payout_requested:'Запрос выплаты',payout_paid:'Выплата',payout_rejected:'Выплата отклонена',chargeback_adjustment:'Корректировка возврата'})[v] || v || 'Операция'; }
+  async function share(item) {
+    const shared=new URL(trendUrl(item),location.origin);if(creatorId(item))shared.searchParams.set('ref',String(creatorId(item)));const url=shared.href;
+    showDialog(`<h2>Поделиться трендом</h2><p>${esc(item.title || 'Тренд Nabex')}</p><div class="tw-spacer"></div><input id="tw-share-url" value="${attr(url)}" readonly aria-label="Ссылка на тренд"><div class="tw-spacer"></div><div class="tw-actions"><button class="tw-button" data-action="copy-share">Скопировать ссылку</button><a class="tw-button tw-quiet" target="_blank" rel="noopener noreferrer" href="https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(item.title || '')}">Telegram</a><a class="tw-button tw-quiet" target="_blank" rel="noopener noreferrer" href="https://vk.com/share.php?url=${encodeURIComponent(url)}">VK</a></div>`);
+  }
+  function deleteDialog(id) { showDialog(`<h2>Удалить тренд?</h2><p>Он исчезнет из каталога, а новые запуски станут недоступны. Это действие нельзя отменить.</p><div class="tw-spacer"></div><p class="tw-muted">Уже оплаченные генерации завершатся. Результаты покупателей и ваш заработок сохранятся.</p><div class="tw-spacer"></div><div class="tw-actions"><button class="tw-button tw-danger" data-action="confirm-delete" data-id="${attr(id)}">Удалить тренд</button><button class="tw-button tw-quiet" data-action="close-dialog">Отмена</button></div>`); }
+  async function navigateCatalog(key,value) { const p=new URLSearchParams(location.search); if (value) p.set(key,value);else p.delete(key); history.pushState({},'',`/trends${p.size ? `?${p}` : ''}`); await catalog(); }
+  async function action(button) {
+    const name=button.dataset.action,id=button.dataset.id;
+    if (name==='close-dialog') {dialog.close();return;}
+    requireIdleForm();
+    if (name==='filter-type') return navigateCatalog('type',button.dataset.type);
+    if (name==='load-more') return catalog(true);
+    if (name==='resume-run' || name==='resume-test') return resumeIntent(name==='resume-test' ? state.editor : state.detail,name==='resume-test');
+    if (name==='run' || name==='test-run') return run(name==='test-run');
+    if (name==='new-run') {state.inputs={};document.querySelectorAll('input[data-slot]').forEach(i=>{i.value='';const el=$(`#tw-slot-${CSS.escape(i.dataset.slot)}`);if(el)el.textContent='';});await updateQuote(false);$('#tw-run-status').innerHTML='';return;}
+    if (name==='like') {if (!needAuth())return;const t=state.detail;await api(`${API}/${encodeURIComponent(t.id)}/like`,t.liked ? undefined : {},t.liked ? 'DELETE' : 'POST');t.likes_count=Number(t.likes_count ?? t.likes ?? 0)+(t.liked ? -1 : 1);t.liked=!t.liked;button.setAttribute('aria-pressed',String(t.liked));$('#tw-like-label').textContent=`${t.liked ? '♥' : '♡'} ${n(t.likes_count)}`;return;}
+    if (name==='share-detail') return share(state.detail);
+    if (name==='share') return share(state.items.find(i=>String(i.id)===String(id)) || {id});
+    if (name==='copy-share') {const el=$('#tw-share-url');try{await navigator.clipboard.writeText(el.value);toast('Ссылка скопирована.');}catch{el.select();toast('Выделите и скопируйте ссылку.');}return;}
+    if (name==='report') {if(!needAuth())return;showDialog('<h2>Пожаловаться на тренд</h2><form id="tw-report-form" class="tw-stack"><label class="tw-field"><span>Причина</span><select name="category"><option value="misleading">Результат вводит в заблуждение</option><option value="rights">Нарушение прав</option><option value="unsafe">Недопустимое содержание</option><option value="spam">Спам</option><option value="other">Другая причина</option></select></label><label class="tw-field"><span>Комментарий</span><textarea name="comment" maxlength="2000" required></textarea></label><button class="tw-button">Отправить жалобу</button></form>');return;}
+    if (name==='share-editor') return share(state.editor);
+    if (name==='refresh-studio') return studio();
+    if (name==='wallet') return wallet();
+    if (name==='cancel-payout') {await api(`${CREATOR}/payouts/${encodeURIComponent(id)}/cancel`,{});toast('Запрос на выплату отменён.');return wallet();}
+    if (name==='stats') return stats(id);
+    if (name==='delete') return deleteDialog(id);
+    if (name==='confirm-delete') {await api(`${CREATOR}/trends/${encodeURIComponent(id)}`,undefined,'DELETE');dialog.close();toast('Тренд удалён.');return studio();}
+    if (name==='restore') {const item=state.items.find(i=>String(i.id)===String(id));await api(`${CREATOR}/trends/${encodeURIComponent(id)}/restore`,{revision:item?.revision});toast('Тренд снова опубликован.');return studio();}
+    if (name==='hide') {await api(`${CREATOR}/trends/${encodeURIComponent(id)}/hide`,{});toast('Тренд скрыт.');return studio();}
+    if (name==='editor-type') {captureEditor();state.editor.type=button.dataset.type;const m=state.models.find(m=>m.type===state.editor.type);if(m)chooseModel(m.model_key || m.key);else state.editor.recipe={settings:{},slots:[],fixed_assets:[],prompt:''};return renderEditor();}
+    if (name==='editor-next') return changeStep(state.step+1);
+    if (name==='editor-back') return changeStep(state.step-1);
+    if (name==='editor-step') return changeStep(Number(button.dataset.step));
+    if (name==='save-draft') return withFormTask('Сохраняем…',async () => {await saveDraft();return renderEditor();});
+    if (name==='add-slot') {captureEditor();const r=state.editor.recipe,max=Number(modelOf()?.max_references || 0);if(r.slots.length+(r.fixed_assets || []).length>=max)throw new Error('Достигнуто максимальное количество референсов модели.');r.slots.push({...defaultSlot(),position:r.slots.length});return renderEditor();}
+    if (name==='remove-slot') {captureEditor();state.editor.recipe.slots=state.editor.recipe.slots.filter(s=>s.id!==id);return renderEditor();}
+    if (name==='remove-fixed') {captureEditor();state.editor.recipe.fixed_assets=state.editor.recipe.fixed_assets.filter(s=>s.asset_id!==id);return renderEditor();}
+    if (name==='submit') return withFormTask('Отправляем на модерацию…',async () => {
+      await saveDraft(true);
+      const data=await api(`${CREATOR}/trends/${encodeURIComponent(state.editor.id)}/submit`,{revision:state.editor.revision});
+      Object.assign(state.editor,data.trend || data,{review_pending:true});
+      state.polls.forEach(clearTimeout);state.polls.clear();
+      renderSubmission();
+    });
+  }
+  document.addEventListener('click',async event=>{if(state.formTask && event.target.closest('a[href]')){event.preventDefault();toast('Дождитесь завершения загрузки и сохранения файлов.');return;}const button=event.target.closest('[data-action]');if(!button || button.disabled)return;event.preventDefault();button.disabled=true;try{await action(button);}catch(error){toast(error.message,true);}finally{if(button.isConnected && button.dataset.locked!=='true' && !state.formTask)button.disabled=false;}});
+  document.addEventListener('change',async event=>{const input=event.target;try{
+    requireIdleForm();
+    if(input.id==='tw-sort')await navigateCatalog('sort',input.value);
+    if(input.dataset.slotField==='required'){const minimum=input.closest('[data-slot-editor]').querySelector('[data-slot-field="min_files"]');minimum.min=input.checked?'1':'0';minimum.value=input.checked?Math.max(1,Number(minimum.value)):0;}
+    if(input.dataset.slot)await slotUpload(input);
+    if(input.id==='tw-fixed-upload' || input.id==='tw-cover-upload')await uploadEditor(input,input.id==='tw-fixed-upload');
+    if(input.name==='model_key'){const previous=state.editor.recipe.model_key;if((state.editor.recipe.prompt || state.editor.recipe.fixed_assets?.length) && !window.confirm('Смена модели сбросит параметры, слоты и выбранные референсы этого черновика. Продолжить?')){input.value=previous;return;}captureEditor();chooseModel(input.value);renderEditor();}
+    if(input.name==='mode'){const r=state.editor.recipe,next=input.value,previous=r.mode;if(next.startsWith('text_to_') && (r.slots?.length || r.fixed_assets?.length)){if(!window.confirm('Режим из текста не использует референсы. Убрать слоты и постоянные референсы из этого черновика?')){input.value=previous;return;}r.slots=[];r.fixed_assets=[];}r.mode=next;if(!next.startsWith('text_to_') && !r.slots?.length && !r.fixed_assets?.length)r.slots=[defaultSlot()];}
+    if(input.id==='tw-own-status'){const values=state.items.filter(i=>!input.value || (i.review_pending ? 'moderation' : i.draft_status || i.status)===input.value);$('#tw-own-list').innerHTML=values.length ? `<div class="tw-grid">${values.map(i=>card(i,true)).join('')}</div>` : '<div class="tw-empty">Трендов с этим статусом нет.</div>';}
+  }catch(error){toast(error.message,true);}});
+  document.addEventListener('submit',async event=>{const form=event.target;if(!['tw-search','tw-report-form','tw-payout-form','tw-editor-form'].includes(form.id))return;event.preventDefault();const button=form.querySelector('button[type="submit"],button:not([type])');if(button?.disabled)return;if(button)button.disabled=true;try{
+    if(form.id==='tw-search')await navigateCatalog('q',form.elements.q.value.trim());
+    if(form.id==='tw-report-form'){await api(`${API}/${encodeURIComponent(state.detail.id)}/reports`,{category:form.elements.category.value,comment:form.elements.comment.value});dialog.close();toast('Жалоба отправлена на рассмотрение.');}
+    if(form.id==='tw-payout-form'){const amountText=form.elements.amount.value;if(!/^\d+(\.\d{1,2})?$/.test(amountText))throw new Error('Введите сумму с точностью до копейки.');const [major,minor='']=amountText.split('.');const amount=Number(major)*100+Number(minor.padEnd(2,'0'));if(!Number.isSafeInteger(amount) || amount<1)throw new Error('Проверьте сумму выплаты.');const details=form.elements.details.value.trim(),payoutKey=intentKey({id:'payout:'+String(state.user.id || state.user.workspace_user_id || '')},{quote_id:String(amount)},{details});await api(`${CREATOR}/payouts`,{amount_kopecks:amount,payout_details:details,idempotency_key:payoutKey});forgetIntent('payout:'+String(state.user.id || state.user.workspace_user_id || ''));toast('Запрос на вывод создан.');await wallet();}
+  }catch(error){toast(error.message,true);}finally{if(button?.isConnected)button.disabled=false;}});
+  dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left || event.clientX>r.right || event.clientY<r.top || event.clientY>r.bottom)dialog.close();}});
+  window.addEventListener('popstate',()=>route().catch(errorPanel));
+  let studioRefresh = null, lastStudioRefresh = 0;
+  function refreshStudioOnReturn() {
+    if (document.hidden || state.view!=='studio' || dialog.open || state.formTask || studioRefresh || Date.now()-lastStudioRefresh<1500) return;
+    lastStudioRefresh=Date.now();
+    studioRefresh=studio().catch(e=>toast(e.message,true)).finally(()=>{studioRefresh=null;});
+    return studioRefresh;
+  }
+  window.addEventListener('focus',refreshStudioOnReturn);
+  document.addEventListener('visibilitychange',refreshStudioOnReturn);
+  async function route() {
+    state.polls.forEach(clearTimeout);state.polls.clear(); app.setAttribute('aria-busy','true');
+    try {const p=new URLSearchParams(location.search),slug=location.pathname.match(/^\/trend\/([^/]+)\/?$/)?.[1];if(slug)await detail(decodeURIComponent(slug));else if(p.has('creator'))await creatorProfile(p.get('creator'));else if(p.has('create'))await edit();else if(p.has('edit'))await edit(p.get('edit'));else if(p.has('studio'))await studio();else await catalog();}finally{app.setAttribute('aria-busy','false');}
+  }
+  async function boot() {
+    const results=await Promise.allSettled([api(`${API}/config`),api('/api/workspace/me')]);
+    if(results[0].status==='fulfilled')state.config=results[0].value;else throw results[0].reason;
+    if(results[1].status==='fulfilled'){state.user=results[1].value.user || results[1].value.account || null;if(state.user)$('#tw-account').textContent='Мой Nabex';}
+    if(!state.config.marketplace_enabled){app.innerHTML='<div class="tw-empty"><h2>Мастерская скоро откроется</h2><p>Пока вы можете создавать фото и видео в обычных студиях Nabex.</p><div class="tw-actions"><a class="tw-button" href="/index.html#workspace">Открыть Nabex</a></div></div>';app.setAttribute('aria-busy','false');return;}
+    await route();
+  }
+  boot().catch(errorPanel);
+})();

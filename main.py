@@ -12,7 +12,8 @@ import copy
 import tempfile
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 from io import BytesIO
-from typing import Optional, Literal, Dict, Any, Tuple, List, Union
+from media_files import MediaFiles
+from typing import BinaryIO, Optional, Literal, Dict, Any, Tuple, List, Union
 
 import httpx
 from telegram_http_client import telegram_http_client
@@ -23,7 +24,9 @@ from safe_errors import redact_secrets, public_error_text, safe_print as print, 
 
 install_secret_log_redaction()
 
+from nano_pro_queue import NanoProEnqueueUnknown, enqueue_nano_pro
 from queue_redis import (
+    get_redis,
     acquire_generation_lock,
     claim_reliable_submission,
     claim_reliable_user_settlement_reconciliation,
@@ -45,6 +48,7 @@ from queue_redis import (
     set_reliable_submission_status,
     set_reliable_user_settlement_block,
 )
+import seedance_standard_toapis
 from chat_file_text import extract_file_text
 from chat_memory_redis import reset_tg_chat_memory
 from kie_gpt_chat import KIE_GPT_MODEL, KIE_GPT_TITLE
@@ -64,7 +68,7 @@ from kie_claude_chat import (
     kie_claude_summarize_dialogue,
     normalize_kie_claude_model,
 )
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from db_supabase import track_user_activity, get_basic_stats, supabase as sb
@@ -83,6 +87,8 @@ from veo_billing import calc_veo_charge, format_veo_charge_line
 from billing_db import (
     ensure_user_row,
     get_balance,
+    get_stars_topup,
+    get_legacy_stars_topup,
     get_balance_history,
     add_tokens,
     ledger_ref_exists,
@@ -103,6 +109,7 @@ from free_plan_limits import (
 )
 from nano_banana import run_nano_banana
 from nano_banana_pro_new_kie import nano_banana_pro_new_cost
+from app.services import nano_banana_pro_billing
 from nano_banana_2_lite_kie import nano_banana_2_lite_cost, normalize_nano_banana_2_lite_aspect_ratio
 from gpt_image_2_kie import (
     KIE_GPT_IMAGE_2_MAX_INPUT_MB,
@@ -168,6 +175,10 @@ from subscriptions_db import get_current_subscription, get_subscription_plan, se
 from kling3_pricing import calculate_kling3_price
 from kling3_telegram_handler import handle_kling3_wait_prompt
 from kling3_kie_telegram_handler import handle_kling3_kie_wait_prompt
+from kling45_telegram_handler import handle_kling45_wait_prompt, kling45_telegram_enabled
+from kling45_first_attempt import kling45_1080p_enabled, kling45_generation_allowed
+from kling45_production_pilot import deliver_production_fixture, production_pilot
+from kling45_pricing import KLING45_TOKENS_PER_SEC, calculate_kling45_price
 from kling3_turbo_telegram_handler import handle_kling3_turbo_wait_prompt
 from kling3_turbo_kie import (
     calculate_kling3_turbo_price,
@@ -241,9 +252,18 @@ from happywan_billing import (
     mark_happywan_refund_pending, mark_happywan_refund_reconciled,
 )
 from app.routers.tts import router as tts_router
+from app.services.eleven_tts import (
+    KIE_TTS_FEMALE_VOICES,
+    KIE_TTS_MALE_VOICES,
+    KIE_TTS_VOICE_IDS,
+    KIE_TTS_VOICE_UNAVAILABLE,
+)
 from app.services.video_editor_service import create_workspace_upload_record, probe_media
 
 app = FastAPI()
+kling45_fixture = production_pilot()
+if kling45_fixture is not None:
+    kling45_fixture.mount(app)
 
 # CORS: production must allow only real frontends.
 # Website frontend: https://nabex.ru / https://www.nabex.ru
@@ -280,6 +300,7 @@ from app.routers.kling3 import router as kling3_router
 from app.routers.kling3_kie import router as kling3_kie_router
 from app.routers.kling4 import router as kling4_router
 from app.routers.admin_auth import router as admin_auth_router
+from analytics.fifo_admin_api import router as fifo_admin_router
 from app.routers.admin_top import router as admin_top_router
 from app.routers.provider_balances_admin import router as provider_balances_admin_router
 from app.routers.prompts import router as prompts_router
@@ -291,6 +312,8 @@ from app.routers.site_builder_api import router as site_builder_router
 from app.routers.partner_program_api import router as partner_program_router
 from app.services.partner_program import (
     PARTNER_MIN_PAYOUT_RUB,
+    partner_rewards_mode,
+    partner_token_summary,
     PartnerProgramError,
     create_partner_payout,
     ensure_partner_profile,
@@ -308,6 +331,7 @@ app.include_router(kling3_router, prefix="/api/kling3", tags=["kling3"])
 app.include_router(kling3_kie_router, prefix="/api/kling3-kie", tags=["kling3-kie"])
 app.include_router(kling4_router)
 app.include_router(admin_auth_router)
+app.include_router(fifo_admin_router)
 app.include_router(admin_top_router, prefix="/api/admin", tags=["admin"])
 app.include_router(provider_balances_admin_router, prefix="/api/admin", tags=["admin-balances"])
 app.include_router(prompts_router, prefix="/api/prompts", tags=["prompts"])
@@ -325,10 +349,6 @@ app.include_router(trend_marketplace_router)
 app.include_router(trend_marketplace_pages)
 
 APP_VERSION = "v7-suno-callback-dedup-fix"
-try:
-    UVICORN_LOGGER.info("BOOT: main.py %s loaded", APP_VERSION)
-except Exception:
-    pass
 
 
 # ---- logging (ensure INFO shows up in Render/Uvicorn logs) ----
@@ -337,6 +357,7 @@ except Exception:
 UVICORN_LOGGER = logging.getLogger('uvicorn.error')
 if UVICORN_LOGGER.level > logging.INFO:
     UVICORN_LOGGER.setLevel(logging.INFO)
+UVICORN_LOGGER.info("BOOT: main.py %s loaded", APP_VERSION)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 WORKSPACE_MEDIA_QUEUE_NAME = (os.getenv("WORKSPACE_MEDIA_QUEUE_NAME", "workspace_media") or "workspace_media").strip() or "workspace_media"
@@ -516,11 +537,26 @@ def _partner_payout_status_label(value: Any) -> str:
     status = str(value or "").strip().lower()
     return {
         "pending": "🟡 Ожидает",
+        "processing": "⏳ В обработке",
         "paid": "✅ Выплачено",
         "rejected": "❌ Отклонено",
         "cancelled": "⚪ Отменено",
         "canceled": "⚪ Отменено",
     }.get(status, status or "—")
+
+
+def _partner_payout_receipt_text(out):
+    payout = out["payout"]
+    status = _partner_payout_status_label(payout["status"])
+    heading = ("Повторный запрос. Новая заявка не создана."
+               if out["idempotent_replay"] else "Заявка на выплату зарегистрирована.")
+    return (
+        f"{heading}\n\n"
+        f"Сумма {payout['amount_rub']:g} ₽\n"
+        f"Карта {payout.get('card_mask') or '—'}\n"
+        f"ID {out['payout_id']}\n"
+        f"Статус {status}"
+    )
 
 
 def _partner_payout_mask_card(value: Any) -> str:
@@ -629,39 +665,60 @@ def _partner_payout_looks_like_card(text: str) -> bool:
 
 
 def _partner_payout_resolve_user_id_sync(telegram_user_id: int) -> int:
-    """Resolve payout owner strictly; never fall back to another id on DB errors."""
+    """Only a successful empty lookup permits a Telegram-only owner."""
     uid = int(telegram_user_id or 0)
-    if uid <= 0:
-        raise PartnerPayoutStateUnavailable("Некорректный Telegram user id")
-    if sb is None:
-        raise PartnerPayoutStateUnavailable("Supabase недоступен")
+    if uid <= 0 or sb is None:
+        raise PartnerPayoutStateUnavailable("Не удалось проверить владельца выплат")
     try:
         res = (
             sb.table("workspace_accounts")
             .select("id,telegram_user_id")
             .eq("telegram_user_id", uid)
-            .limit(1)
+            .limit(2)
             .execute()
         )
     except Exception as exc:
         raise PartnerPayoutStateUnavailable("Не удалось определить партнёрский аккаунт") from exc
-    rows = getattr(res, "data", None) or []
-    if rows:
-        account_id = int((rows[0] or {}).get("id") or 0)
-        if account_id > 0:
-            return account_id
-    # Bot-only / legacy partner account: Telegram id is the accounting id, but
-    # only after a successful workspace lookup proved that no link exists.
-    return uid
+    rows = getattr(res, "data", None)
+    if not isinstance(rows, list) or getattr(res, "error", None) or len(rows) > 1:
+        raise PartnerPayoutStateUnavailable("Неоднозначный ответ при поиске владельца")
+    if not rows:
+        return uid
+    row = rows[0]
+    if isinstance(row, dict) and str(row.get("telegram_user_id")) == str(uid):
+        value = str(row.get("id"))
+        if value.isascii() and value.isdecimal() and len(value) <= 19 and 0 < int(value) < 2**63:
+            return int(value)
+    raise PartnerPayoutStateUnavailable("Не удалось подтвердить связь аккаунтов")
 
 
 async def _partner_payout_resolve_user_id(telegram_user_id: int) -> int:
+    # Only retry this SELECT. Dashboard initialization and payout writes are outside.
+    async def lookup() -> int:
+        for attempt in (1, 2):
+            try:
+                return await asyncio.to_thread(_partner_payout_resolve_user_id_sync, int(telegram_user_id))
+            except PartnerPayoutStateUnavailable as exc:
+                cause = exc.__cause__
+                status = getattr(getattr(cause, "response", None), "status_code", None)
+                retry = attempt == 1 and (
+                    isinstance(cause, (httpx.NetworkError, httpx.TimeoutException,
+                                       httpx.RemoteProtocolError, ConnectionError, TimeoutError))
+                    or status in (502, 503, 504)
+                )
+                logging.warning(
+                    "partner_owner_lookup attempt=%s error=%s retry=%s",
+                    attempt, type(cause or exc).__name__, retry,
+                )
+                if not retry:
+                    raise
+                await asyncio.sleep(0.25)
+        raise PartnerPayoutStateUnavailable("Не удалось проверить аккаунт")
+
     try:
-        return await asyncio.wait_for(
-            asyncio.to_thread(_partner_payout_resolve_user_id_sync, int(telegram_user_id)),
-            timeout=PARTNER_PAYOUT_RESOLVE_TIMEOUT_SEC,
-        )
+        return await asyncio.wait_for(lookup(), timeout=PARTNER_PAYOUT_RESOLVE_TIMEOUT_SEC)
     except asyncio.TimeoutError as exc:
+        logging.warning("partner_owner_lookup deadline_exceeded")
         raise PartnerPayoutStateUnavailable("Таймаут определения партнёрского аккаунта") from exc
 
 
@@ -689,7 +746,8 @@ async def _partner_payout_history_text(user_id: int) -> str:
         partner_user_id = await _partner_payout_resolve_user_id(int(user_id))
         dashboard = await asyncio.wait_for(asyncio.to_thread(get_partner_dashboard, partner_user_id), timeout=20)
     except Exception as exc:
-        return f"⚠️ Не удалось загрузить историю выплат: {str(exc)[:220]}"
+        logging.warning("partner_payout_history error=%s", type(exc).__name__)
+        return "⚠️ История выплат временно недоступна. Попробуйте позже."
     stats = dashboard.get("stats") if isinstance(dashboard, dict) else {}
     payouts = dashboard.get("payouts") if isinstance(dashboard, dict) else []
     available = float((stats or {}).get("available_balance_rub") or 0)
@@ -716,11 +774,21 @@ async def _partner_payout_history_text(user_id: int) -> str:
 
 
 async def _start_partner_payout_flow(chat_id: int, user_id: int) -> None:
+    if partner_rewards_mode() != "rub":
+        await tg_send_message(chat_id, "Вывод на карту отключён. Не отправляйте реквизиты. Откройте партнёрскую программу в личном кабинете.")
+        return
     try:
         partner_user_id = await _partner_payout_resolve_user_id(int(user_id))
         dashboard = await asyncio.wait_for(asyncio.to_thread(get_partner_dashboard, partner_user_id), timeout=20)
     except Exception as exc:
-        await tg_send_message(chat_id, f"❌ Не удалось открыть выплаты: {str(exc)[:240]}")
+        logging.warning("partner_payout_open error=%s", type(exc).__name__)
+        await tg_send_message(
+            chat_id,
+            "Не удалось открыть выплаты. Новая заявка не создана. Попробуйте ещё раз через минуту.",
+            reply_markup={"inline_keyboard": [[
+                {"text": "Повторить открытие выплат", "callback_data": "partner_payout:start"}
+            ]]},
+        )
         return
 
     stats = dashboard.get("stats") if isinstance(dashboard, dict) else {}
@@ -805,6 +873,9 @@ async def _partner_payout_show_review(chat_id: int, user_id: int, payload: Dict[
 
 
 async def _partner_payout_handle_callback(chat_id: int, user_id: int, data: str) -> None:
+    if partner_rewards_mode() != "rub":
+        await tg_send_message(chat_id, "Вывод на карту отключён. Не отправляйте реквизиты. Откройте партнёрскую программу в личном кабинете.")
+        return
     action = str(data or "").split(":", 1)[1] if ":" in str(data or "") else ""
     if action == "start":
         await _start_partner_payout_flow(chat_id, user_id)
@@ -891,6 +962,12 @@ async def _partner_payout_handle_text_state(
         await _partner_payout_clear_state(user_id)
         _set_mode(chat_id, user_id, "chat")
         return False
+
+    if partner_rewards_mode() != "rub":
+        await _partner_payout_clear_state(user_id)
+        _set_mode(chat_id, user_id, "chat")
+        await tg_send_message(chat_id, "Вывод на карту отключён. Не отправляйте реквизиты. Откройте партнёрскую программу в личном кабинете.")
+        return True
 
     text = str(incoming_text or "").strip()
     if not text or text.startswith("/"):
@@ -1003,7 +1080,7 @@ async def _partner_payout_handle_text_state(
                 _set_mode(chat_id, user_id, "chat")
                 await tg_send_message(chat_id, "Баланс изменился и этой суммы уже недостаточно. Открой выплату заново.", reply_markup={"inline_keyboard": [[{"text": "💸 Открыть выплаты", "callback_data": "partner_payout:start"}]]})
                 return True
-            await tg_send_message(chat_id, f"Не удалось создать выплату: {msg}")
+            await tg_send_message(chat_id, "Не удалось создать выплату. Проверь условия вывода или обратись в поддержку.")
             return True
         except Exception as exc:
             error_text = str(exc)
@@ -1022,12 +1099,11 @@ async def _partner_payout_handle_text_state(
                 return True
             # Keep the same idempotency key and state. If the DB committed but the
             # network reply was lost, repeating the card returns the original payout.
-            technical = re.sub(r"(?<!\d)(?:\d[\s\-]*){16,19}(?!\d)", "[CARD]", error_text[:180]) or type(exc).__name__
             await tg_send_message(
                 chat_id,
-                "⚠️ Не удалось получить подтверждение от сервера.\n"
-                "Не создавай новую заявку вручную. Пришли тот же номер карты ещё раз — защита от дублей вернёт уже созданную выплату, если она успела сохраниться.\n\n"
-                f"Техническая ошибка: {technical}",
+                "⚠️ Не удалось подтвердить статус заявки. Проверь историю выплат. "
+                "Не создавай новую заявку до выяснения статуса. Если нужна помощь, обратись в поддержку.",
+                reply_markup={"inline_keyboard": [[{"text": "🧾 История выплат", "callback_data": "partner_payout:history"}]]},
             )
             return True
 
@@ -1046,19 +1122,9 @@ async def _partner_payout_handle_text_state(
         if out.get("created", True):
             await _enqueue_partner_payout_created_notification(out.get("payout"))
 
-        card_mask = str((payout or {}).get("card_mask") or _partner_payout_mask_card(digits))
-        replay_note = "\nПовторный запрос распознан — новая заявка не создавалась." if out.get("idempotent_replay") else ""
         await tg_send_message(
             chat_id,
-            (
-                "✅ Заявка на выплату создана.\n\n"
-                f"Сумма: {amount:g} ₽\n"
-                f"Карта: {card_mask}\n"
-                f"Получатель: {holder}\n"
-                f"ID: {payout_id or '—'}\n"
-                "Статус: 🟡 Ожидает обработки."
-                + replay_note
-            ),
+            _partner_payout_receipt_text(out),
             reply_markup={"inline_keyboard": [[{"text": "🧾 История выплат", "callback_data": "partner_payout:history"}]]},
         )
         return True
@@ -1889,14 +1955,20 @@ def _money_rub_for_tg(value: Any) -> float:
         return 0.0
 
 
-def _tg_partner_balance_for(user_id: int) -> Dict[str, Any]:
+def _tg_partner_balance_for(user_id: int, *, verified: bool = False) -> Dict[str, Any]:
     """Return partner balance for Telegram WebApp account response.
 
     Website partner cabinet already reads partner_balances. Telegram account
     response used to expose only ref links, so the WebApp showed 0 ₽ even when
     partner_balances had available/earned amounts.
     """
+    mode = partner_rewards_mode()
+    if mode != "rub":
+        if mode == "tokens" and verified and user_id > 0:
+            return {"mode": mode, **partner_token_summary(sb, "telegram", user_id)}
+        return {"mode": mode, "status": "review"}
     empty = {
+        "mode": "rub",
         "available_balance_rub": 0.0,
         "earned_total_rub": 0.0,
         "pending_payout_balance_rub": 0.0,
@@ -1917,6 +1989,7 @@ def _tg_partner_balance_for(user_id: int) -> Dict[str, Any]:
         if not row:
             return empty
         return {
+            "mode": "rub",
             "partner_user_id": int(row.get("partner_user_id") or partner_user_id),
             "available_balance_rub": _money_rub_for_tg(row.get("available_balance_rub")),
             "earned_total_rub": _money_rub_for_tg(row.get("earned_total_rub")),
@@ -2128,6 +2201,7 @@ async def tg_account_info(request: Request):
         except Exception:
             user_id = 0
 
+    verified_tg_identity = user_id > 0
     # Fallback for testing in browser and for old Telegram clients.
     if user_id <= 0:
         for key in ("uid", "tg_user_id", "user_id"):
@@ -2145,7 +2219,7 @@ async def tg_account_info(request: Request):
             "balance": 0,
             "site_ref": "",
             "bot_ref": "",
-            "payout_bot_url": _partner_payout_bot_url(),
+            "payout_bot_url": _partner_payout_bot_url() if partner_rewards_mode() == "rub" else "",
             "site_url": NABEX_PUBLIC_SITE_URL,
             "ref_cabinet_url": f"{NABEX_PUBLIC_SITE_URL}/#workspace",
             "topup_url": f"{NABEX_PUBLIC_SITE_URL}/tariffs.html?v=20261208-tbank",
@@ -2170,7 +2244,7 @@ async def tg_account_info(request: Request):
             pass
 
     ref_code, site_ref, bot_ref = _tg_account_ref_links_for(user_id)
-    partner_balance = _tg_partner_balance_for(user_id)
+    partner_balance = _tg_partner_balance_for(user_id, verified=verified_tg_identity)
     contact_email = ""
     try:
         contact_email = sb_get_user_email(user_id)
@@ -2184,7 +2258,7 @@ async def tg_account_info(request: Request):
         "ref_code": ref_code,
         "site_ref": site_ref,
         "bot_ref": bot_ref,
-        "payout_bot_url": _partner_payout_bot_url(),
+        "payout_bot_url": _partner_payout_bot_url() if partner_rewards_mode() == "rub" else "",
         "site_url": NABEX_PUBLIC_SITE_URL,
         "ref_cabinet_url": f"{NABEX_PUBLIC_SITE_URL}/#workspace",
         "topup_url": f"{NABEX_PUBLIC_SITE_URL}/tariffs.html?v=20261208-tbank",
@@ -2697,28 +2771,27 @@ TG_SEND_MESSAGE_5XX_BACKOFF_SEC = max(0.25, float(os.getenv("TG_SEND_MESSAGE_5XX
 
 # ---------------- Supabase: user state (bot_user_state) ----------------
 # Uses shared client from db_supabase.py (service key).
-_ACTIVITY_TRACK_SEMAPHORE = asyncio.Semaphore(4)
+_ACTIVITY_TRACK_LIMIT = 4
+_ACTIVITY_TRACK_PENDING: set[asyncio.Future] = set()
 
 
-async def _track_user_activity_background(tg_user: Dict[str, Any]) -> None:
-    # Analytics must never hold the Telegram update path. If all four bounded
-    # slots are busy, dropping one last_seen refresh is safer than growing an
-    # unbounded backlog during a Supabase outage.
-    if _ACTIVITY_TRACK_SEMAPHORE.locked():
-        return
-    async with _ACTIVITY_TRACK_SEMAPHORE:
-        try:
-            await asyncio.wait_for(
-                asyncio.to_thread(track_user_activity, dict(tg_user or {})),
-                timeout=SEEDANCE25_DB_READ_TIMEOUT_SECONDS,
-            )
-        except Exception:
-            pass
+def _activity_track_finished(future: asyncio.Future) -> None:
+    _ACTIVITY_TRACK_PENDING.discard(future)
+    if not future.cancelled():
+        future.exception()
 
 
 def _schedule_track_user_activity(tg_user: Dict[str, Any]) -> None:
+    # Reserve capacity before submitting to the executor. A slow database
+    # call retains its slot until completion, not just until a wait timeout.
+    # Activity refreshes are best effort; never queue unlimited refreshes.
+    if len(_ACTIVITY_TRACK_PENDING) >= _ACTIVITY_TRACK_LIMIT:
+        return
     try:
-        asyncio.get_running_loop().create_task(_track_user_activity_background(tg_user))
+        loop = asyncio.get_running_loop()
+        future = loop.run_in_executor(None, track_user_activity, dict(tg_user or {}))
+        _ACTIVITY_TRACK_PENDING.add(future)
+        future.add_done_callback(_activity_track_finished)
     except Exception:
         pass
 
@@ -2841,11 +2914,11 @@ def sb_set_user_email(user_id: int, email: str) -> bool:
 # Токены — внутренняя единица сервиса
 # RUB prices updated 2026-09-19. Stars prices and their accounting RUB basis stay unchanged.
 TOPUP_PACKS = [
-    {"tokens": 5, "rub": 65, "stars_rub": 60, "stars": 33, "badge": "💰"},
-    {"tokens": 20, "rub": 210, "stars_rub": 200, "stars": 110, "badge": "⭐"},
-    {"tokens": 60, "rub": 580, "stars_rub": 550, "stars": 302, "badge": "🚀"},
-    {"tokens": 100, "rub": 940, "stars_rub": 890, "stars": 489, "badge": "👑"},
-    {"tokens": 200, "rub": 1800, "stars_rub": 1700, "stars": 934, "badge": "💎"},
+    {"tokens": 5, "rub": 65, "stars_rub": 60, "stars": 65, "badge": "💰"},
+    {"tokens": 20, "rub": 210, "stars_rub": 200, "stars": 200, "badge": "⭐"},
+    {"tokens": 60, "rub": 580, "stars_rub": 550, "stars": 540, "badge": "🚀"},
+    {"tokens": 100, "rub": 940, "stars_rub": 890, "stars": 900, "badge": "👑"},
+    {"tokens": 200, "rub": 1800, "stars_rub": 1700, "stars": 1710, "badge": "💎"},
 ]
 
 # Admin-only Stars invoice.
@@ -2898,7 +2971,125 @@ def _topup_packs_kb() -> dict:
         [{"text": "Выбери пакет токенов:", "callback_data": "noop"}],
     ]
     kb += chunk(btns, 2)
+    kb.append([{"text": "⭐ Запросить оплату Stars", "callback_data": "topup:stars"}])
     return {"inline_keyboard": kb}
+
+def _stars_packs_kb() -> dict:
+    return {"inline_keyboard": [
+        [{"text": f"{pack['tokens']} ток. · {pack['stars']} ⭐",
+          "callback_data": f"topup:stars:{pack['tokens']}"}]
+        for pack in TOPUP_PACKS
+    ]}
+
+# Amounts on invoices issued before signed quotes were introduced.
+_LEGACY_STARS_PRICES = {5: 33, 20: 110, 60: 302, 100: 489, 200: 934}
+
+
+_STARS_REQUEST_TTL = 24 * 60 * 60
+
+
+def _stars_request_key(request_id: str) -> str:
+    return f"nabex:stars:approval:{request_id}"
+
+
+async def _request_stars_invoice(user_id: int, pack: dict, callback_id: str) -> None:
+    request_id = hashlib.sha256(callback_id.encode("utf-8")).hexdigest()[:32]
+    request = {"user_id": user_id, "tokens": pack["tokens"], "stars": pack["stars"]}
+    redis = await get_redis()
+    key = _stars_request_key(request_id)
+    if not await redis.set(key, json.dumps(request), ex=_STARS_REQUEST_TTL, nx=True):
+        return
+
+    actions = {"inline_keyboard": [[
+        {"text": "Одобрить", "callback_data": f"starsreq:approve:{request_id}"},
+        {"text": "Отклонить", "callback_data": f"starsreq:reject:{request_id}"},
+    ]]}
+    notified = False
+    for admin_id in sorted(ADMIN_IDS):
+        try:
+            message_id = await tg_send_message(
+                admin_id,
+                f"Запрос на оплату Stars. Клиент {user_id}, {pack['tokens']} ток. за {pack['stars']} ⭐.",
+                reply_markup=actions,
+            )
+            notified = notified or message_id is not None
+        except Exception:
+            logging.exception("Failed to notify admin about Stars request %s", request_id)
+    if notified:
+        await tg_send_message(user_id, "Заявка отправлена. После одобрения бот пришлёт счёт.")
+    else:
+        await redis.delete(key)
+        await tg_send_message(user_id, "Не удалось отправить заявку. Попробуй позже.")
+
+
+async def _decide_stars_invoice(admin_id: int, chat_id: int, data: str) -> None:
+    if admin_id != chat_id or not _is_admin(admin_id):
+        return
+    parts = data.split(":")
+    if len(parts) != 3 or parts[1] not in {"approve", "reject"} or not re.fullmatch(r"[0-9a-f]{32}", parts[2]):
+        return
+
+    # Consume once before calling Telegram. On an ambiguous transport failure
+    # never retry sendInvoice for the same approval.
+    redis = await get_redis()
+    raw = await redis.getdel(_stars_request_key(parts[2]))
+    if raw is None:
+        await tg_send_message(chat_id, "Заявка уже обработана или истекла.")
+        return
+
+    request = json.loads(raw)
+    user_id, tokens, stars = request["user_id"], request["tokens"], request["stars"]
+    if parts[1] == "reject":
+        await tg_send_message(user_id, "Администратор отклонил заявку на оплату Stars.")
+        await tg_send_message(chat_id, "Заявка отклонена.")
+        return
+
+    try:
+        await tg_send_stars_invoice(
+            user_id, f"NABEX · {tokens} ток.", "Разовое пополнение баланса NABEX",
+            _stars_invoice_payload(request, user_id), stars,
+        )
+    except Exception:
+        logging.exception("Failed to confirm Stars invoice delivery for request %s", parts[2])
+        await tg_send_message(chat_id, "Telegram не подтвердил доставку счёта. Проверь с клиентом.")
+        return
+    await tg_send_message(chat_id, "Счёт отправлен клиенту.")
+
+
+def _stars_invoice_signature(quote: str) -> str:
+    digest = hmac.new(
+        TELEGRAM_BOT_TOKEN.encode("utf-8"), quote.encode("ascii"), hashlib.sha256,
+    ).hexdigest()
+    return digest[:24]
+
+
+def _stars_invoice_payload(pack: dict, user_id: int) -> str:
+    if not TELEGRAM_BOT_TOKEN:
+        raise RuntimeError("Telegram bot token is required to sign Stars invoices")
+    quote = f"stars_topup:{pack['tokens']}:{user_id}:{pack['stars']}"
+    return f"{quote}:{_stars_invoice_signature(quote)}"
+
+
+def _stars_payment_pack(
+    payload: str, user_id: int, currency: str, amount: Any, *, settled: bool = False,
+):
+    parts = payload.split(":")
+    if len(parts) not in (3, 5) or parts[0] != "stars_topup" or parts[2] != str(user_id):
+        return None
+    pack = _find_pack_by_tokens(parts[1])
+    if currency != "XTR" or type(amount) is not int or amount <= 0 or not pack:
+        return None
+    if len(parts) == 3:
+        # Honor payments already approved before the price change.
+        expected = _LEGACY_STARS_PRICES.get(pack["tokens"]) if settled else None
+        return pack if expected is not None and amount == expected else None
+    if not TELEGRAM_BOT_TOKEN or parts[3] != str(amount) or not parts[4].isascii():
+        return None
+    quote = ":".join(parts[:4])
+    if not quote.isascii() or not hmac.compare_digest(parts[4], _stars_invoice_signature(quote)):
+        return None
+    return pack
+
 
 def _nano_banana_pro_aspect_inline_kb(current: str = "9:16") -> dict:
     values = ("1:1", "4:5", "9:16", "16:9")
@@ -2909,11 +3100,20 @@ def _nano_banana_pro_aspect_inline_kb(current: str = "9:16") -> dict:
     return {"inline_keyboard": [row]}
 
 
+def _nano_banana_pro_new_tariff_label(resolution: str, refs_count: int = 0) -> str:
+    if nano_banana_pro_billing.pricing_enabled() and refs_count == 0:
+        if resolution == "1K":
+            return "1 изображение из пакета"
+        if resolution == "2K":
+            return "0,6 ток."
+    return f"{nano_banana_pro_new_cost(resolution)} ток."
+
+
 def _nano_banana_pro_new_inline_kb(current_aspect: str = "9:16", current_resolution: str = "2K", refs_count: int = 0) -> dict:
-    res_values = (("2K", "1 ток."), ("4K", "2 ток."))
+    resolutions = ("2K", "4K") if nano_banana_pro_billing.pricing_enabled() and refs_count else ("1K", "2K", "4K")
     res_row = []
-    for value, price in res_values:
-        label = f"{value} • {price}"
+    for value in resolutions:
+        label = f"{value} • {_nano_banana_pro_new_tariff_label(value, refs_count)}"
         text = f"✅ {label}" if value == current_resolution else label
         res_row.append({"text": text, "callback_data": f"nbpn:res:{value}"})
 
@@ -4285,6 +4485,10 @@ async def _ai_maybe_summarize(st: Dict[str, Any]):
 
 def _set_mode(chat_id: int, user_id: int, mode: str):
     st = _ensure_state(chat_id, user_id)
+    if mode != "kling_i2v":
+        kling_draft = st.get("kling_i2v")
+        if isinstance(kling_draft, dict):
+            kling_draft.pop("image_bytes", None)
     st["mode"] = mode
     st["ts"] = _now()
 
@@ -5208,6 +5412,68 @@ async def _handle_account_entry_message(message: Dict[str, Any]) -> bool:
     return True
 
 
+async def _handle_kling45_entry_message(message: Dict[str, Any]) -> bool:
+    """Open the Kling 4.5 prompt flow only when its guarded Telegram flag is enabled."""
+    text = _telegram_message_text(message).strip().lower()
+    parts = text.split(maxsplit=1)
+    command = parts[0].split("@", 1)[0] if parts else ""
+    requested = command == "/kling45" or text in {"kling 4.5", "🎬 kling 4.5"}
+    resolution = parts[1] if command == "/kling45" and len(parts) == 2 else "480p"
+    if command == "/start" and len(parts) == 2 and parts[1] in {"kling45", "kling45_1080p"}:
+        requested = True
+        resolution = "1080p" if parts[1] == "kling45_1080p" else "480p"
+    web_data = message.get("web_app_data")
+    if isinstance(web_data, dict):
+        try:
+            payload = json.loads(web_data.get("data") or "")
+        except (ValueError, TypeError):
+            payload = None
+        if isinstance(payload, dict) and payload.get("action") == "open_kling45":
+            requested = True
+            resolution = payload.get("resolution")
+    if not requested:
+        return False
+    chat, sender = message.get("chat") or {}, message.get("from") or {}
+    chat_id, user_id = int(chat.get("id") or 0), int(sender.get("id") or 0)
+    if chat.get("type") != "private" or user_id <= 0 or chat_id != user_id:
+        if chat_id:
+            await tg_send_message(chat_id, "Kling 4.5 доступен только в личном чате с ботом: /kling45")
+        return True
+    if kling45_fixture is not None and not kling45_telegram_enabled():
+        # This path only delivers the prerecorded file and never enters generation.
+        fixture_message = {**message, "text": "/kling45"}
+        await deliver_production_fixture(kling45_fixture, fixture_message, TELEGRAM_API_BASE)
+        return True
+    tariff = f"480p — {KLING45_TOKENS_PER_SEC['480p']} ток./с, 1080p — {KLING45_TOKENS_PER_SEC['1080p']} ток./с."
+    pilot_cost = calculate_kling45_price("1080p", 5)
+    if not kling45_telegram_enabled():
+        await tg_send_message(
+            chat_id,
+            f"Kling 4.5 проходит закрытую проверку. Генерации пока выключены.\n"
+            f"{tariff}\nРежим пилота в Telegram: 1080p · 5 сек · {pilot_cost} ток.",
+        )
+        return True
+    if not kling45_generation_allowed(user_id):
+        await tg_send_message(chat_id, "Доступ к закрытому пилоту Kling 4.5 ограничен.")
+        return True
+    supports_hd = kling45_1080p_enabled()
+    if resolution != "480p" and (resolution != "1080p" or not supports_hd):
+        await tg_send_message(chat_id, "Выберите /kling45 или /kling45 1080p." if supports_hd else "Доступно 480p. Используйте /kling45.")
+        return True
+    cost = calculate_kling45_price(resolution, 5)
+    _set_mode(chat_id, user_id, "kling45_wait_prompt")
+    _ensure_state(chat_id, user_id)["kling45_settings"] = {"duration": 5, "resolution": resolution}
+    quality_hint = "\nДля 1080p используйте /kling45 1080p (20 токенов)." if supports_hd and resolution == "480p" else ""
+    await tg_send_message(
+        chat_id,
+        f"🎬 Kling 4.5 Preview\n{tariff}\n"
+        f"{resolution} · 5 сек · {cost} ток. "
+        f"Пришли текстовый prompt, чтобы запустить генерацию.{quality_hint}",
+        reply_markup=_main_menu_for(user_id),
+    )
+    return True
+
+
 async def _handle_kling4_entry_message(message: Dict[str, Any]) -> bool:
     """An ordinary message requests an inline WebApp with signed initData."""
     text = _telegram_message_text(message).strip().lower()
@@ -5387,29 +5653,14 @@ def _tts_gender_keyboard() -> dict:
         "one_time_keyboard": False,
         "selective": False,
     }
-# ---- TTS voices (curated) ----
-_TTS_VOICES_MALE = [
-    {"voice_id": "huXlXYhtMIZkTYxM93t6", "name": "Масон"},
-    {"voice_id": "kwajW3Xh5svCeKU5ky2S", "name": "Дмитрий"},
-    {"voice_id": "gJEfHTTiifXEDmO687lC", "name": "Принц Нур"},
-    {"voice_id": "oKxkBkm5a8Bmrd1Whf2c", "name": "Нур"},
-    {"voice_id": "3EuKHIEZbSzrHGNmdYsx", "name": "Николай"},
-]
-
-_TTS_VOICES_FEMALE = [
-    {"voice_id": "IO0VLmDxIb8N5msewtV4", "name": "Анна"},
-    {"voice_id": "gCqVHuQpLDMkHrGiG95I", "name": "Татьяна"},
-    {"voice_id": "OowtKaZH9N7iuGbsd00l", "name": "Вероника"},
-]
-
 # Быстрый индекс по названию кнопки -> voice
 _TTS_BY_BTN = {}
-for _v in (_TTS_VOICES_MALE + _TTS_VOICES_FEMALE):
+for _v in (KIE_TTS_MALE_VOICES + KIE_TTS_FEMALE_VOICES):
     _TTS_BY_BTN[f"🎙 {_v['name']}"] = _v
 
 
 def _tts_voices_keyboard(gender: str) -> dict:
-    voices = _TTS_VOICES_MALE if gender == "male" else _TTS_VOICES_FEMALE
+    voices = KIE_TTS_MALE_VOICES if gender == "male" else KIE_TTS_FEMALE_VOICES
 
     rows = []
     row = []
@@ -7186,6 +7437,10 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             "chat_id": int(chat_id),
             "user_id": int(user_id),
             "provider_kind": provider_kind,
+            "seedance_backend": (
+                await seedance_standard_toapis.choose_backend(provider_kind, seedance_model)
+                if provider_kind in {"seedance_kie", "seedance25"} else "kie"
+            ),
             "seedance_model": seedance_model,
             "task_type": task_type,
             "prompt": prompt,
@@ -7420,13 +7675,27 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 except Exception as notify_exc:
                     logging.warning("HappyWan queued but progress message failed job=%s: %s", job_id, notify_exc)
             else:
-                # Preserve the legacy Seedance 2.0 message/enqueue order.
-                await tg_send_message(
+                via_toapis = job["seedance_backend"] == "toapis"
+                progress_id = await tg_send_message(
                     chat_id,
-                    "⏳ Генерация может занять от 5 до 30 минут. Как будет готово — пришлю видео.",
-                    reply_markup=_help_menu_for(user_id),
+                    ("⏳ Seedance: отправляю задачу…" if via_toapis else
+                     "⏳ Генерация может занять от 5 до 30 минут. Как будет готово — пришлю видео."),
+                    reply_markup=None if via_toapis else _help_menu_for(user_id),
                 )
-                await enqueue_job(job, queue_name="gen")
+                if via_toapis:
+                    if not progress_id:
+                        raise RuntimeError("Telegram did not confirm the Seedance progress message")
+                    job["seedance_progress_id"] = int(progress_id)
+                    try:
+                        await seedance_standard_toapis.enqueue(job, seedance_standard_toapis.TELEGRAM_QUEUE)
+                    except seedance_standard_toapis.ToAPIsPending:
+                        try:
+                            await tg_send_message(chat_id, "Статус очереди Seedance уточняется. Не запускайте задачу повторно.")
+                        except Exception:
+                            logging.warning("Seedance ToAPIs queue confirmation could not be delivered job=%s", job_id)
+                        return {"ok": True}
+                else:
+                    await enqueue_job(job, queue_name="gen")
         return {"ok": True}
 
     except Exception as e:
@@ -8661,7 +8930,7 @@ async def tg_send_photo_bytes(
 
 async def tg_send_audio_bytes(
     chat_id: int,
-    audio_bytes: bytes,
+    audio_bytes: Union[bytes, BinaryIO],
     filename: str = "track.mp3",
     caption: Optional[str] = None,
     reply_markup: Optional[dict] = None,
@@ -8681,7 +8950,7 @@ async def tg_send_audio_bytes(
 
 async def tg_send_document_bytes(
     chat_id: int,
-    file_bytes: bytes,
+    file_bytes: Union[bytes, BinaryIO],
     filename: str,
     mime: str = "application/octet-stream",
     caption: Optional[str] = None,
@@ -8708,16 +8977,14 @@ async def tg_send_audio_from_url(
 ):
     """Скачивает MP3 по ссылке и отправляет файлом. Если слишком большой — шлёт ссылку."""
     try:
-        content = await http_download_bytes(url, timeout=180)
-        # лимит Bot API на загрузку файлов обычно 50MB; оставим запас
-        if len(content) > 48 * 1024 * 1024:
-            await tg_send_message(chat_id, f"🎧 MP3: {url}", reply_markup=reply_markup)
-            return
-        try:
-            await tg_send_audio_bytes(chat_id, content, filename="track.mp3", caption=caption, reply_markup=reply_markup)
-        except Exception:
-            # иногда Telegram может отвергнуть как audio — отправим как документ
-            await tg_send_document_bytes(chat_id, content, filename="track.mp3", mime="audio/mpeg", caption=caption, reply_markup=reply_markup)
+        with MediaFiles(limit=48 * 1024 * 1024) as media:
+            content = await media.get(url)
+            try:
+                await tg_send_audio_bytes(chat_id, content, filename="track.mp3", caption=caption, reply_markup=reply_markup)
+            except Exception:
+                # иногда Telegram может отвергнуть как audio — отправим как документ
+                content.seek(0)
+                await tg_send_document_bytes(chat_id, content, filename="track.mp3", mime="audio/mpeg", caption=caption, reply_markup=reply_markup)
     except Exception:
         await tg_send_message(chat_id, f"🎧 MP3: {url}", reply_markup=reply_markup)
 
@@ -8964,38 +9231,33 @@ async def http_download_bytes(url: str, timeout: float = 180) -> bytes:
     r.raise_for_status()
     return r.content
 
-ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "").strip()
-
 async def elevenlabs_tts_mp3_bytes(
     text: str,
     voice_id: str,
     model_id: str = "eleven_multilingual_v2",
 ) -> bytes:
-    if not ELEVENLABS_API_KEY:
-        raise RuntimeError("ELEVENLABS_API_KEY не задан в переменных окружения.")
+    from app.services.eleven_tts import ElevenTTS
 
-    url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
-    headers = {
-        "xi-api-key": ELEVENLABS_API_KEY,
-        "Accept": "audio/mpeg",
-        "Content-Type": "application/json",
-    }
-    payload = {
-        "text": text,
-        "model_id": model_id,
-        "voice_settings": {
+    api_key = (
+        os.getenv("KIE_API_TOKEN")
+        or os.getenv("KIE_API_KEY")
+        or ""
+    ).strip()
+
+    if not api_key:
+        raise RuntimeError("KIE_API_TOKEN is not configured")
+
+    return await ElevenTTS(api_key=api_key).tts(
+        text=text,
+        voice_id=voice_id,
+        model_id=model_id,
+        output_format="mp3_44100_128",
+        voice_settings={
             "stability": 0.5,
             "similarity_boost": 0.75,
         },
-    }
+    )
 
-    async with httpx.AsyncClient(timeout=120) as client:
-        r = await client.post(url, headers=headers, json=payload)
-
-    if r.status_code >= 400:
-        raise RuntimeError(f"ElevenLabs TTS ({r.status_code}): {r.text[:2000]}")
-
-    return r.content
 
 # ---------------- Prompts ----------------
 
@@ -10407,12 +10669,18 @@ async def yookassa_webhook(request: Request):
     if not isinstance(obj, dict):
         return {"ok": True}
 
-    payment_id = str(obj.get("id") or "").strip()
-    if not payment_id:
+    # YooKassa refund notifications identify the original payment via
+    # object.payment_id; object.id is the refund ID and must not be used to
+    # fetch a payment. Reconcile the original payment against the provider API.
+    if event == "refund.succeeded":
+        payment_id = str(obj.get("payment_id") or "").strip()
+    elif event in {"payment.succeeded", "payment.canceled"}:
+        payment_id = str(obj.get("id") or "").strip()
+    else:
         return {"ok": True}
 
-    if event not in {"payment.succeeded", "payment.canceled"}:
-        return {"ok": True}
+    if not payment_id:
+        return Response(status_code=400, content="missing payment id")
 
     try:
         result = await reconcile_yookassa_payment(payment_id, source="webhook", expected_account=account)
@@ -10441,19 +10709,20 @@ async def _yookassa_post_apply_side_effects(result: Dict[str, Any], *, event: st
     payment_type = str(result.get("payment_type") or "topup").strip().lower() or "topup"
     plan_code = str(result.get("plan_code") or "").strip().lower()
 
-    # Partner commission RPC is payment-id idempotent, so enqueueing it again after
-    # a retry is safe and closes the gap if a previous enqueue was lost.
-    try:
-        await _enqueue_partner_topup_event(
-            user_id=uid,
-            payment_id=payment_id,
-            amount_rub=amount_rub,
-            tokens=tokens,
-            provider="yookassa",
-            meta={"event": event, "status": "succeeded", "payment_type": payment_type},
-        )
-    except Exception:
-        pass
+    # Partner rewards apply only to standalone paid-token top-ups.
+    # Subscription bundles may include tokens, but are not top-up purchases.
+    if payment_type == "topup" and not plan_code and partner_rewards_mode() == "rub":
+        try:
+            await _enqueue_partner_topup_event(
+                user_id=uid,
+                payment_id=payment_id,
+                amount_rub=amount_rub,
+                tokens=tokens,
+                provider="yookassa",
+                meta={"event": event, "status": "succeeded", "payment_type": payment_type},
+            )
+        except Exception:
+            pass
 
     if not bool(result.get("newly_applied")):
         return
@@ -10703,6 +10972,15 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 await tg_answer_callback_query(str(cq_id))
             except Exception:
                 pass
+
+        if data.startswith("magi2:"):
+            from magi2_telegram import handle_callback as handle_magi2_callback
+
+            async def download_magi2_photo(file_id):
+                return await tg_download_file_bytes(await tg_get_file_path(file_id))
+
+            await handle_magi2_callback(callback_query, tg_send_message, download_magi2_photo)
+            return {"ok": True}
 
         if chat_id and user_id and data.startswith("partner_payout:"):
             if str(chat.get("type") or "").strip().lower() != "private":
@@ -10980,8 +11258,9 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 image = images[index]
                 image_url = str(image.get("url") or "").strip()
                 try:
-                    file_bytes = await http_download_bytes(image_url, timeout=180)
-                    await tg_send_document_bytes(chat_id, file_bytes, filename=f"midjourney_{index + 1}.{image.get('ext') or 'jpg'}", caption=f"⬇️ Midjourney оригинал #{index + 1}")
+                    with MediaFiles() as media:
+                        file_bytes = await media.get(image_url)
+                        await tg_send_document_bytes(chat_id, file_bytes, filename=f"midjourney_{index + 1}.{image.get('ext') or 'jpg'}", caption=f"⬇️ Midjourney оригинал #{index + 1}")
                 except Exception as e:
                     await tg_send_message(chat_id, f"Не удалось отправить оригинал файлом. Открой ссылку: {image_url}\nОшибка: {str(e)[:300]}")
                 return {"ok": True}
@@ -10989,13 +11268,14 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             if action == "download_all":
                 images = session.get("images") or []
                 await tg_send_message(chat_id, "Отправляю 4 оригинала файлами без сжатия.")
-                for idx, image in enumerate(images[:4], start=1):
-                    image_url = str(image.get("url") or "").strip()
-                    try:
-                        file_bytes = await http_download_bytes(image_url, timeout=180)
-                        await tg_send_document_bytes(chat_id, file_bytes, filename=f"midjourney_{idx}.{image.get('ext') or 'jpg'}", caption=f"⬇️ Midjourney оригинал #{idx}")
-                    except Exception as e:
-                        await tg_send_message(chat_id, f"Не удалось отправить оригинал #{idx}. Ссылка: {image_url}\nОшибка: {str(e)[:300]}")
+                with MediaFiles() as media:
+                    for idx, image in enumerate(images[:4], start=1):
+                        image_url = str(image.get("url") or "").strip()
+                        try:
+                            file_bytes = await media.get(image_url)
+                            await tg_send_document_bytes(chat_id, file_bytes, filename=f"midjourney_{idx}.{image.get('ext') or 'jpg'}", caption=f"⬇️ Midjourney оригинал #{idx}")
+                        except Exception as e:
+                            await tg_send_message(chat_id, f"Не удалось отправить оригинал #{idx}. Ссылка: {image_url}\nОшибка: {str(e)[:300]}")
                 return {"ok": True}
 
             if action == "prompt":
@@ -11531,7 +11811,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
         if chat_id and user_id and data.startswith("nbpn:res:"):
             resolution = data.split(":", 2)[2].strip().upper()
-            if resolution not in ("2K", "4K"):
+            if resolution not in ("1K", "2K", "4K"):
                 return {"ok": True}
 
             st = _ensure_state(chat_id, user_id)
@@ -11550,7 +11830,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             refs_count = len([x for x in (nbpn.get("photo_file_ids") or []) if str(x or "").strip()])
             await tg_send_message(
                 chat_id,
-                f"✅ Nano Banana Pro - NEW: {resolution} • {nano_banana_pro_new_cost(resolution)} ток.\nФормат: {nbpn.get('aspect_ratio') or '9:16'}\nФото: {refs_count}/8\nМожно прислать до 8 фото. Когда закончишь — нажми «Готово» или просто отправь prompt текстом.",
+                f"✅ Nano Banana Pro - NEW: {resolution} • {_nano_banana_pro_new_tariff_label(resolution, refs_count)}\nФормат: {nbpn.get('aspect_ratio') or '9:16'}\nФото: {refs_count}/8\nМожно прислать до 8 фото. Когда закончишь — нажми «Готово» или просто отправь prompt текстом.",
                 reply_markup=_nano_banana_pro_new_inline_kb(nbpn.get("aspect_ratio") or "9:16", resolution, refs_count),
             )
             return {"ok": True}
@@ -11577,7 +11857,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             refs_count = len([x for x in (nbpn.get("photo_file_ids") or []) if str(x or "").strip()])
             await tg_send_message(
                 chat_id,
-                f"✅ Формат Nano Banana Pro - NEW: {aspect_ratio}\nResolution: {current_resolution} • {nano_banana_pro_new_cost(current_resolution)} ток.\nФото: {refs_count}/8\nМожно прислать до 8 фото. Когда закончишь — нажми «Готово» или просто отправь prompt текстом.",
+                f"✅ Формат Nano Banana Pro - NEW: {aspect_ratio}\nResolution: {current_resolution} • {_nano_banana_pro_new_tariff_label(current_resolution, refs_count)}\nФото: {refs_count}/8\nМожно прислать до 8 фото. Когда закончишь — нажми «Готово» или просто отправь prompt текстом.",
                 reply_markup=_nano_banana_pro_new_inline_kb(aspect_ratio, current_resolution, refs_count),
             )
             return {"ok": True}
@@ -12313,6 +12593,10 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             )
             return {"ok": True}
             
+        if data.startswith("starsreq:"):
+            await _decide_stars_invoice(user_id, chat_id, data)
+            return {"ok": True}
+
         # --- Balance topup ---
         if chat_id and user_id and data.startswith("topup:"):
             # topup:menu
@@ -12324,8 +12608,19 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 )
                 return {"ok": True}
 
-            # topup:pack:<tokens>
             parts = data.split(":")
+            if parts[1] == "stars":
+                if chat_id != user_id:
+                    return {"ok": True}
+                if len(parts) == 2:
+                    await tg_send_message(chat_id, "Выбери пакет для разовой оплаты Stars.", reply_markup=_stars_packs_kb())
+                    return {"ok": True}
+                pack = _find_pack_by_tokens(parts[2]) if len(parts) == 3 else None
+                if pack and cq_id:
+                    await _request_stars_invoice(user_id, pack, str(cq_id))
+                return {"ok": True}
+
+            # topup:pack:<tokens>
             if len(parts) >= 3 and parts[1] == "pack":
                 try:
                     tokens = int(parts[2])
@@ -12387,6 +12682,10 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 ok = False
                 err = "Платёж создан для другого администратора."
 
+        elif not _stars_payment_pack(payload, pre_user_id, pre.get("currency"), pre.get("total_amount")):
+            ok = False
+            err = "Счёт недействителен. Открой пополнение и запроси новый счёт."
+
         if cq_id:
             await tg_answer_pre_checkout_query(str(cq_id), ok=ok, error_message=err)
         return {"ok": True}
@@ -12415,6 +12714,47 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
     if not chat_id or not user_id:
         return {"ok": True}
 
+
+    refund = message.get("refunded_payment")
+    if refund:
+        payload = str(refund.get("invoice_payload") or "")
+        charge_id = str(refund.get("telegram_payment_charge_id") or "").strip()
+        if not payload.startswith("stars_topup:") or refund.get("currency") != "XTR" or not charge_id:
+            return {"ok": True}
+        purchase_ref = _payment_ledger_ref(provider="telegram_stars", charge_id=charge_id, payload=payload)
+        purchase = get_stars_topup(purchase_ref)
+        if purchase:
+            meta = purchase.get("meta") or {}
+            matches_payment = (
+                meta.get("payer_id") == user_id
+                and meta.get("payload") == payload
+                and meta.get("stars") == refund.get("total_amount")
+                and purchase["delta_tokens"] > 0
+            )
+        else:
+            parts = payload.split(":")
+            pack = (
+                _stars_payment_pack(payload, user_id, "XTR", refund.get("total_amount"), settled=True)
+                if len(parts) == 3 else None
+            )
+            purchase = get_legacy_stars_topup(payload, charge_id) if pack else None
+            if not purchase:
+                raise HTTPException(status_code=503, detail="Original Stars top-up not found")
+            matches_payment = (
+                purchase["telegram_user_id"] in (user_id, resolve_billing_user_id(user_id))
+                and purchase["delta_tokens"] == pack["tokens"]
+            )
+            purchase_ref = purchase["id"]
+        if not matches_payment:
+            logging.error("Stars refund does not match original top-up ref=%s", purchase_ref)
+            return {"ok": True}
+        refund_ref = _payment_ledger_ref(provider="telegram_stars_refund", charge_id=charge_id, payload=payload)
+        add_tokens(
+            user_id, -purchase["delta_tokens"], reason="stars_topup_refund",
+            ref_id=refund_ref, ledger_id=refund_ref,
+            meta={"payer_id": user_id, "stars": refund["total_amount"], "currency": "XTR", "purchase_ref": purchase_ref},
+        )
+        return {"ok": True}
 
     # --- Stars: successful payment ---
     sp = (message.get("successful_payment") or {})
@@ -12526,16 +12866,26 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             await tg_send_message(chat_id, "Оплата прошла, но user_id не совпал. Напиши админу.", reply_markup=_main_menu_for(user_id))
             return {"ok": True}
 
+        pack_for_partner = _stars_payment_pack(payload, user_id, currency, total_amount, settled=True)
+        if not pack_for_partner or not tg_charge_id:
+            await tg_send_message(chat_id, "Не удалось сверить оплату. Обратись в поддержку NABEX.")
+            return {"ok": True}
+
+        ref_id = _payment_ledger_ref(provider="telegram_stars", charge_id=tg_charge_id, payload=payload)
         try:
+            if len(parts) == 3 and get_legacy_stars_topup(payload, tg_charge_id):
+                return {"ok": True}
             ensure_user_row(user_id)
             add_tokens(
                 user_id,
                 tokens,
                 reason="stars_topup",
-                meta={"tokens": tokens, "currency": "XTR", "payload": payload, "charge_id": tg_charge_id},
+                ref_id=ref_id,
+                ledger_id=ref_id,
+                meta={"tokens": tokens, "stars": total_amount, "payer_id": user_id,
+                      "currency": "XTR", "payload": payload, "charge_id": tg_charge_id},
             )
             try:
-                pack_for_partner = _find_pack_by_tokens(tokens) or {}
                 amount_rub_for_partner = float(pack_for_partner.get("stars_rub") or pack_for_partner.get("rub") or 0)
             except Exception:
                 amount_rub_for_partner = 0.0
@@ -12554,14 +12904,9 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 f"✅ Оплата прошла!\nНачислено: +{tokens} токенов\nБаланс: {bal}",
                 reply_markup=_help_menu_for(user_id),
             )
-        except Exception as e:
-            if ADMIN_IDS:
-                try:
-                    admin_id = next(iter(ADMIN_IDS))
-                    await tg_send_message(admin_id, f"❌ Stars начисление упало: {e}\nuser={user_id} payload={payload}")
-                except Exception:
-                    pass
-            await tg_send_message(chat_id, f"Оплата прошла, но не смог начислить токены: {e}", reply_markup=_main_menu_for(user_id))
+        except Exception:
+            logging.exception("Failed to process Stars top-up ref=%s", ref_id)
+            raise HTTPException(status_code=503, detail="Stars payment processing failed")
         return {"ok": True}
 
     message_id = int(message.get("message_id") or 0)
@@ -12655,6 +13000,14 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         # V6: reset must also remove a draft created by another Render process.
         await _seedance25_clear_shared_draft(chat_id, user_id)
         await tg_send_message(chat_id, "✅ Сброс выполнен. Возвращаю в главное меню.", reply_markup=_main_menu_for(user_id))
+        return {"ok": True}
+
+    from magi2_telegram import handle_message as handle_magi2_message
+
+    if await handle_magi2_message(message, tg_send_message):
+        return {"ok": True}
+
+    if await _handle_kling45_entry_message(message):
         return {"ok": True}
 
     if await _handle_kling4_entry_message(message):
@@ -14607,6 +14960,11 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         )
         return {"ok": True}
         
+    if st.get("mode") == "tts_choose_voice" and incoming_text.startswith("🎙 "):
+        gender = (st.get("tts") or {}).get("gender", "male")
+        await tg_send_message(chat_id, KIE_TTS_VOICE_UNAVAILABLE, reply_markup=_tts_voices_keyboard(gender))
+        return {"ok": True}
+
     if incoming_text in ("Фото будущего", "📸 Фото будущего"):
         # Подменю: объединённая точка входа в фото-режимы
         st.pop("photo_submenu", None)
@@ -14798,6 +15156,25 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
     handled = False
 
     if incoming_text:
+
+        handled = await handle_kling45_wait_prompt(
+            chat_id=chat_id,
+            user_id=user_id,
+            incoming_text=incoming_text,
+            message_id=message_id,
+            st=st,
+            deps={
+                "tg_send_message": tg_send_message,
+                "_main_menu_for": _main_menu_for,
+                "_is_nav_or_menu_text": _is_nav_or_menu_text,
+                "_set_mode": _set_mode,
+                "_now": _now,
+                "sb_clear_user_state": sb_clear_user_state,
+                "queue_name": os.getenv("KLING45_QUEUE_NAME", "kling45"),
+            },
+        )
+        if handled:
+            return {"ok": True}
 
         handled = await handle_kling3_turbo_wait_prompt(
             chat_id=chat_id,
@@ -17798,13 +18175,13 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 return {"ok": True}
 
             try:
-                file_path = await tg_get_file_path(file_id)
-                video_bytes = await tg_download_file_bytes(file_path)
+                await tg_get_file_path(file_id)
             except Exception as e:
                 await tg_send_message(chat_id, f"Ошибка при загрузке видео: {e}", reply_markup=_main_menu_for(user_id))
                 return {"ok": True}
 
-            km["video_bytes"] = video_bytes
+            km.pop("video_bytes", None)
+            km["video_file_id"] = file_id
             try:
                 km["video_duration"] = int(float(vid.get("duration") or 0)) or None
             except Exception:
@@ -18123,13 +18500,13 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 return {"ok": True}
 
             try:
-                file_path = await tg_get_file_path(file_id)
-                video_bytes = await tg_download_file_bytes(file_path)
+                await tg_get_file_path(file_id)
             except Exception as e:
                 await tg_send_message(chat_id, f"Ошибка при загрузке видео: {e}", reply_markup=_main_menu_for(user_id))
                 return {"ok": True}
 
-            km["video_bytes"] = video_bytes
+            km.pop("video_bytes", None)
+            km["video_file_id"] = file_id
             km["video_duration"] = None
             km["step"] = "need_prompt"
             st["kling_mc"] = km
@@ -19229,6 +19606,16 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             cost = nano_banana_pro_new_cost(selected_resolution)
             photo_ids = [str(item or "").strip() for item in (nbpn.get("photo_file_ids") or []) if str(item or "").strip()]
             has_refs = bool(photo_ids or str(nbpn.get("photo_file_id") or "").strip() or nbpn.get("photo_bytes"))
+            nbp_custom_price = (
+                not has_refs and selected_resolution in {"1K", "2K"}
+                and nano_banana_pro_billing.pricing_enabled()
+            )
+            if has_refs and selected_resolution == "1K" and nano_banana_pro_billing.pricing_enabled():
+                await tg_send_message(
+                    chat_id, "1K из пакета доступно в Telegram для генерации по тексту. Для фото выбери 2K или 4K.",
+                    reply_markup=_nano_banana_pro_new_inline_kb(current_resolution="1K", refs_count=max(1, len(photo_ids))),
+                )
+                return {"ok": True}
 
             if step != "need_prompt" and not has_refs:
                 if (not nav_text) or _is_nav_or_menu_text(nav_text):
@@ -19238,7 +19625,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         "• Пришли фото (для редактирования)\n"
                         "ИЛИ\n"
                         "• Пришли текст (для генерации картинки без фото).\n\n"
-                        f"Текущий resolution: {selected_resolution} • {cost} ток.",
+                        f"Разрешение: {selected_resolution} • {_nano_banana_pro_new_tariff_label(selected_resolution)}",
                         reply_markup=_photo_future_menu_keyboard(),
                     )
                     return {"ok": True}
@@ -19250,7 +19637,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 except Exception:
                     bal = 0
 
-                if bal < cost:
+                if not nbp_custom_price and bal < cost:
                     await tg_send_message(
                         chat_id,
                         f"Недостаточно токенов 😕\nНужно: {cost} токен(а) для Nano Banana Pro - NEW ({selected_resolution}).",
@@ -19259,13 +19646,19 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     return {"ok": True}
 
                 nano_banana_pro_new_charged = False
+                nbp_billing_user_id = None
                 job_id = uuid4().hex
                 try:
-                    try:
-                        add_tokens(user_id, -cost, reason="nano_banana_pro_new")
-                    except TypeError:
-                        add_tokens(user_id, -int(cost), reason="nano_banana_pro_new")
-                    nano_banana_pro_new_charged = True
+                    if nbp_custom_price:
+                        nbp_billing_user_id = await asyncio.to_thread(
+                            nano_banana_pro_billing.reserve, user_id, job_id, selected_resolution,
+                        )
+                    else:
+                        try:
+                            add_tokens(user_id, -cost, reason="nano_banana_pro_new")
+                        except TypeError:
+                            add_tokens(user_id, -int(cost), reason="nano_banana_pro_new")
+                        nano_banana_pro_new_charged = True
 
                     await tg_send_message(
                         chat_id,
@@ -19273,7 +19666,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         reply_markup=_photo_future_menu_keyboard(),
                     )
 
-                    await enqueue_job({
+                    await enqueue_nano_pro({
                         "job_id": job_id,
                         "type": "nano_banana_pro_new",
                         "chat_id": int(chat_id),
@@ -19282,11 +19675,26 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         "photo_file_id": "",
                         "resolution": selected_resolution,
                         "aspect_ratio": (nbpn.get("aspect_ratio") or "9:16"),
-                        "output_format": "jpg",
+                        "output_format": "png" if nbp_custom_price else "jpg",
                         "cost": cost,
+                        "nbp_billing_user_id": nbp_billing_user_id,
                     }, queue_name="gen")
+                except NanoProEnqueueUnknown:
+                    await tg_send_message(chat_id, "Проверяем постановку задачи Nano Banana Pro в очередь.")
+                    return {"ok": True}
+                except nano_banana_pro_billing.InsufficientNanoBananaProBalance:
+                    if selected_resolution == "1K":
+                        await tg_send_message(
+                            chat_id, "Для 1K нужен пакет из 10 изображений за 49,70 ₽.",
+                            reply_markup={"inline_keyboard": [[{"text": "Открыть Workspace", "url": "https://nabex.ru/?nbp-pack=1#workspace"}]]},
+                        )
+                    else:
+                        await tg_send_message(chat_id, "Для 2K нужно 0,6 токена.", reply_markup=_topup_packs_kb())
+                    return {"ok": True}
                 except Exception as e:
-                    if nano_banana_pro_new_charged:
+                    if nbp_billing_user_id:
+                        await asyncio.to_thread(nano_banana_pro_billing.refund, nbp_billing_user_id, job_id, unclaimed_only=True)
+                    elif nano_banana_pro_new_charged:
                         try:
                             try:
                                 add_tokens(user_id, cost, reason="nano_banana_pro_new_refund")
@@ -19297,7 +19705,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     try:
                         await tg_send_message(
                             chat_id,
-                            f"❌ Не удалось запустить Nano Banana Pro - NEW: {e}\nТокены возвращены.",
+                            f"❌ Не удалось запустить Nano Banana Pro - NEW: {e}",
                             reply_markup=_photo_future_menu_keyboard(),
                         )
                     except Exception:
@@ -19372,7 +19780,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     f"🍌 Nano Banana Pro - NEW ({selected_resolution}) — запускаю…",
                 )
 
-                await enqueue_job({
+                await enqueue_nano_pro({
                     "job_id": job_id,
                     "type": "nano_banana_pro_new",
                     "chat_id": int(chat_id),
@@ -19385,6 +19793,9 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     "output_format": "jpg",
                     "cost": cost,
                 }, queue_name="gen")
+            except NanoProEnqueueUnknown:
+                await tg_send_message(chat_id, "Проверяем постановку задачи Nano Banana Pro в очередь.")
+                return {"ok": True}
             except Exception as e:
                 if nano_banana_pro_new_charged:
                     try:
@@ -19732,7 +20143,8 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
             avatar_bytes = km.get("avatar_bytes")
             video_bytes = km.get("video_bytes")
-            if not avatar_bytes or not video_bytes:
+            video_file_id = km.get("video_file_id")
+            if not avatar_bytes or not (video_bytes or video_file_id):
                 await tg_send_message(chat_id, "Не хватает фото или видео. Нажми «🎬 Видео будущего» и начни заново.", reply_markup=_main_menu_for(user_id))
                 return {"ok": True}
 
@@ -19745,6 +20157,14 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             _busy_start(int(user_id), "Kling Motion")
 
             try:
+                if not video_bytes:
+                    try:
+                        video_bytes = await tg_download_file_bytes(await tg_get_file_path(video_file_id))
+                        if not video_bytes:
+                            raise RuntimeError("Empty Telegram video")
+                    except Exception:
+                        await tg_send_message(chat_id, "Не удалось скачать видео. Отправь видео заново.", reply_markup=_main_menu_for(user_id))
+                        return {"ok": True}
                 # настройки Motion Control из WebApp
                 ks = st.get("kling_settings") or {}
                 quality = (ks.get("quality") or "std").lower()
@@ -20881,6 +21301,12 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             tts = st.get("tts") or {}
             voice_id = (tts.get("voice_id") or "").strip()
             voice_name = (tts.get("name") or "голос").strip()
+            if voice_id not in KIE_TTS_VOICE_IDS:
+                st["mode"] = "tts_choose_gender"
+                st["tts"] = {}
+                st["ts"] = _now()
+                await tg_send_message(chat_id, KIE_TTS_VOICE_UNAVAILABLE, reply_markup=_tts_gender_keyboard())
+                return {"ok": True}
 
             user_text = (incoming_text or "").strip()
             if not user_text:

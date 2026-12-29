@@ -114,7 +114,8 @@ class CalendarCashImportTests(unittest.TestCase):
         result = json.loads(completed.stdout)
         self.assertEqual(result["receipts"], "120.15")
         self.assertEqual(result["cash_refunds"], "25.00")
-        self.assertEqual(result["cash_surplus_after_tax"], "95.15")
+        self.assertIsNone(result["cash_surplus_after_tax"])
+        self.assertEqual(result["profit_verification_status"], "not_authenticated")
         self.assertEqual(result["missing"], [])
 
     def test_duplicate_rows_across_files_reach_calendar_duplicate_check(self):
@@ -124,6 +125,60 @@ class CalendarCashImportTests(unittest.TestCase):
         self.write_manifest({"receipts": self.source("one.csv", "two.csv")})
         with self.assertRaisesRegex(ValueError, "Duplicate settlement event"):
             load_calendar_cash_statement(self.manifest_path, **self.period)
+
+    def test_calendar_manifest_cannot_reuse_one_file_for_multiple_entries(self):
+        (self.folder / "receipts.csv").write_text(
+            "event_id,amount_rub,posted_date_msk\nreceipt:1,10.00,2026-04-03\n",
+            encoding="utf-8",
+        )
+        self.write_manifest({
+            "receipts": dict(
+                coverage_start="2026-03-01", coverage_end="2026-05-01",
+                source_ref="test", files=["receipts.csv", "./receipts.csv"],
+                control_entry_count=1, control_total_rub="10.00",
+            )
+        })
+        with self.assertRaisesRegex(ValueError, "cannot be reused"):
+            load_calendar_cash_statement(self.manifest_path, **self.period)
+
+    def test_yookassa_manifest_cannot_reuse_registry_as_another_source(self):
+        payouts = self.write_payout_bundle()
+        manifest = json.loads(payouts.read_text(encoding="utf-8"))
+        manifest["registries"].append(dict(file="payments.csv", kind="payments", shop_id="123456"))
+        payouts.write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "cannot be reused"):
+            load_calendar_cash_statement(**self.period, yookassa_manifest_path=payouts)
+
+    def test_calendar_manifest_cannot_read_files_outside_its_directory(self):
+        outside = self.folder.parent / (self.folder.name + "-outside.csv")
+        outside.write_text(
+            "event_id,amount_rub,posted_date_msk\\nbank:1,10.00,2026-04-03\\n",
+            encoding="utf-8",
+        )
+        self.addCleanup(lambda: outside.unlink(missing_ok=True))
+        self.write_manifest({
+            "receipts": dict(
+                coverage_start="2026-03-01", coverage_end="2026-05-01",
+                source_ref="untrusted", files=["../" + outside.name],
+                control_entry_count=1, control_total_rub="10.00",
+            )
+        })
+        with self.assertRaisesRegex(ValueError, "escapes its manifest directory"):
+            load_calendar_cash_statement(self.manifest_path, **self.period)
+
+    def test_yookassa_manifest_cannot_read_allocations_outside_its_directory(self):
+        payouts = self.write_payout_bundle()
+        outside = self.folder / "outside-allocation.csv"
+        outside.write_text(
+            "shop_id,payout_id,source_ref,kind,operation_id\\n",
+            encoding="utf-8",
+        )
+        self.addCleanup(lambda: outside.unlink(missing_ok=True))
+        manifest = json.loads(payouts.read_text(encoding="utf-8"))
+        manifest["allocations_file"] = "../outside-allocation.csv"
+        payouts.write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "escapes its manifest directory"):
+            load_calendar_cash_statement(**self.period, yookassa_manifest_path=payouts)
 
     def test_malformed_csv_row_and_duplicate_manifest_keys_are_rejected(self):
         (self.folder / "invalid.csv").write_text(
@@ -159,7 +214,8 @@ class CalendarCashImportTests(unittest.TestCase):
         self.assertEqual(result["receipts"], "100.00")
         self.assertEqual(result["cash_refunds"], "25.00")
         self.assertEqual(result["payment_fees"], "2.50")
-        self.assertEqual(result["cash_surplus_after_tax"], "59.50")
+        self.assertIsNone(result["cash_surplus_after_tax"])
+        self.assertEqual(result["profit_verification_status"], "not_authenticated")
         self.assertEqual(result["missing"], [])
 
     def test_yookassa_coverage_requires_independent_control_totals(self):

@@ -60,8 +60,10 @@ def reconcile_model_profitability(*, fifo, provider_summaries,
         payment_fee_entries=payment_fee_entries,
     )
     for row in result["models"]:
-        if verified_scope_ref is None:
-            row["missing_evidence"].append("verified_reporting_scope")
+        # A caller-supplied reference is audit metadata, not proof that all
+        # payment, refund, provider and fee sources share a complete scope.
+        # No trusted cross-source scope attestation is wired into this adapter.
+        row["missing_evidence"].append("verified_reporting_scope")
         if not history_verified or fifo.get("unattributed_tokens") != 0:
             row["missing_evidence"].append("complete_fifo_history")
         if not provider_summaries or not complete:

@@ -72,14 +72,14 @@ class StatementTests(unittest.TestCase):
         self.assertIsNone(result["cash_surplus_after_tax"])
         self.assertIsNone(result["provider_cost_reconciliation"])
 
-    def test_verified_empty_provider_source_is_zero(self):
+    def test_empty_provider_rows_do_not_prove_zero_cost_or_profit(self):
         from analytics.financial_statement import statement_with_provider_entries
         result = statement_with_provider_entries(
             receipts=1000, cash_refunds=100, payment_fees=30,
             provider_cost_entries=[], operating_expenses=100, taxes=70,
         )
-        self.assertEqual(result["provider_costs"], Decimal("0.00"))
-        self.assertEqual(result["cash_surplus_after_tax"], Decimal("700.00"))
+        self.assertIsNone(result["provider_costs"])
+        self.assertIsNone(result["cash_surplus_after_tax"])
 
     def test_incomplete_provider_fx_keeps_profit_unknown(self):
         from analytics.financial_statement import statement_with_provider_entries

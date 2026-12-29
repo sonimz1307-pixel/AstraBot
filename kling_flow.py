@@ -2,6 +2,7 @@ import os
 import time
 import json
 import asyncio
+from io import BufferedReader
 
 import aiohttp
 from typing import Optional, Dict, Any
@@ -131,11 +132,15 @@ def upload_bytes_to_supabase(path: str, data: bytes, content_type: str) -> str:
     if not data:
         raise KlingFlowError("upload_bytes_to_supabase: empty bytes")
 
+    return upload_file_to_supabase(path, bytes(data), content_type)
+
+
+def upload_file_to_supabase(path: str, file: bytes | BufferedReader, content_type: str) -> str:
     sb = _sb()
 
     sb.storage.from_(SUPABASE_BUCKET).upload(
         path=path,
-        file=bytes(data),
+        file=file,
         file_options={
             "content-type": content_type,
             "upsert": "true",

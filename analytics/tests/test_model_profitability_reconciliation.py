@@ -17,11 +17,12 @@ class ModelProfitabilityReconciliationTests(unittest.TestCase):
             verified_scope_ref="scope:verified",
         )
 
-    def test_composes_confirmed_inputs(self):
+    def test_caller_supplied_scope_reference_does_not_certify_profit(self):
         row = reconcile_model_profitability(**self.inputs())["models"][0]
-        self.assertTrue(row["is_complete"])
-        self.assertEqual(row["contribution_rub"], Decimal("390"))
-        self.assertEqual(row["margin_pct"], Decimal("78"))
+        self.assertFalse(row["is_complete"])
+        self.assertIsNone(row["contribution_rub"])
+        self.assertIsNone(row["margin_pct"])
+        self.assertIn("verified_reporting_scope", row["missing_evidence"])
 
     def test_unverified_scope_blocks_profit(self):
         args = self.inputs()

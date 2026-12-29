@@ -104,7 +104,7 @@ def load_trusted_financial_manifest_public_keys(environ=None):
     return validated
 
 def verify_signed_financial_manifest(
-    manifest, *, document_contents, trusted_public_keys,
+    manifest, *, document_contents=None, document_digests=None, trusted_public_keys,
     expected_source_kind, expected_source_system, expected_account_id,
     period_start, period_end_exclusive,
 ):
@@ -130,19 +130,6 @@ def verify_signed_financial_manifest(
         value = manifest[field]
         if not isinstance(value, str) or not value.strip() or value != value.strip():
             raise FinancialManifestVerificationError(f"Manifest {field} must be a canonical non-empty string")
-    for field, expected in (
-        ("source_kind", expected_source_kind),
-        ("source_system", expected_source_system),
-        ("source_account_id", expected_account_id),
-    ):
-        if not isinstance(manifest[field], str) or manifest[field] != expected:
-            raise FinancialManifestVerificationError(f"Manifest {field} does not match expected scope")
-    start = _calendar_date(manifest["period_start"], "period_start")
-    end = _calendar_date(manifest["period_end_exclusive"], "period_end_exclusive")
-    expected_start = _calendar_date(period_start, "expected period_start")
-    expected_end = _calendar_date(period_end_exclusive, "expected period_end_exclusive")
-    if start >= end or (start, end) != (expected_start, expected_end):
-        raise FinancialManifestVerificationError("Manifest reporting period does not match requested period")
     issued_at = manifest["issued_at"]
     if not isinstance(issued_at, str):
         raise FinancialManifestVerificationError("Manifest issued_at is required")
@@ -181,11 +168,31 @@ def verify_signed_financial_manifest(
     except Exception:
         raise FinancialManifestVerificationError("Financial source manifest signature is invalid") from None
 
+    for field, expected in (
+        ("source_kind", expected_source_kind),
+        ("source_system", expected_source_system),
+        ("source_account_id", expected_account_id),
+    ):
+        if not isinstance(manifest[field], str) or manifest[field] != expected:
+            raise FinancialManifestVerificationError(f"Manifest {field} does not match expected scope")
+    start = _calendar_date(manifest["period_start"], "period_start")
+    end = _calendar_date(manifest["period_end_exclusive"], "period_end_exclusive")
+    expected_start = _calendar_date(period_start, "expected period_start")
+    expected_end = _calendar_date(period_end_exclusive, "expected period_end_exclusive")
+    if start >= end or (start, end) != (expected_start, expected_end):
+        raise FinancialManifestVerificationError("Manifest reporting period does not match requested period")
+
     docs = manifest["documents"]
     if not isinstance(docs, list) or not docs:
         raise FinancialManifestVerificationError("Signed manifest must enumerate documents")
-    if not isinstance(document_contents, dict):
+    if (document_contents is None) == (document_digests is None):
+        raise FinancialManifestVerificationError(
+            "Supply exactly one of original source documents or immutable document digests"
+        )
+    if document_contents is not None and not isinstance(document_contents, dict):
         raise FinancialManifestVerificationError("Original source documents are required")
+    if document_digests is not None and not isinstance(document_digests, dict):
+        raise FinancialManifestVerificationError("Immutable source document digests are required")
     document_names = []
     for item in docs:
         if not isinstance(item, dict) or set(item) != {
@@ -196,7 +203,8 @@ def verify_signed_financial_manifest(
         if not isinstance(name, str) or not name or name != name.strip() or name in document_names:
             raise FinancialManifestVerificationError("Signed document names must be unique and canonical")
         document_names.append(name)
-    if set(document_contents) != set(document_names):
+    supplied_names = set(document_contents if document_contents is not None else document_digests)
+    if supplied_names != set(document_names):
         raise FinancialManifestVerificationError("Supplied documents do not exactly match signed manifest scope")
 
     controls = []
@@ -219,17 +227,23 @@ def verify_signed_financial_manifest(
             raise FinancialManifestVerificationError("Signed document entry_count must be nonnegative")
         if not isinstance(totals, dict):
             raise FinancialManifestVerificationError("Signed document currency totals are required")
-        content = document_contents[name]
-        if not isinstance(content, (str, bytes)) or not content:
-            raise FinancialManifestVerificationError("Original source document bytes are required")
-        raw = content.encode("utf-8") if isinstance(content, str) else content
-        actual_digest = hashlib.sha256(raw).hexdigest()
+        if document_digests is not None:
+            actual_digest = document_digests[name]
+        else:
+            content = document_contents[name]
+            if not isinstance(content, (str, bytes)) or not content:
+                raise FinancialManifestVerificationError("Original source document bytes are required")
+            raw = content.encode("utf-8") if isinstance(content, str) else content
+            actual_digest = hashlib.sha256(raw).hexdigest()
+        if not isinstance(actual_digest, str) or not _HEX_SHA256.fullmatch(actual_digest):
+            raise FinancialManifestVerificationError("Stored source document digest is invalid")
         if actual_digest != digest:
             raise FinancialManifestVerificationError(
                 f"Source document content hash mismatch: {name}"
             )
         controls.append({
             "source_document": name,
+            "content_sha256": digest,
             "control_entry_count": count,
             "control_totals_by_currency": totals,
             "manifest_source": manifest["source_system"],

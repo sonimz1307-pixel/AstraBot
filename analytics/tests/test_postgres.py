@@ -86,6 +86,48 @@ class PostgresTests(unittest.TestCase):
             """)
             c.execute("GRANT SELECT ON nabex_analytics.daily_tbank_receipts TO analytics_test_reader")
             c.execute("CREATE ROLE analytics_ledger_reader NOLOGIN; GRANT SELECT (ref_id, reason, delta_tokens, meta, created_at, telegram_user_id) ON public.bot_balance_ledger TO analytics_ledger_reader; GRANT USAGE ON SCHEMA nabex_analytics TO analytics_evidence_ingest; GRANT EXECUTE ON FUNCTION nabex_analytics.persist_provider_generation_evidence(text, text, text, text, text, text, timestamptz, text, timestamptz, text) TO analytics_evidence_ingest; GRANT EXECUTE ON FUNCTION nabex_analytics.persist_provider_generation_usage_evidence(text, text, text, numeric, text, text, timestamptz, text) TO analytics_evidence_ingest")
+    def test_balance_merge_preflight_reports_missing_and_deployed_overloads(self):
+        from psycopg.rows import dict_row
+
+        path = Path(__file__).resolve().parents[1] / "balance_merge_contract_preflight.sql"
+        audit = path.read_text(encoding="utf-8")
+        with self.connect() as connection, connection.transaction(force_rollback=True):
+            with connection.cursor(row_factory=dict_row) as cursor:
+                cursor.execute("CREATE SCHEMA balance_merge_fixture")
+                cursor.execute("""
+                    CREATE FUNCTION balance_merge_fixture.nabex_balance_merge(p_source bigint)
+                    RETURNS bigint LANGUAGE sql AS 'SELECT p_source'
+                """)
+                cursor.execute(audit)
+                missing = cursor.fetchall()
+                self.assertEqual(len(missing), 1)
+                self.assertEqual(missing[0]["status"], "MISSING")
+                self.assertIsNone(missing[0]["function_definition"])
+
+                cursor.execute("""
+                    CREATE FUNCTION public.nabex_balance_merge(p_source bigint, p_target bigint, p_ref_id uuid)
+                    RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
+                    AS $$ BEGIN RAISE EXCEPTION 'audit must not invoke the RPC'; END; $$;
+                    REVOKE EXECUTE ON FUNCTION public.nabex_balance_merge(bigint, bigint, uuid) FROM PUBLIC;
+                    GRANT EXECUTE ON FUNCTION public.nabex_balance_merge(bigint, bigint, uuid) TO service_role;
+                    CREATE FUNCTION public.nabex_balance_merge(p_source text)
+                    RETURNS text LANGUAGE sql AS 'SELECT p_source';
+                """)
+                cursor.execute(audit)
+                found = {row["arguments"]: row for row in cursor.fetchall()}
+
+        restricted = found["p_source bigint, p_target bigint, p_ref_id uuid"]
+        self.assertEqual(restricted["status"], "FOUND")
+        self.assertEqual(restricted["result_type"], "jsonb")
+        self.assertTrue(restricted["security_definer"])
+        self.assertEqual(restricted["search_path_setting"], "search_path=pg_catalog")
+        self.assertFalse(restricted["public_execute_granted"])
+        self.assertTrue(restricted["role_can_execute"]["service_role"])
+        self.assertFalse(restricted["role_can_execute"]["anon"])
+        self.assertFalse(restricted["role_can_execute"]["nabex_analytics_mcp"])
+        self.assertIn("audit must not invoke the RPC", restricted["function_definition"])
+        self.assertTrue(found["p_source text"]["public_execute_granted"])
+
     def test_query_budget_rejects_repeated_and_overlapping_periods(self):
         import hashlib
         fingerprint = hashlib.sha256(b"query-budget-overlap-test").digest()
@@ -510,8 +552,9 @@ class PostgresTests(unittest.TestCase):
                 self.assertEqual(registered["fiscalization_agent_fees_rub"], Decimal("0.25"))
                 self.assertEqual(registered["listed_transfer_rub"], Decimal("121.01"))
                 raw_report = reconcile_selected_cash_statement(c, c, tbank_settlement_paths=[register])
-                self.assertEqual(raw_report["receipts"], Decimal("125.01"))
-                self.assertEqual(raw_report["payment_fees"], Decimal("4.00"))
+                self.assertIsNone(raw_report["receipts"])
+                self.assertIsNone(raw_report["payment_fees"])
+                self.assertEqual(raw_report["recorded_cash_by_processor"]["tbank"]["receipts"], Decimal("125.01"))
                 self.assertEqual(raw_report["tbank_register"], registered)
                 self.assertIsNone(raw_report["net_receipts"])
                 (root / "refunds.csv").write_text(
@@ -590,10 +633,11 @@ class PostgresTests(unittest.TestCase):
                     c, c, **selection, reporting_start_at=period_start, reporting_end_at=exact_debit_time,
                 )
                 self.assertEqual(closed_report["models"], [])
-            self.assertEqual(result["receipts"], Decimal("375.00"))
-            self.assertEqual(result["cash_refunds"], Decimal("25.01"))
-            self.assertEqual(result["payment_fees"], Decimal("5.00"))
-            self.assertEqual(result["net_receipts"], Decimal("349.99"))
+            self.assertIsNone(result["receipts"])
+            self.assertIsNone(result["cash_refunds"])
+            self.assertIsNone(result["payment_fees"])
+            self.assertIsNone(result["net_receipts"])
+            self.assertEqual(result["recorded_cash_by_processor"]["tbank"]["receipts"], Decimal("375.00"))
             self.assertIsNone(result["cash_surplus_after_tax"])
             with self.assertRaisesRegex(ValueError, "duplicate T-Bank order ID"):
                 reconcile_tbank_receipts(c, order_ids=[topup, "tb-" + topup])
@@ -712,7 +756,7 @@ class PostgresTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "recorded cash refund"):
                         reconcile_yookassa_token_revenue(c, **args, replay_full_history=replay_full_history)
 
-    def test_yookassa_fifo_resolves_linked_telegram_owner_to_workspace_account(self):
+    def test_yookassa_fifo_distinguishes_linked_account_from_shared_ledger(self):
         payment_id = "linked-owner-fifo-payment"
         payment_ref = str(uuid5(NAMESPACE_URL, f"nabex:yookassa:{payment_id}"))
         generation = {
@@ -738,6 +782,15 @@ class PostgresTests(unittest.TestCase):
                 """, (payment_id, payment_ref))
             c.commit()
 
+            with self.assertRaisesRegex(ValueError, "verified canonical FIFO replay"):
+                reconcile_yookassa_token_revenue(
+                    c, payment_ids=[payment_id], generation_entries=[generation],
+                )
+
+            c.execute("UPDATE public.bot_balance_ledger SET telegram_user_id = 501 WHERE id = 95002")
+            c.execute("UPDATE public.yookassa_payment_intents SET user_id = 9501 WHERE payment_id = %s", (payment_id,))
+            c.commit()
+
             result = reconcile_yookassa_token_revenue(
                 c, payment_ids=[payment_id], generation_entries=[generation],
             )
@@ -752,7 +805,7 @@ class PostgresTests(unittest.TestCase):
                     c, payment_ids=[payment_id], generation_entries=[generation],
                 )
 
-    def test_yookassa_fifo_full_history_verifies_linked_alias(self):
+    def test_yookassa_fifo_blocks_linked_alias_history_until_canonical_replay(self):
         payment_id = "canonical-alias-history-payment"
         payment_ref = str(uuid5(NAMESPACE_URL, f"nabex:yookassa:{payment_id}"))
         generation = dict(status="success", charge_ref="canonical-alias-charge",
@@ -799,7 +852,7 @@ class PostgresTests(unittest.TestCase):
                     (191004, '2026-06-02 10:02Z', -2, 'seedance25_video', '{}', 'alias-debit', 29101)
                 """)
             c.commit()
-            with self.assertRaisesRegex(ValueError, "missing or unclassified ledger entries"):
+            with self.assertRaisesRegex(ValueError, "canonical FIFO replay"):
                 reconcile_yookassa_token_revenue(c, **args)
 
             alias_generation = dict(generation, charge_ref="alias-debit", model="Legacy Seedance")
@@ -808,13 +861,8 @@ class PostgresTests(unittest.TestCase):
                 "credited_at": datetime(2026, 6, 2, 9, tzinfo=timezone.utc),
             }
             args.update(generation_entries=[generation, alias_generation], verified_bonus_credits=[bonus])
-            result = reconcile_yookassa_token_revenue(c, **args)
-            self.assertTrue(result["full_history_verified"])
-            self.assertEqual(result["bonus_tokens_used"], 2)
-            self.assertEqual(result["allocations"], [{
-                "charge_id": generation["charge_ref"], "payment_id": payment_id, "model": "Seedance",
-                "tokens": 5, "attributed_revenue_rub": Decimal("25"),
-            }])
+            with self.assertRaisesRegex(ValueError, "canonical FIFO replay"):
+                reconcile_yookassa_token_revenue(c, **args)
 
             c.execute("""
                 INSERT INTO public.bot_balance_ledger
@@ -824,7 +872,7 @@ class PostgresTests(unittest.TestCase):
                     (191006, '2026-06-02 09:30Z', 2, 'account_balance_merge', '{}', 'alias-transfer', 19101)
                 """)
             c.commit()
-            with self.assertRaisesRegex(ValueError, "missing or unclassified ledger entries"):
+            with self.assertRaisesRegex(ValueError, "canonical FIFO replay"):
                 reconcile_yookassa_token_revenue(c, **args)
 
     def test_yookassa_attribution_detects_generation_refunds_by_ref_and_original_tag(self):
@@ -997,15 +1045,17 @@ class PostgresTests(unittest.TestCase):
 
             reconciled = reconcile_yookassa_cash(c, payment_ids=payments, expected_refunds=refund_ids)
             self.assertEqual(reconciled["gross_receipts_rub"], Decimal("250.00"))
-            self.assertEqual(reconciled["cash_refunds_rub"], Decimal("75.00"))
-            self.assertEqual(reconciled["net_receipts_rub"], Decimal("175.00"))
+            self.assertIsNone(reconciled["cash_refunds_rub"])
+            self.assertIsNone(reconciled["net_receipts_rub"])
+            self.assertEqual(reconciled["recorded_cash_refunds_rub"], Decimal("75.00"))
+            self.assertFalse(reconciled["refund_scope_authenticity_verified"])
             self.assertEqual(reconciled["succeeded_refund_count"], 2)
-            self.assertEqual([row["net_receipts_rub"] for row in reconciled["shops"]],
-                             [Decimal("75.00"), Decimal("100.00")])
+            self.assertEqual([row["net_receipts_rub"] for row in reconciled["shops"]], [None, None])
             no_refund = reconcile_yookassa_cash(c, payment_ids=["cash-no-refund"], expected_refunds=[])
-            self.assertEqual(no_refund["net_receipts_rub"], Decimal("20.00"))
+            self.assertIsNone(no_refund["net_receipts_rub"])
+            self.assertEqual(no_refund["recorded_cash_refunds_rub"], Decimal("0.00"))
 
-            with self.assertRaisesRegex(ValueError, "do not match independently verified refund IDs"):
+            with self.assertRaisesRegex(ValueError, "do not match supplied expected refund IDs"):
                 reconcile_yookassa_cash(c, payment_ids=payments, expected_refunds=refund_ids[:1])
 
             c.execute("""
@@ -1064,10 +1114,11 @@ class PostgresTests(unittest.TestCase):
             self.assertIsNone(observed["net_after_payment_fees_rub"])
 
             result = reconcile_yookassa_cash(c, **inputs, expected_fee_ids=fee_ids)
-            self.assertEqual(result["payment_fees_rub"], Decimal("8.00"))
-            self.assertEqual(result["net_after_payment_fees_rub"], Decimal("217.00"))
-            self.assertEqual([row["net_after_payment_fees_rub"] for row in result["shops"]],
-                             [Decimal("72.00"), Decimal("145.00")])
+            self.assertIsNone(result["payment_fees_rub"])
+            self.assertIsNone(result["net_after_payment_fees_rub"])
+            self.assertEqual(result["recorded_payment_fees_rub"], Decimal("8.00"))
+            self.assertTrue(result["refund_ids_match"])
+            self.assertFalse(result["refund_scope_authenticity_verified"])
             with self.assertRaisesRegex(ValueError, "do not match independently verified fee IDs"):
                 reconcile_yookassa_cash(c, **inputs, expected_fee_ids=fee_ids[:1])
             with self.assertRaisesRegex(ValueError, "disagree with their originating payment"):
@@ -1080,7 +1131,8 @@ class PostgresTests(unittest.TestCase):
             incomplete = reconcile_yookassa_cash(c, **inputs, expected_fee_ids=[*fee_ids, "pending-fee"])
             self.assertIsNone(incomplete["payment_fees_rub"])
             self.assertIsNone(incomplete["net_after_payment_fees_rub"])
-            self.assertEqual(incomplete["shops"][1]["payment_fees_rub"], Decimal("5.00"))
+            self.assertIsNone(incomplete["shops"][1]["payment_fees_rub"])
+            self.assertEqual(incomplete["shops"][1]["recorded_payment_fees_rub"], Decimal("5.00"))
 
             import_payment_fee_csv_to_staging(c, source_document="duplicate-fee-statement", content=header + (
                 "settlement-fee-old,fee-cash-old,legacy,3,RUB,2026-08-01,duplicate-fee-statement,1,2026-08-01,statement\n"
@@ -1114,7 +1166,8 @@ class PostgresTests(unittest.TestCase):
             self.assertIsNone(result["net_after_payment_fees_rub"])
             self.assertFalse(result["fees_verified"])
             shops = {row["shop_account"]: row for row in result["shops"]}
-            self.assertEqual(shops["legacy"]["payment_fees_rub"], Decimal("3"))
+            self.assertIsNone(shops["legacy"]["payment_fees_rub"])
+            self.assertEqual(shops["legacy"]["recorded_payment_fees_rub"], Decimal("3"))
             self.assertIsNone(shops["new"]["payment_fees_rub"])
 
             import_payment_fee_csv_to_staging(c, source_document="coverage-fee-zero", content=header + (
@@ -1123,10 +1176,11 @@ class PostgresTests(unittest.TestCase):
             c.commit()
             result = reconcile_yookassa_cash(c, **args,
                                              expected_fee_ids=["coverage-fee-1", "coverage-fee-2"])
-            self.assertTrue(result["fees_verified"])
+            self.assertFalse(result["fees_verified"])
             self.assertEqual(result["missing_fee_payment_count"], 0)
-            self.assertEqual(result["payment_fees_rub"], Decimal("3"))
-            self.assertEqual(result["net_after_payment_fees_rub"], Decimal("197"))
+            self.assertIsNone(result["payment_fees_rub"])
+            self.assertIsNone(result["net_after_payment_fees_rub"])
+            self.assertEqual(result["recorded_payment_fees_rub"], Decimal("3"))
 
     def test_imported_provider_cost_requires_invoice_terminal_status_and_unique_original_debit(self):
         from analytics.financial_import_pipeline import import_provider_cost_csv_to_staging
@@ -1180,8 +1234,11 @@ class PostgresTests(unittest.TestCase):
                 }],
                 period_start="2026-09-01", period_end="2026-09-02")
             result = reconcile_imported_provider_costs(c, c, **confirmed)
-            self.assertTrue(result["is_reconciled"])
-            self.assertEqual(result["total_rub"], Decimal("180.00"))
+            self.assertFalse(result["is_reconciled"])
+            self.assertFalse(result["invoice_verified"])
+            self.assertFalse(result["source_coverage_verified"])
+            self.assertFalse(result["source_coverage_authenticity_verified"])
+            self.assertIsNone(result["total_rub"])
 
             import_provider_cost_csv_to_staging(c, source_document="kie-test-invoice-pending", content=header + (
                 "kie-invoice-pending,kie,Seedance 2.5,invoice-task,1,USD,2026-09-01,"
@@ -1290,7 +1347,7 @@ class PostgresTests(unittest.TestCase):
             )
             row = result["models"][0]
             self.assertEqual(row["revenue_rub"], Decimal("500"))
-            self.assertEqual(row["provider_cost_rub"], Decimal("100"))
+            self.assertIsNone(row["provider_cost_rub"])
             self.assertIsNone(row["contribution_rub"])
             self.assertFalse(row["is_complete"])
             self.assertIn("verified_reporting_scope", row["missing_evidence"])
@@ -1350,11 +1407,14 @@ class PostgresTests(unittest.TestCase):
                 verified_scope_ref="verified-test-scope",
             )
             result = reconcile_selected_cash_statement(c, c, **inputs)
-            self.assertEqual(result["net_receipts"], Decimal("90.00"))
-            self.assertEqual(result["payment_fees"], Decimal("3.00"))
-            self.assertEqual(result["provider_costs_by_provider"], {"kie": Decimal("18.00")})
-            self.assertEqual(result["cash_surplus_after_tax"], Decimal("60.00"))
-            self.assertEqual(result["cash_margin_pct"].quantize(Decimal("0.01")), Decimal("66.67"))
+            self.assertIsNone(result["net_receipts"])
+            self.assertIsNone(result["payment_fees"])
+            self.assertEqual(result["recorded_cash_by_processor"]["yookassa"]["receipts"], Decimal("100.00"))
+            self.assertEqual(result["recorded_cash_by_processor"]["yookassa"]["cash_refunds"], Decimal("10.00"))
+            self.assertEqual(result["recorded_cash_by_processor"]["yookassa"]["payment_fees"], Decimal("3.00"))
+            self.assertEqual(result["provider_costs_by_provider"], {"kie": None})
+            self.assertIsNone(result["cash_surplus_after_tax"])
+            self.assertIsNone(result["cash_margin_pct"])
 
             for override, missing in (
                 ({"tax_entries": None}, "taxes"),
@@ -1367,7 +1427,7 @@ class PostgresTests(unittest.TestCase):
                     self.assertIn(missing, incomplete["missing"])
                     self.assertIsNone(incomplete["cash_surplus_after_tax"])
             unverified = reconcile_selected_cash_statement(c, c, **{**inputs, "verified_scope_ref": None})
-            self.assertEqual(unverified["net_receipts"], Decimal("90.00"))
+            self.assertIsNone(unverified["net_receipts"])
             self.assertIsNone(unverified["cash_surplus_after_tax"])
             self.assertIsNone(unverified["cash_margin_pct"])
             with self.assertRaisesRegex(ValueError, "Duplicate verified expense or tax entry"):
@@ -2548,4 +2608,114 @@ class PostgresTests(unittest.TestCase):
                 (hashlib.sha256(raw.encode()).hexdigest(),),
             ).fetchone()[0]
         self.assertEqual(count, 1)
+
+    def test_financial_import_serializes_concurrent_replays(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from uuid import uuid4
+        from analytics.financial_import_store import persist_financial_import
+
+        suffix = uuid4().hex
+        document = f"concurrent-provider-{suffix}.csv"
+        raw = f"concurrent-provider-content:{suffix}"
+        entry = {
+            "entry_id": f"concurrent-entry-{suffix}",
+            "provider": "kie",
+            "model": "Seedance 2.5",
+            "generation_ref": f"concurrent-task-{suffix}",
+            "amount": "1.25",
+            "currency": "USD",
+            "source_document": document,
+        }
+
+        def import_once(_):
+            with self.connect() as c:
+                return persist_financial_import(
+                    c,
+                    source_kind="provider_cost",
+                    source_document=document,
+                    raw_content=raw,
+                    entries=[entry],
+                )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(import_once, range(2)))
+
+        self.assertEqual(sum(row["inserted_count"] for row in results), 1)
+        self.assertEqual(sum(row["replayed_count"] for row in results), 1)
+        with self.connect() as c:
+            counts = c.execute(
+                """
+                SELECT
+                    (SELECT count(*) FROM nabex_analytics.financial_import_documents
+                     WHERE source_kind='provider_cost' AND source_document=%s),
+                    (SELECT count(*) FROM nabex_analytics.financial_import_entries e
+                     JOIN nabex_analytics.financial_import_documents d USING(document_id)
+                     WHERE d.source_kind='provider_cost' AND d.source_document=%s)
+                """,
+                (document, document),
+            ).fetchone()
+        self.assertEqual(counts, (1, 1))
+
+    def test_financial_import_rolls_back_entire_batch_after_mid_batch_failure(self):
+        from uuid import uuid4
+        from analytics.financial_import_store import persist_financial_import
+
+        suffix = uuid4().hex
+        document = f"rollback-provider-{suffix}.csv"
+        raw = f"rollback-provider-content:{suffix}"
+        entries = [
+            {
+                "entry_id": f"rollback-entry-a-{suffix}",
+                "provider": "kie",
+                "model": "Seedance 2.5",
+                "generation_ref": f"rollback-task-a-{suffix}",
+                "amount": "1.25",
+                "currency": "USD",
+                "source_document": document,
+            },
+            {
+                "entry_id": f"rollback-entry-b-{suffix}",
+                "provider": "kie",
+                "model": "Seedance 2.5",
+                "generation_ref": f"rollback-task-b-{suffix}",
+                "amount": "2.50",
+                "currency": "USD",
+                "source_document": document,
+            },
+        ]
+
+        class InterruptAfterFirstWrite:
+            def __init__(self, connection):
+                self.connection = connection
+                self.calls = 0
+
+            def execute(self, *args, **kwargs):
+                self.calls += 1
+                if self.calls == 2:
+                    raise RuntimeError("simulated interruption after first persisted row")
+                return self.connection.execute(*args, **kwargs)
+
+        with self.assertRaisesRegex(RuntimeError, "simulated interruption"):
+            with self.connect() as c:
+                persist_financial_import(
+                    InterruptAfterFirstWrite(c),
+                    source_kind="provider_cost",
+                    source_document=document,
+                    raw_content=raw,
+                    entries=entries,
+                )
+
+        with self.connect() as c:
+            counts = c.execute(
+                """
+                SELECT
+                    (SELECT count(*) FROM nabex_analytics.financial_import_documents
+                     WHERE source_kind='provider_cost' AND source_document=%s),
+                    (SELECT count(*) FROM nabex_analytics.financial_import_entries e
+                     JOIN nabex_analytics.financial_import_documents d USING(document_id)
+                     WHERE d.source_kind='provider_cost' AND d.source_document=%s)
+                """,
+                (document, document),
+            ).fetchone()
+        self.assertEqual(counts, (0, 0))
 

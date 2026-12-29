@@ -129,3 +129,19 @@ Repository code inspection established the following source-level facts without 
 - Provider evidence stores provider task, internal job and charge references but not a customer ID. Any customer cohort count must be derived through a validated charge-reference-to-ledger join; missing or ambiguous joins must not be treated as distinct customers.
 
 Staging verification should use the deployed source schema and test linked and unlinked accounts, conflicting identities, refund payment matching and exact provider charge references. The CI fixtures are disposable and use synthetic records.
+## FIFO snapshot in the admin panel
+
+The NABEX web app serves `/admin/analytics.html` and
+`/api/admin/analytics/fifo-snapshot` through the existing admin session check.
+For Timeweb, include the [FIFO nginx configuration](../production/timeweb/nginx/admin-analytics-fifo.conf)
+inside the NABEX HTTPS server and replace the old exact `/admin/analytics.html`
+location. An exact location would otherwise override this fragment.
+Keep the existing `/api/admin/analytics/metrics` and `/api/admin-auth/` routing.
+The FIFO routes forward the session cookie and depend on the web app to
+authorize each request. Responses are private and non-cacheable.
+
+Set `NABEX_FIFO_SNAPSHOT_DIR` to an immutable, verified CSV export directory
+including `period_platforms.csv`. To switch snapshots, atomically switch a
+directory symlink to a complete export. The API resolves the directory again
+on each refresh and returns HTTP 503 for missing or inconsistent data.
+Set `NABEX_FIFO_SYNTHETIC=1` for fixture data in staging.

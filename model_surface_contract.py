@@ -68,6 +68,28 @@ MODEL_SURFACE_CONTRACTS = {
             "refund_path": "worker_redactor.py",
         },
     },
+    "kling45": {
+        "website": {
+            "frontend_path": "web_workspace_frontend/app.js",
+            "frontend_marker": "kling45: {",
+            "api_path": "app/routers/web_workspace_api.py",
+            "api_marker": 'if provider == "kling45" and not KLING45_WORKSPACE_GENERATION_ENABLED:',
+        },
+        "telegram": {
+            "menu_marker": "Kling 4.5",
+            "mode_marker": "kling45_wait_prompt",
+            "worker_path": "app/services/workspace_worker_jobs.py",
+            "worker_marker": "process_tg_kling45_video_job",
+            "queue_path": "queue_redis.py",
+            "queue_marker": "async def enqueue_reliable_job(",
+        },
+        "billing": {
+            "bot_charge_marker": "charge_kling45_once",
+            "charge_path": "kling45_telegram_handler.py",
+            "worker_refund_marker": "refund_kling45_once",
+            "refund_path": "app/services/workspace_worker_jobs.py",
+        },
+    },
     "happywan": {
         "website": {
             "frontend_path": "web_workspace_frontend/app.js",

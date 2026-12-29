@@ -1,0 +1,177 @@
+"""MAGI-2 entry and confirmation in a private Telegram chat."""
+
+import asyncio
+import io
+import json
+import re
+from uuid import NAMESPACE_URL, uuid5
+
+from fastapi import HTTPException
+from starlette.datastructures import FormData, Headers, UploadFile
+
+from billing_db import get_balance
+import magi2_toapis as magi
+import magi2_workspace as workspace
+from queue_redis import get_redis
+
+MENU_LABEL = "🎬 MAGI‑2"
+_PROMPT_PREFIX = "MAGI‑2 · запрос на "
+_DRAFT_TTL = 3600
+_INSTRUCTIONS = (
+    "MAGI‑2 создаёт видео из текста или стартового кадра. Выберите длительность. "
+    "Для любой длительности от 4 до 30 секунд используйте /magi2 5 1080p ваш промпт. "
+    "Доступны 720p, 1080p и 4K с апскейлом. Формат кадра 9:16."
+)
+
+
+def _choice_keyboard():
+    return {"inline_keyboard": [[
+        {"text": f"{seconds} сек. · {magi.token_price(seconds)} ток.", "callback_data": f"magi2:duration:{seconds}"}
+        for seconds in (5, 10, 15)
+    ]]}
+
+
+def _draft_key(user_id, nonce):
+    return f"nabex:magi2:telegram:{user_id}:{nonce}"
+
+
+def _private_ids(message, actor):
+    chat = message.get("chat") or {}
+    user_id = int(actor.get("id") or 0)
+    return user_id if chat.get("type") == "private" and chat.get("id") == user_id and user_id > 0 else None
+
+
+async def handle_message(message, send):
+    web_data = (message.get("web_app_data") or {}).get("data")
+    if isinstance(web_data, str):
+        try:
+            settings = json.loads(web_data)
+        except ValueError:
+            settings = None
+        if isinstance(settings, dict) and settings.get("action") == "open_magi2":
+            user_id = _private_ids(message, message.get("from") or {})
+            if user_id is not None:
+                try:
+                    seconds = settings.get("duration")
+                    resolution = settings.get("resolution")
+                    magi.token_price(seconds)
+                    magi.validate_export_resolution(resolution)
+                except ValueError:
+                    await send(user_id, "Выберите длительность от 4 до 30 секунд и разрешение 720p, 1080p или 4K.")
+                else:
+                    await _ask_for_prompt(send, user_id, seconds, resolution)
+            return True
+    text = str(message.get("text") or message.get("caption") or "").strip()
+    parts = text.split(maxsplit=1)
+    command = bool(parts and parts[0].split("@", 1)[0] == "/magi2")
+    start_magi2 = parts == ["/start", "magi2"]
+    reply = message.get("reply_to_message") or {}
+    reply_text = str(reply.get("text") or "")
+    reply_prompt = (reply.get("from") or {}).get("is_bot") and re.match(
+        re.escape(_PROMPT_PREFIX) + r"(\d+) сек\.(?: · (720p|1080p|4K))?", reply_text,
+    )
+    if not (command or start_magi2 or reply_prompt or text == MENU_LABEL):
+        return False
+    user_id = _private_ids(message, message.get("from") or {})
+    if user_id is None:
+        return True
+    if start_magi2 or text == MENU_LABEL or (command and len(parts) == 1):
+        await send(user_id, _INSTRUCTIONS, reply_markup=_choice_keyboard())
+        return True
+    try:
+        resolution = "1080p"
+        if command:
+            arguments = parts[1].split(maxsplit=2)
+            seconds = int(arguments[0])
+            if len(arguments) >= 2 and arguments[1] in magi.EXPORT_RESOLUTIONS:
+                resolution, prompt = arguments[1], arguments[2] if len(arguments) == 3 else ""
+            else:
+                prompt = parts[1].partition(" ")[2].strip()
+        else:
+            seconds = int(reply_prompt[1])
+            resolution = reply_prompt[2] or "1080p"
+            prompt = text
+        photo = (message.get("photo") or [None])[-1]
+        mode = "image_to_video" if photo else "text_to_video"
+        magi.validate_options(prompt, mode, seconds, "9:16")
+        if photo and int(photo.get("file_size") or 0) > 10 * 1024 * 1024:
+            raise ValueError("Стартовый кадр должен быть до 10 МБ.")
+    except (IndexError, ValueError):
+        await send(user_id, "Укажите длительность от 4 до 30 секунд и промпт до 8000 символов. "
+                            "Фото должно быть до 10 МБ.", reply_markup=_choice_keyboard())
+        return True
+    price = magi.token_price(seconds)
+    balance = await asyncio.to_thread(get_balance, user_id)
+    if balance < price:
+        await send(user_id, f"MAGI‑2 · {seconds} сек. · {resolution}\n"
+                            f"Стоимость: {price} ток. Баланс NABEX: {balance} ток. Недостаточно токенов.")
+        return True
+    nonce = uuid5(NAMESPACE_URL, f"nabex:magi2:telegram:{user_id}:{message['message_id']}").hex
+    draft = {"duration": seconds, "prompt": prompt, "resolution": resolution,
+             "price": price, "photo": photo.get("file_id") if photo else None}
+    redis = await get_redis()
+    await redis.set(_draft_key(user_id, nonce), json.dumps(draft), ex=_DRAFT_TTL, nx=True)
+    await send(user_id, f"MAGI‑2 · {seconds} сек. · {resolution}\n"
+                        f"Стоимость: {price} ток.\nБаланс NABEX: {balance} ток.",
+               reply_markup={"inline_keyboard": [[
+                   {"text": f"Запустить за {price} ток.", "callback_data": f"magi2:run:{nonce}"},
+               ]]})
+    return True
+
+
+async def _ask_for_prompt(send, user_id, seconds, resolution):
+    await send(user_id, f"{_PROMPT_PREFIX}{seconds} сек. · {resolution}\n"
+                        f"Стоимость: {magi.token_price(seconds)} ток.\n"
+                        "Ответьте описанием видео или пришлите стартовый кадр с описанием.",
+               reply_markup={"force_reply": True})
+
+
+async def handle_callback(callback, send, download_photo):
+    data = str(callback.get("data") or "")
+    if not data.startswith("magi2:"):
+        return False
+    user_id = _private_ids(callback.get("message") or {}, callback.get("from") or {})
+    if user_id is None:
+        return True
+    if data in {"magi2:duration:5", "magi2:duration:10", "magi2:duration:15"}:
+        seconds = int(data.rsplit(":", 1)[1])
+        await _ask_for_prompt(send, user_id, seconds, "1080p")
+        return True
+    match = re.fullmatch(r"magi2:run:([0-9a-f]{32})", data)
+    if match is None:
+        return True
+    nonce = match[1]
+    redis = await get_redis()
+    raw = await redis.get(_draft_key(user_id, nonce))
+    if not raw:
+        await send(user_id, "Время подтверждения истекло. Откройте /magi2 и создайте новый запрос.")
+        return True
+    draft = json.loads(raw)
+    if magi.token_price(draft["duration"]) != draft["price"]:
+        await send(user_id, "Цена изменилась. Откройте /magi2, чтобы получить новую стоимость.")
+        return True
+    fields = {
+        "model": magi.MODEL, "mode": "text_to_video", "duration": str(draft["duration"]),
+        "prompt": draft["prompt"], "resolution": draft["resolution"], "aspect_ratio": "9:16",
+        "enable_audio": "1", "max_tokens": str(draft["price"]), "client_request_id": nonce,
+    }
+    file = None
+    try:
+        if draft["photo"]:
+            photo = await download_photo(draft["photo"])
+            if not 0 < len(photo) <= 10 * 1024 * 1024:
+                raise HTTPException(422, "Стартовый кадр должен быть до 10 МБ.")
+            file = UploadFile(io.BytesIO(photo), filename="start.jpg", headers=Headers({"content-type": "image/jpeg"}))
+            fields.update(mode="image_to_video", start_frame=file)
+        result = await workspace.submit(FormData(fields), user_id, telegram_chat_id=user_id)
+    except HTTPException as exc:
+        await send(user_id, str(exc.detail))
+        return True
+    finally:
+        if file:
+            await file.close()
+    if result.get("idempotent_replay"):
+        await send(user_id, "Этот запрос MAGI‑2 уже принят.")
+    else:
+        await send(user_id, "MAGI‑2 принял заявку. Результат появится в этом чате.")
+    return True

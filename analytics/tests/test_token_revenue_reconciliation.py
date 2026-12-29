@@ -1,7 +1,25 @@
 import unittest
 from datetime import datetime, timezone
+from unittest.mock import MagicMock, call
 
-from analytics.token_revenue_reconciliation import _verify_full_history
+from analytics.token_revenue_reconciliation import _verify_full_history, reconcile_token_revenue
+
+
+class StagingReplayIsolationTests(unittest.TestCase):
+    def test_staging_replay_rejects_other_databases_before_reading_the_ledger(self):
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = ("other_billing_database",)
+
+        with self.assertRaisesRegex(ValueError, "requires the synthetic billing database"):
+            reconcile_token_revenue(connection, generation_entries=[], replay_full_history=True,
+                                    replay_staging_merges=True)
+
+        self.assertEqual(cursor.execute.call_args_list, [
+            call("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"),
+            call("SET LOCAL statement_timeout = '3s'"),
+            call("SELECT current_database()"),
+        ])
 
 
 class _ReadOnlyCursor:
@@ -74,6 +92,16 @@ class TokenRevenueHistoryVerificationTests(unittest.TestCase):
         self.assertEqual(refunds[0]["tokens"], 10)
         self.assertEqual(bonuses[0]["bonus_id"], "bonus-1")
         self.assertEqual(bonuses[0]["tokens"], 5)
+
+    def test_linked_alias_history_blocks_separate_fifo_replay(self):
+        history = self.history + [
+            ("alias-topup-1", 20, 5, self.times[0].replace(minute=4),
+             "legacy_credit", None),
+            ("alias-charge-1", 20, -5, self.times[0].replace(minute=5),
+             "legacy_debit", None),
+        ]
+        with self.assertRaisesRegex(ValueError, "canonical FIFO replay"):
+            self.run_verification(history=history, balances=[(10, 105), (20, 0)])
 
     def test_unclassified_ledger_entry_blocks_full_history(self):
         history = self.history + [
