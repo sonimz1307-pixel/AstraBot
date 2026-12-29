@@ -43,6 +43,61 @@ class Payments(unittest.IsolatedAsyncioTestCase):
         self.finish = self.enterContext(patch.object(bank, "finish_delivery"))
         self.lookup = self.enterContext(patch.object(bank, "lookup", return_value=dict(ORDER)))
 
+    async def test_nano_banana_pack_checkout_preserves_kopecks(self):
+        async def init(method, fields):
+            self.assertEqual(method, "Init")
+            self.assertEqual(fields["Amount"], 4970)
+            self.assertEqual(fields["Receipt"]["Items"][0]["Amount"], 4970)
+            return {
+                "OrderId": fields["OrderId"], "TerminalKey": "live-unit", "Amount": 4970,
+                "PaymentId": "31015", "PaymentURL": "https://pay.tbank.ru/pay",
+            }
+
+        with patch.object(bank, "bank_call", side_effect=init):
+            await bank.create_payment(
+                amount_rub=None, tokens=0, nbp_1k_pack=True, payment_account="tbank",
+                authenticated_user=True, description="10 изображений 1K",
+                user_id=42, customer_email="test@example.com", return_url=None,
+            )
+        [order] = self.db.table.return_value.insert.call_args.args
+        self.assertEqual((order["nbp_1k_pack"], order["tokens"], order["amount_kopecks"]), (True, 0, 4970))
+
+    async def test_nano_banana_pack_reconcile_uses_verified_full_refund(self):
+        order = dict(ORDER, nbp_1k_pack=True, amount_kopecks=4970, tokens=0, state="applied")
+        self.db.rpc.return_value.execute.return_value.data = {"ok": True, "changed": True, "status": "refunded"}
+        with patch.object(bank, "bank_call", new_callable=AsyncMock) as request:
+            request.return_value = proof(Status="PARTIAL_REFUNDED", Amount=4473)
+            with self.assertRaises(RuntimeError):
+                await bank.reconcile(order)
+            self.db.rpc.assert_not_called()
+            request.return_value = proof(Status="REFUNDED", Amount=0)
+            result = await bank.reconcile(order)
+        self.assertEqual(result["status"], "refunded")
+        name, arguments = self.db.rpc.call_args.args
+        self.assertEqual(name, "nabex_apply_nbp_tbank_pack")
+        self.assertEqual(arguments["p_amount_kopecks"], 4970)
+        self.assertIs(arguments["p_refunded"], True)
+        self.partner.assert_not_called()
+
+    async def test_late_nano_banana_confirmation_keeps_refunded_status(self):
+        self.lookup.return_value = dict(ORDER, nbp_1k_pack=True, amount_kopecks=4970, tokens=0, state="applied")
+        self.db.rpc.return_value.execute.return_value.data = {"ok": True, "changed": False, "status": "refunded"}
+        with patch.object(bank, "bank_call", new_callable=AsyncMock, return_value=proof(Amount=4970)):
+            result = await bank.buyer_status("tb-" + OID, 42)
+        self.assertEqual(result, {"ok": True, "payment_id": "tb-" + OID, "status": "refunded"})
+        self.assertIs(self.db.rpc.call_args.args[1]["p_refunded"], False)
+
+    async def test_nano_banana_refund_before_credit_is_recorded_once(self):
+        order = dict(ORDER, nbp_1k_pack=True, amount_kopecks=4970, tokens=0)
+        self.db.rpc.return_value.execute.return_value.data = {"ok": True, "changed": True, "status": "refunded"}
+        with patch.object(bank, "bank_call", new_callable=AsyncMock, return_value=proof(Status="REFUNDED", Amount=0)) as request:
+            self.assertEqual((await bank.reconcile(order))["status"], "refunded")
+            self.assertIs(self.db.rpc.call_args.args[1]["p_refunded"], True)
+            saved = dict(order, state="canceled", nbp_1k_refunded_at="2026-12-29T00:00:00Z")
+            self.assertEqual((await bank.reconcile(saved, confirmed_notice=True))["status"], "refunded")
+            request.assert_awaited_once()
+        self.db.rpc.assert_called_once()
+
     def test_signature_official_notification_vector(self):
         data = {"TerminalKey": "1234567890DEMO", "OrderId": "000000", "Success": True, "Status": "AUTHORIZED",
                 "PaymentId": "0000000", "ErrorCode": "0", "Amount": "1111", "CardId": "000000",
