@@ -1,6 +1,7 @@
 """HappyWan Standard acceptance in the two isolated Render staging services."""
 import asyncio
 import hashlib
+import json
 import os
 from pathlib import Path
 from time import time
@@ -129,6 +130,10 @@ def routes(app, authenticate):
     @app.post("/staging/happywan/run/{case}")
     async def start(case: Literal["success", "failure"], body: ConfirmRequest, request: Request):
         owner = pilot(request, write=True)
+        # FastAPI's parsed model only sees the last value of a repeated JSON key.
+        fields = json.loads(await request.body(), object_pairs_hook=tuple)
+        if sum(name == "quote_id" for name, _ in fields) > 1:
+            raise HTTPException(422, "Поле quote_id должно быть указано один раз.")
         ref = str(body.quote_id)
         redis = await get_redis(CONFIRMED_QUEUE)
         saved = await owned_request(redis, ref, owner)
@@ -186,7 +191,6 @@ async def fixture_video(ref, case):
     task = "tsk_vid_" + ref.replace("-", "")
     async def mock(request):
         if request.method == "POST" and str(request.url) == ENDPOINT:
-            import json
             if json.loads(request.content) != payload:
                 raise ValueError("Invalid HappyWan request")
             return httpx.Response(200, json={"id": task, "status": "queued"})
