@@ -115,6 +115,8 @@ def create_app():
     app.include_router(create_existing_staging_app().router)
     from nano_pro_stage import routes
     routes(app)
+    from happywan_toapis_stage import routes as happywan_routes
+    happywan_routes(app, workspace_user_from_request)
     from fastapi.staticfiles import StaticFiles
     from nano_pro_ui_stage import bind_api, TEST_PROMPT, FAIL_PROMPT
     bind_api(app)
@@ -176,6 +178,7 @@ def create_app():
 <section id="tests" hidden><a href="/staging/image-studio/#workspace">Открыть Image Studio</a><h2>Video Studio · Seedance</h2>
 <label>Модель <select id="model"><option value="">Выберите модель</option><option value="seedance-kie-480p">Seedance 2.0 Fast · 480p · 4 секунды</option><option value="seedance-kie-1080p">Seedance 2.0 Standard · 1080p · 4 s</option><option value="seedance25-480p">Seedance 2.5 · 480p · 4 s</option><option value="seedance25-720p">Seedance 2.5 · 720p · 4 s</option></select></label><button type="button" data-test="failure">Проверить возврат</button>
 <button type="button" data-test="video">Создать видео с роботом</button>
+<p><a href="/staging/happywan">HappyWan Standard · тестовое видео</a></p>
 <form id="magi-frame"><h2>MAGI-2</h2>
 <label>Первый кадр (PNG) <input type="file" name="start_frame" accept="image/png" required></label>
 <button>Отправить кадр в тестовую очередь</button><output></output></form>
@@ -412,6 +415,10 @@ document.querySelector('#tests').addEventListener('click', async event => {
                     chat.get("type") == "private"
                     and str(chat.get("id")) == str(sender.get("id")) == os.environ["KLING45_PILOT_TELEGRAM_ID"]
                 )
+                if pilot and command in {"/happywan", "/happywan_refund"}:
+                    from happywan_toapis_stage import enqueue as enqueue_happywan
+                    await enqueue_happywan("telegram", "success" if command == "/happywan" else "failure")
+                    return JSONResponse({"method":"sendMessage","chat_id":chat["id"],"text":"Тестовая заявка HappyWan принята."})
                 if pilot and command.startswith("/nano_pro "):
                     from nano_pro_stage import CASES, enqueue
                     case = command.split(" ", 1)[1].upper()
