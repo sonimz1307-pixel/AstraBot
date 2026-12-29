@@ -293,5 +293,47 @@ class PartnerEventsRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pending["pending"], 0)
 
 
+    async def test_token_delivery_through_reliable_queue(self):
+        from test_partner_token_delivery import DeliveryTests
+        from unittest.mock import patch
+
+        fixture = DeliveryTests()
+        fixture.setUp()
+        fixture.refresh.return_value["payment_id"] = self.payment_id
+        job = {
+            "job_id": self.job_id,
+            "kind": "partner_topup",
+            "source_payment_id": self.payment_id,
+            "payment_provider": "yookassa",
+        }
+        await queue_redis.enqueue_reliable_job(job, queue_name=self.queue_name)
+
+        async def handle(event):
+            result = await fixture.module.deliver_token_reward(
+                event["payment_provider"], event["source_payment_id"]
+            )
+            if result.get("ok") is not True:
+                raise RuntimeError("Partner token delivery not confirmed")
+
+        with patch.dict(os.environ, {
+            "PARTNER_REWARDS_MODE": "tokens",
+            "PARTNER_TOKEN_DELIVERY_ENABLED": "1",
+        }):
+            with self.assertRaises(asyncio.CancelledError):
+                await self._worker_slot(handle)(0)
+
+        self.assertEqual(fixture.refresh.await_count, 2)
+        self.assertEqual(
+            [c.args[0] for c in fixture.db.rpc.call_args_list],
+            ["nabex_prepare_partner_token_purchase",
+             "nabex_credit_verified_partner_purchase"],
+        )
+        state = await queue_redis.get_reliable_job_state(
+            queue_name=self.queue_name, job_id=self.job_id
+        )
+        self.assertEqual(state.get("terminal"), "completed")
+        self.assertEqual((await self.redis.xpending(self.stream, self.group))["pending"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

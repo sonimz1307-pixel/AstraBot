@@ -9,14 +9,18 @@ const DEFAULT_ME = JSON.parse(localStorage.getItem('astrabot:me') || 'null');
 const DEFAULT_VIDEO_STATE = JSON.parse(localStorage.getItem('astrabot:videoState') || '{}');
 const DEFAULT_IMAGE_STATE = JSON.parse(localStorage.getItem('astrabot:imageState') || '{}');
 const DEFAULT_VOICE_STATE = JSON.parse(localStorage.getItem('astrabot:voiceState') || '{}');
-const VOICE_FIXED_OUTPUT_FORMAT = 'mp3_44100_192';
+const VOICE_FIXED_OUTPUT_FORMAT = 'mp3_44100_128';
+const VOICE_MODEL_OPTIONS = [
+  ['eleven_multilingual_v2', 'Eleven Multilingual v2'],
+  ['eleven_turbo_v2_5', 'Eleven Turbo v2.5'],
+];
 const DEFAULT_VOICE_HISTORY_STATE = JSON.parse(localStorage.getItem('astrabot:voiceHistoryState') || '{}');
 const DEFAULT_MUSIC_STATE = JSON.parse(localStorage.getItem('astrabot:musicState') || '{}');
 const DEFAULT_MUSIC_HISTORY_STATE = JSON.parse(localStorage.getItem('astrabot:musicHistoryState') || '{}');
 const DEFAULT_SITE_BUILDER_STATE = JSON.parse(localStorage.getItem('astrabot:siteBuilderState') || '{}');
 const DEFAULT_VIDEO_EDITOR_STATE = JSON.parse(localStorage.getItem('astrabot:videoEditorState') || 'null');
 const DEFAULT_AUTH_UI_STATE = JSON.parse(localStorage.getItem('astrabot:authUiState') || '{}');
-const DEFAULT_PARTNER_STATE = JSON.parse(localStorage.getItem('astrabot:partnerState') || '{}');
+try { localStorage.removeItem('astrabot:partnerState'); } catch {}
 const BOOT_QUERY = new URLSearchParams(window.location.search || '');
 // Local UI preview only; no generation or credential forwarding.
 const NB3_PREVIEW = (['localhost', '127.0.0.1', '[::1]', 'nabex-gpt-image26-staging-fqw8.onrender.com'].includes(window.location.hostname)
@@ -285,7 +289,7 @@ const state = {
     limit: 30,
   },
   partner: {
-    dashboard: DEFAULT_PARTNER_STATE.dashboard || null,
+    dashboard: null,
     loading: false,
     loaded: false,
     lastError: '',
@@ -413,7 +417,7 @@ video: {
   },
   voice: {
     voiceId: DEFAULT_VOICE_STATE.voiceId || '',
-    modelId: DEFAULT_VOICE_STATE.modelId || 'eleven_multilingual_v2',
+    modelId: supportedVoiceModel(DEFAULT_VOICE_STATE.modelId),
     outputFormat: VOICE_FIXED_OUTPUT_FORMAT,
     languageCode: DEFAULT_VOICE_STATE.languageCode || 'ru',
     manualVoiceSettings: !!DEFAULT_VOICE_STATE.manualVoiceSettings,
@@ -568,7 +572,7 @@ const STUDIO_META = {
   history: { icon: 'site', title: 'Site Creator', subtitle: 'Создание сайта, версии, правки и скачивание ZIP в одном разделе.', eyebrow: 'Website builder' },
   billing: { icon: 'billing', title: 'Billing', subtitle: 'Баланс, токены и экономика генераций.', eyebrow: 'Token economy' },
   profile: { icon: 'profile', title: 'Profile', subtitle: 'Telegram-связка, базовые настройки и состояние системы.', eyebrow: 'Account and access' },
-  partner: { icon: 'partner', title: 'Партнёрка', subtitle: 'Реферальная ссылка, статистика, начисления и вывод средств.', eyebrow: 'Referral program' },
+  partner: { icon: 'partner', title: 'Партнёрка', subtitle: 'Реферальная ссылка, статистика и начисления.', eyebrow: 'Referral program' },
 };
 
 const STUDIO_ICON_SVG = {
@@ -763,6 +767,19 @@ const VIDEO_REGISTRY = {
         backend: 'live',
         modes: {
           text_to_video: { name: 'Text → Video', fields: ['prompt', 'durationSora', 'aspectRatioSora'] },
+        },
+      },
+    },
+  },
+  kling45: {
+    name: 'Kling 4.5 · Preview',
+    models: {
+      'kling-4.5-preview': {
+        name: 'Kling 4.5 Preview',
+        backend: 'preview',
+        modes: {
+          text_to_video: { name: 'Text → Video', fields: ['prompt', 'durationKling45', 'resolutionKling45', 'aspectRatioKling45'] },
+          image_to_video: { name: 'Image → Video', fields: ['startFrame', 'prompt', 'durationKling45', 'resolutionKling45'] },
         },
       },
     },
@@ -1725,6 +1742,14 @@ function voiceSettingsBadge(value, digits = 2) {
   return num.toFixed(digits).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
 }
 
+function supportedVoiceModel(modelId) {
+  return VOICE_MODEL_OPTIONS.some(([id]) => id === modelId) ? modelId : VOICE_MODEL_OPTIONS[0][0];
+}
+
+function voiceLanguageForRequest() {
+  return state.voice.modelId === 'eleven_turbo_v2_5' ? (state.voice.languageCode || 'auto') : 'auto';
+}
+
 function voiceLanguageLabel(languageCode = '') {
   const map = {
     auto: 'Авто',
@@ -1749,7 +1774,7 @@ function voiceLanguageLabel(languageCode = '') {
 
 function voiceOutputLabel(outputFormat = '') {
   const map = {
-    mp3_44100_128: 'MP3 · 44.1 kHz · 128 kbps',
+    mp3_44100_128: 'MP3',
     mp3_44100_192: 'MP3 · 44.1 kHz · 192 kbps',
     pcm_44100: 'PCM · 44.1 kHz',
   };
@@ -1846,7 +1871,7 @@ function applyVoiceHistoryItemToWorkspace(item, options = {}) {
   state.voice.lastGeneratedAt = item.completed_at || item.created_at || '';
   state.voice.isGenerating = false;
   if (item.voice_id) state.voice.voiceId = item.voice_id;
-  if (item.model) state.voice.modelId = item.model;
+  if (item.model) state.voice.modelId = supportedVoiceModel(item.model);
   state.voice.outputFormat = VOICE_FIXED_OUTPUT_FORMAT;
   if (item.text) state.voice.text = item.text;
   saveState();
@@ -2388,7 +2413,8 @@ function syncImageSelection() {
   if (!modeIds.includes(state.image.mode)) state.image.mode = modeIds[0];
 
   if (state.image.provider === 'nano_banana_2' || state.image.provider === 'nano_banana_pro_new') {
-    if (!['2K', '4K'].includes(String(state.image.resolution || '2K'))) state.image.resolution = '2K';
+    const allowedSizes = state.image.provider === 'nano_banana_pro_new' ? ['1K', '2K', '4K'] : ['2K', '4K'];
+    if (!allowedSizes.includes(String(state.image.resolution || '2K'))) state.image.resolution = '2K';
     const allowedAspect = state.image.mode === 'image_to_image'
       ? ['match_input_image', '16:9', '9:16', '1:1', '4:5']
       : ['16:9', '9:16', '1:1', '4:5'];
@@ -2672,6 +2698,46 @@ async function loadImage26Tariffs() {
   finally { image26TariffsPending = null; }
 }
 
+let nbpNewTariffs = null;
+let nbpPackCheckoutPending = false;
+
+async function loadNbpNewTariffs() {
+  try {
+    const res = await apiFetch('/api/workspace/image/nano-banana-pro-new/tariffs', { cache: 'no-store' });
+    const data = res.ok ? await res.json() : null;
+    nbpNewTariffs = data?.enabled === true ? data : null;
+    if (nbpNewTariffs && new URLSearchParams(location.search).get('nbp-pack') === '1') {
+      state.view = 'workspace';
+      state.studio = 'image';
+      Object.assign(state.image, { provider: 'nano_banana_pro_new', resolution: '1K', panel: 'params' });
+    }
+  } catch {
+    nbpNewTariffs = null;
+  }
+}
+
+function usingNbp1kPack() {
+  return !!nbpNewTariffs && state.image.provider === 'nano_banana_pro_new' && state.image.resolution === '1K';
+}
+
+async function checkoutNbp1kPack() {
+  if (!usingNbp1kPack() || nbpPackCheckoutPending) return;
+  nbpPackCheckoutPending = true;
+  try {
+    const res = await apiFetch('/api/workspace/topup/nano-banana-pro-1k/create', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ return_url: location.origin + '/' }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.confirmation_url) throw new Error(data.detail || 'Не удалось создать счёт.');
+    location.assign(data.confirmation_url);
+  } catch (err) {
+    toast('error', 'Пакет 1K', err.message);
+  } finally {
+    nbpPackCheckoutPending = false;
+  }
+}
+
 function imageRunCost() {
   syncImageSelection();
   switch (state.image.provider) {
@@ -2682,6 +2748,8 @@ function imageRunCost() {
     case 'nano_banana_pro':
       return 2;
     case 'nano_banana_pro_new':
+      if (nbpNewTariffs && state.image.resolution === '2K') return nbpNewTariffs.tokens_2k;
+      if (usingNbp1kPack()) return 0;
       return String(state.image.resolution || '2K') === '4K' ? 2 : 1;
     case 'seedream':
       return state.image.mode === 't2i' ? 0 : 1;
@@ -2715,6 +2783,7 @@ function imageRunButtonLabel() {
     return nb3LiveAvailable && cost ? `Сгенерировать · ${cost} ток.` : 'Запуск отключён';
   }
   if (state.image.isGenerating) return 'Генерация...';
+  if (usingNbp1kPack()) return 'Сгенерировать · 1 изображение из пакета';
   const cost = imageRunCost();
   if (state.image.provider === 'gpt_image_26' && cost === null) return 'Получить тариф';
   return cost > 0 ? `Сгенерировать · ${cost} ток.` : 'Сгенерировать';
@@ -2765,6 +2834,17 @@ function syncVideoSelection() {
     if (!allowedAspectRatios.includes(String(state.video.aspectRatio || ''))) state.video.aspectRatio = '16:9';
     state.video.resolution = state.video.model === 'seedance25-480p' ? '480p' : '720p';
     state.video.enableAudio = true;
+  }
+  if (provider === 'kling45' && state.me?.kling45_pilot_enabled === true) {
+    state.video.duration = '5';
+    state.video.resolution = state.me.kling45_1080p_enabled === true && state.video.resolution === '1080p' ? '1080p' : '480p';
+  }
+  if (provider === 'kling45') {
+    const duration = Number(state.video.duration || 5);
+    state.video.duration = String(Number.isInteger(duration) && duration >= 3 && duration <= 45 ? duration : 5);
+    const resolution = String(state.video.resolution || '').toLowerCase();
+    state.video.resolution = ['480p', '1080p'].includes(resolution) ? resolution : '1080p';
+    if (!['auto', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'].includes(String(state.video.aspectRatio || '').toLowerCase())) state.video.aspectRatio = '16:9';
   }
   if (provider === 'pixverse_c1') {
     state.video.duration = normalizePixVerseDurationValue(state.video.duration || '5');
@@ -3208,6 +3288,23 @@ function getKling3NewElements() {
 
 function getVideoRunCost() {
   syncVideoSelection();
+  if (state.video.provider === 'kling45') {
+    if (state.me?.kling45_pilot_enabled === true) {
+      const resolution = state.video.resolution;
+      const tokens = resolution === '1080p' ? 20 : 5;
+      return { known: true, tokens, label: `${tokens} ток.`, helper: `${resolution}, 5 секунд.` };
+    }
+    const resolution = String(state.video.resolution || '1080p').toLowerCase();
+    const durationValue = Math.max(3, Math.min(45, Number(state.video.duration || 5)));
+    const rate = resolution === '480p' ? 1 : 4;
+    const tokens = Math.ceil(rate * durationValue);
+    return {
+      known: false,
+      tokens,
+      label: `🔒 ${tokens} ток.`,
+      helper: `Kling 4.5 Preview · ${resolution} · ${rate} ток./сек, ${durationValue} сек. Тариф предварительный; запуск заблокирован до подключения Workspace API и проверки биллинга.`,
+    };
+  }
   if (state.video.provider === 'happywan') {
     const resolution = String(state.video.resolution || '720P').toUpperCase();
     const rate = HAPPYWAN_NABEX_TOKENS_PER_SECOND[resolution] || HAPPYWAN_NABEX_TOKENS_PER_SECOND['720P'];
@@ -3235,10 +3332,15 @@ function getVideoRunCost() {
     if (hasVideoReference) {
       const omniRate = model === 'seedance25-480p' ? 1.25 : 2.75;
       const resolutionLabel = model === 'seedance25-480p' ? '480p' : '720p';
+      const outputSeconds = duration === -1 ? 30 : Math.max(4, Math.min(30, Math.trunc(duration || 5)));
+      // The backend measures input-video duration after upload (maximum 30s).
+      // Authorize a safe upper bound; the backend still charges the exact measured cost.
+      const maxAuthorizedTokens = Math.ceil((30 + outputSeconds) * omniRate) + 1;
       return {
-        known: false,
-        label: `${SEEDANCE25_PREVIEW ? '🔒 ' : ''}${omniRate} ток./сек`,
-        helper: `Seedance 2.5 Omni Reference · ${resolutionLabel} · ${omniRate} ток./сек за суммарную длительность входного и выходного видео + 1 токен за запуск. Точное списание рассчитывается Backend после определения длительности входного видео.${SEEDANCE25_PREVIEW ? ' Предпросмотр: генерации отключены.' : ''}`,
+        known: true,
+        tokens: maxAuthorizedTokens,
+        label: `${SEEDANCE25_PREVIEW ? '🔒 ' : ''}до ${maxAuthorizedTokens} ток.`,
+        helper: `Seedance 2.5 Omni Reference · ${resolutionLabel} · максимум до ${maxAuthorizedTokens} ток. при входном видео до 30 сек${duration === -1 ? ' и Video Editing (выходная длительность равна исходной)' : ''}; фактическое списание рассчитывается Backend по измеренной длительности + 1 токен за запуск.${SEEDANCE25_PREVIEW ? ' Предпросмотр: генерации отключены.' : ''}`,
       };
     }
     const tokens = Math.ceil(Math.max(4, Math.min(30, duration || 5)) * rate) + 1;
@@ -3302,21 +3404,29 @@ function getVideoRunCost() {
     const tokens = Math.max(1, duration) * rate;
     return { known: true, tokens, label: `▶ Запуск • ${tokens} ${pluralizeTokens(tokens)}`, helper: 'Seedance 2.0 Preview Fast.' };
   }
-  if (model === 'seedance-kie') {
-    const priceMap = { 5: 10, 10: 20, 15: 30 };
+  if (model === 'seedance-kie' || model === 'seedance-kie-fast') {
+    const outputSeconds = Math.max(4, Math.min(15, Math.trunc(duration || 5)));
+    const isFast = model === 'seedance-kie-fast';
+    // Keep the no-reference retail grid aligned with seedance_kie.py, including its +1 retail token.
+    const basePriceMap = isFast
+      ? { 4: 6, 5: 7, 6: 9, 7: 10, 8: 11, 9: 12, 10: 13, 11: 15, 12: 16, 13: 17, 14: 18, 15: 19 }
+      : { 4: 11, 5: 13, 6: 16, 7: 18, 8: 21, 9: 23, 10: 25, 11: 27, 12: 29, 13: 31, 14: 33, 15: 34 };
     const omniVideoRefs = getFile('video.referenceVideos');
-    const hasOmniVideoRef = state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference' && Array.isArray(omniVideoRefs) && omniVideoRefs.length > 0;
-    const surcharge = hasOmniVideoRef ? 20 : 0;
-    const tokens = (priceMap[duration] || 10) + surcharge;
-    return { known: true, tokens, label: `▶ Запуск • ${tokens} ${pluralizeTokens(tokens)}`, helper: hasOmniVideoRef ? '720p · audio on · video ref +20 ток.' : '720p · аудио включено.' };
-  }
-  if (model === 'seedance-kie-fast') {
-    const priceMap = { 5: 5, 10: 10, 15: 15 };
-    const omniVideoRefs = getFile('video.referenceVideos');
-    const hasOmniVideoRef = state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference' && Array.isArray(omniVideoRefs) && omniVideoRefs.length > 0;
-    const surcharge = hasOmniVideoRef ? 13 : 0;
-    const tokens = (priceMap[duration] || 5) + surcharge;
-    return { known: true, tokens, label: `▶ Запуск • ${tokens} ${pluralizeTokens(tokens)}`, helper: hasOmniVideoRef ? '480p Fast · audio on · video ref +13 ток.' : '480p Fast · аудио включено.' };
+    const hasOmniVideoRef = state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference' && Array.isArray(omniVideoRefs) && omniVideoRefs.some((item) => item?.file);
+    let tokens = basePriceMap[outputSeconds] || basePriceMap[5];
+    if (hasOmniVideoRef) {
+      // Seedance 2.0 allows 15.4s total input video; backend bills ceil(seconds - 0.25), i.e. up to 16s.
+      // Mirror backend defaults: USD/RUB 100 and 8 RUB/token. Backend rechecks exact measured cost.
+      const providerUsdPerSecond = isFast ? 0.0575 : 0.125;
+      const maxProviderTokens = Math.ceil((outputSeconds + 16) * providerUsdPerSecond * 100 / 8);
+      const baseWithoutRetailExtra = tokens - 1;
+      tokens = Math.max(baseWithoutRetailExtra, maxProviderTokens) + 1;
+    }
+    const label = hasOmniVideoRef ? `▶ Запуск • до ${tokens} ${pluralizeTokens(tokens)}` : `▶ Запуск • ${tokens} ${pluralizeTokens(tokens)}`;
+    const helper = hasOmniVideoRef
+      ? `${isFast ? '480p Fast' : '720p'} · верхний предел с video reference до 15,4 сек; Backend спишет точную стоимость по длительности файла.`
+      : `${isFast ? '480p Fast' : '720p'} · тариф по длительности ролика.`;
+    return { known: true, tokens, label, helper };
   }
   if (model === 'c1') {
     const pixVerseCost = getPixVerseRunCost(duration, state.video.resolution || '720p');
@@ -3340,10 +3450,11 @@ function getVideoRunCost() {
 
 function isVideoRunLocked() {
   const status = String(state.video.lastStatus || '').toLowerCase();
-  return !!state.video.isGenerating || (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) || (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
+  return !!state.video.isGenerating || (state.video.provider === 'kling45' && state.me?.kling45_pilot_enabled !== true) || (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) || (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
 }
 
 function videoRunButtonLabel() {
+  if (state.video.provider === 'kling45') return getVideoRunCost().label;
   if (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) return getVideoRunCost().label;
   if (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) return getVideoRunCost().label;
   if (isVideoRunLocked()) return '⏳ Генерация...';
@@ -4405,7 +4516,7 @@ function mobilePrimaryRunMeta() {
         disabled: !nb3LiveAvailable || !!state.image.isGenerating, runnable: nb3LiveAvailable };
     }
     const cost = imageRunCost();
-    const label = state.image.isGenerating ? 'Идёт…' : (cost > 0 ? `${cost} ток.` : 'Запуск');
+    const label = state.image.isGenerating ? 'Идёт…' : (usingNbp1kPack() ? '1 из пакета' : (cost > 0 ? `${cost} ток.` : 'Запуск'));
     return { label, icon: state.image.isGenerating ? '⏳' : '✦', disabled: !!state.image.isGenerating, runnable: true };
   }
   if (state.studio === 'voice') {
@@ -4719,14 +4830,16 @@ function renderAuthCard() {
   mountTelegramLogin('telegramLoginMount', 'login');
 }
 
+function resetPartnerSession() {
+  state.partner = { dashboard: null, loading: false, loaded: false, lastError: '', payoutSending: false };
+}
+
 function setSession(payload) {
   state.authToken = payload?.access_token || '';
   state.me = payload?.user || null;
   if (typeof payload?.balance_tokens !== 'undefined') state.balance = Number(payload.balance_tokens || 0);
   state.balanceHistory.loaded = false;
-  state.partner.dashboard = null;
-  state.partner.loaded = false;
-  state.partner.lastError = '';
+  resetPartnerSession();
   state.balanceHistory.lastError = '';
   state.authUi.modalOpen = false;
   state.authUi.modalTab = 'login';
@@ -4770,9 +4883,7 @@ async function logoutWorkspace() {
   state.musicHistory.loading = false;
   state.musicHistory.loaded = false;
   state.musicHistory.lastError = '';
-  state.partner.dashboard = null;
-  state.partner.loaded = false;
-  state.partner.lastError = '';
+  resetPartnerSession();
   state.authUi.modalOpen = false;
   state.authUi.modalTab = 'login';
   state.authUi.registerPendingEmail = '';
@@ -4947,6 +5058,7 @@ async function loadMe() {
   } catch (e) {
     state.authToken = '';
     state.me = null;
+    resetPartnerSession();
     state.balanceHistory.items = [];
     state.balanceHistory.loading = false;
     state.balanceHistory.loaded = false;
@@ -5820,10 +5932,9 @@ function renderSeedanceFrameControls() {
 
 function renderSeedanceOmniVideoReference() {
   if (!(state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference')) return '';
-  const surcharge = state.video.model === 'seedance-kie-fast' ? 13 : 20;
   return `
     <div style="margin-top:16px;">
-      ${sectionUpload('Video reference', 'video_referenceVideos', `MP4 / MOV. Можно без видео, но если добавлен хотя бы один video reference, к запуску прибавляется +${surcharge} ток.`, true, 'video/mp4,video/quicktime,.mp4,.mov')}
+      ${sectionUpload('Video reference', 'video_referenceVideos', 'MP4 / MOV. Можно без видео. При добавлении video reference стоимость рассчитывается по фактической суммарной длительности входного и выходного видео; верхний предел показан в кнопке запуска.', true, 'video/mp4,video/quicktime,.mp4,.mov')}
       <div class="help-text" style="margin-top:10px;">Суммарная длина всех video references — до 15.4 сек. Photo reference и audio reference остаются справа.</div>
     </div>
   `;
@@ -6026,11 +6137,7 @@ function renderVoiceInspector() {
   const voices = Array.isArray(state.voice.voices) ? state.voice.voices : [];
   const historyItems = Array.isArray(state.voiceHistory.items) ? state.voiceHistory.items : [];
   const selectedHistoryId = String(state.voiceHistory.selectedId || '').trim();
-  const modelOptions = [
-    ['eleven_multilingual_v2', 'Eleven Multilingual v2'],
-    ['eleven_flash_v2_5', 'Eleven Flash v2.5'],
-    ['eleven_turbo_v2_5', 'Eleven Turbo v2.5'],
-  ];
+  const languageCode = voiceLanguageForRequest();
   const languageOptions = [
     ['auto', 'Авто'],
     ['ru', 'Русский'],
@@ -6068,10 +6175,10 @@ function renderVoiceInspector() {
 
     <div class="inspector-card voice-config-card">
       <div class="voice-config-grid">
-        ${fieldSelect('Модель', 'voice_modelId', state.voice.modelId, modelOptions)}
-        ${fieldSelect('Язык', 'voice_languageCode', state.voice.languageCode || 'auto', languageOptions)}
+        ${fieldSelect('Модель', 'voice_modelId', state.voice.modelId, VOICE_MODEL_OPTIONS)}
+        ${state.voice.modelId === 'eleven_turbo_v2_5' ? fieldSelect('Язык', 'voice_languageCode', languageCode, languageOptions) : ''}
       </div>
-      <div class="help-text" style="margin-top:12px;">Текущий голос: <strong>${escapeHtml(selectedVoice?.name || 'не выбран')}</strong> · Язык: <strong>${escapeHtml(voiceLanguageLabel(state.voice.languageCode || 'auto'))}</strong></div>
+      <div class="help-text" style="margin-top:12px;">Текущий голос: <strong>${escapeHtml(selectedVoice?.name || 'не выбран')}</strong> · Язык: <strong>${escapeHtml(voiceLanguageLabel(languageCode))}</strong></div>
     </div>
 
     <div class="inspector-card voice-advanced-card ${state.voice.showAdvancedPanel ? 'open' : ''}">
@@ -7573,6 +7680,24 @@ function partnerDashboard() {
   return state.partner.dashboard || null;
 }
 
+function partnerCashAllowed(data) {
+  const amount = data?.stats?.available_balance_rub;
+  return data?.ok === true && (data.mode === 'rub' || data.mode === undefined)
+    && Number.isFinite(amount) && amount >= 0;
+}
+
+function partnerTokenSummary(data) {
+  const { earned_tokens: earned, credited_tokens: credited } = data?.stats || {};
+  const tokens = data?.mode === 'tokens';
+  const ready = tokens && data.ok === true && data.status === 'ready' && [earned, credited].every(n => Number.isSafeInteger(n) && n >= 0) && earned === credited
+    && Number.isInteger(data.stats.carry_tenths) && data.stats.carry_tenths >= 0 && data.stats.carry_tenths < 10;
+  const message = ready ? 'Начислено ' + earned.toLocaleString('ru-RU') + ' ток. · Зачислено на баланс ' + credited.toLocaleString('ru-RU') + ' ток.'
+    : tokens ? 'Сверяем начисления. Вывод на карту отключён.' : 'Данные о начислениях пока недоступны.';
+  return '<div class="profile-card" role="status"><h3>Партнёрская программа</h3>' +
+    (tokens ? '<p>Получайте 10% от оплаченных токенов друзей. Бонусы и возвраты не учитываются.</p>' : '') +
+    '<p class="muted">' + escapeHtml(message) + '</p></div>';
+}
+
 function renderPartnerWorkspace() {
   if (!state.authToken || !state.me) {
     return `
@@ -7580,7 +7705,7 @@ function renderPartnerWorkspace() {
         <div class="workspace-main scroll">
           <div class="profile-card">
             <h3>Партнёрская программа</h3>
-            <p class="muted">Войди в аккаунт, чтобы получить реферальную ссылку, видеть рефералов, начисления и заявки на вывод.</p>
+            <p class="muted">Войди в аккаунт, чтобы получить реферальную ссылку, видеть рефералов и начисления.</p>
             <button class="btn primary" data-action="switch-studio" data-studio="profile">Войти</button>
           </div>
         </div>
@@ -7605,9 +7730,32 @@ function renderPartnerWorkspace() {
   const referrals = Array.isArray(data?.referrals) ? data.referrals : [];
   const commissions = Array.isArray(data?.commissions) ? data.commissions : [];
   const payouts = Array.isArray(data?.payouts) ? data.payouts : [];
-  const canPayout = Number(stats.available_balance_rub || 0) >= Number(stats.min_payout_rub || 1000);
+  const canPayout = !state.partner.payoutSending && Number(stats.available_balance_rub || 0) >= Number(stats.min_payout_rub || 1000);
   const siteLink = partnerSiteLink(profile);
   const botLink = partnerBotLink(profile);
+  if (!partnerCashAllowed(data)) {
+    if (!data) return partnerTokenSummary(null);
+    return `<div class="workspace-grid single"><div class="workspace-main scroll">
+        ${partnerTokenSummary(data)}
+        <div class="metrics">
+          <div class="metric"><strong>${escapeHtml(String(stats.total_referrals ?? 0))}</strong><span>рефералов всего</span></div>
+          <div class="metric"><strong>${escapeHtml(String(stats.paid_referrals ?? 0))}</strong><span>оплативших</span></div>
+        </div>
+        <div class="profile-card" style="margin-top:16px;">
+          <h3>Твои партнёрские ссылки</h3>
+          <p class="muted">Один ref_code используется и для сайта, и для Telegram-бота. Ссылки разные.</p>
+          <div class="input-group"><label class="label">Ссылка на сайт</label><input id="partnerSiteLink" readonly value="${escapeHtml(siteLink)}"></div>
+          <div class="actions compact-gap" style="margin-top:10px; flex-wrap:wrap;">
+            <button class="btn primary" data-action="partner-copy-site-link">Скопировать ссылку на сайт</button>
+          </div>
+          <div class="input-group" style="margin-top:14px;"><label class="label">Ссылка на Telegram-бота</label><input id="partnerBotLink" readonly value="${escapeHtml(botLink)}"></div>
+          <div class="actions compact-gap" style="margin-top:10px; flex-wrap:wrap;">
+            <button class="btn primary" data-action="partner-copy-bot-link">Скопировать ссылку на бота</button>
+            <button class="btn ghost" data-action="partner-refresh">Обновить</button>
+          </div>
+        </div>
+      </div></div>`;
+  }
 
   return `
     <div class="workspace-grid">
@@ -7634,9 +7782,10 @@ function renderPartnerWorkspace() {
 
         <div class="profile-card" style="margin-top:16px;">
           <h3>Вывести средства</h3>
+          <p class="muted">Ставка партнёрской программы — 10%.</p>
           <p class="muted">Минимальная сумма вывода — ${escapeHtml(formatRub(stats.min_payout_rub || 1000))}. После отправки заявка уходит админу, срок выплаты — до 3 рабочих дней.</p>
           <div class="upload-grid two">
-            <div class="input-group"><label class="label">Сумма вывода, ₽</label><input id="partnerPayoutAmount" type="number" min="1000" step="100" placeholder="1000" ${canPayout ? '' : 'disabled'}></div>
+            <div class="input-group"><label class="label">Сумма вывода, ₽</label><input id="partnerPayoutAmount" type="number" min="${Number(stats.min_payout_rub || 1000)}" step="100" placeholder="${Number(stats.min_payout_rub || 1000)}" ${canPayout ? '' : 'disabled'}></div>
             <div class="input-group"><label class="label">Номер карты</label><input id="partnerPayoutCard" inputmode="numeric" placeholder="2200 0000 0000 0000" ${canPayout ? '' : 'disabled'}></div>
           </div>
           <div class="input-group"><label class="label">ФИО получателя</label><input id="partnerPayoutName" placeholder="Иванов Иван Иванович" ${canPayout ? '' : 'disabled'}></div>
@@ -7645,7 +7794,7 @@ function renderPartnerWorkspace() {
         </div>
 
         <div class="profile-card" style="margin-top:16px;">
-          <h3>Последние начисления</h3>
+          <h3>История начислений · ставка на дату операции</h3>
           <div class="tableish" style="margin-top:12px;">
             ${commissions.length ? commissions.map((item) => `
               <div class="table-row"><span>${escapeHtml(item.referral_label || 'Реферал')}</span><span>${escapeHtml(formatRub(item.commission_amount_rub))}</span><span class="badge ok">${escapeHtml(String(item.commission_percent || 0))}%</span></div>
@@ -7689,6 +7838,7 @@ function renderPartnerWorkspace() {
 
 function renderPartnerInspector() {
   const data = partnerDashboard();
+  if (!partnerCashAllowed(data)) return partnerTokenSummary(data);
   const stats = data?.stats || {};
   return `
     <div class="inspector-card">
@@ -8033,6 +8183,30 @@ function renderVideoModeFields(model) {
     return parts.join('');
   }
 
+  if (state.video.provider === 'kling45') {
+    if (mode === 'image_to_video') {
+      addUpload('Start frame', 'video_startFrame', 'Первый кадр обязателен. PNG/JPG от 300×300.');
+    }
+    if (state.me?.kling45_pilot_enabled === true) {
+      if (state.me.kling45_1080p_enabled === true) {
+        addFields(fieldSelect('Разрешение', 'video_resolutionKling45', state.video.resolution, [['480p', '480p — 5 ток.'], ['1080p', '1080p — 20 ток.']]));
+      }
+      parts.push('<div class="inspector-card"><div class="help-text">Длительность: 5 секунд.</div></div>');
+      return parts.join('');
+    }
+    const durations = Array.from({ length: 43 }, (_, index) => {
+      const value = index + 3;
+      return [String(value), `${value} sec`];
+    });
+    addFields(
+      fieldSelect('Duration', 'video_durationKling45', state.video.duration || '5', durations) +
+      fieldSelect('Resolution', 'video_resolutionKling45', state.video.resolution || '1080p', [['480p', '480p'], ['1080p', '1080p']]) +
+      (mode === 'image_to_video' ? '' : fieldSelect('Aspect ratio', 'video_aspectRatioKling45', state.video.aspectRatio || '16:9', [['auto','Auto'],['21:9','21:9'],['16:9','16:9'],['4:3','4:3'],['1:1','1:1'],['3:4','3:4'],['9:16','9:16']]))
+    );
+    parts.push('<div class="inspector-card"><div class="help-text">Kling 4.5 Preview: 480p — 1 ток./сек, 1080p — 4 ток./сек; длительность 3–45 секунд. Предпросмотр доступен, платные генерации заблокированы до завершения интеграции и финансовых проверок.</div></div>');
+    return parts.join('');
+  }
+
   if (state.video.provider === 'happywan') {
     if (mode === 'image_to_video') {
       addUpload('First frame', 'video_startFrame', 'Первый кадр ролика. Второй кадр можно добавить как Last frame.');
@@ -8325,9 +8499,13 @@ function renderImageModeFields() {
   const showAspect = state.image.mode !== 'image_edit';
   const isNanoBanana2 = state.image.provider === 'nano_banana_2';
   const isNanoBananaProNew = state.image.provider === 'nano_banana_pro_new';
+  if (usingNbp1kPack()) {
+    const price = (nbpNewTariffs.pack_1k_kopecks / 100).toLocaleString('ru-RU', { minimumFractionDigits: 2 });
+    parts.push(`<div class="inspector-card"><button class="btn secondary full" data-action="buy-nbp-1k-pack">${nbpNewTariffs.pack_1k_images} изображений 1K за ${price} ₽</button></div>`);
+  }
   const isKieNanoBanana = isNanoBanana2 || isNanoBananaProNew;
   const isSeedream = state.image.provider === 'seedream';
-  const resolutionOptions = isKieNanoBanana
+  const resolutionOptions = isNanoBananaProNew ? [['1K','1K'],['2K','2K'],['4K','4K']] : isKieNanoBanana
     ? [['2K','2K • 1 ток.'],['4K','4K • 2 ток.']]
     : [['1K','1K'],['2K','2K']];
   const aspectOptions = isKieNanoBanana
@@ -9036,53 +9214,148 @@ async function loadPartnerDashboard(options = {}) {
     if (renderNow && state.studio === 'partner') render();
     return true;
   }
+  const session = state.partner;
+  const token = state.authToken;
+  const current = () => state.partner === session && state.authToken === token;
   state.partner.loading = true;
   state.partner.lastError = '';
   if (renderNow && state.studio === 'partner') render();
   try {
     const res = await apiFetch('/api/partner/me');
     const data = await res.json();
+    if (!current()) return false;
+    if (!res.ok || data?.ok !== true) throw new Error('Не удалось проверить партнёрский баланс');
     state.partner.dashboard = data;
     state.partner.loaded = true;
-    try { localStorage.setItem('astrabot:partnerState', JSON.stringify({ dashboard: data })); } catch {}
+
     if (state.studio === 'partner') render();
     return true;
   } catch (e) {
+    if (!current()) return false;
+    state.partner.dashboard = null;
     state.partner.lastError = String(e.message || e);
     state.partner.loaded = false;
     if (!silent) toast('error', 'Партнёрка недоступна', state.partner.lastError);
     if (state.studio === 'partner') render();
     return false;
   } finally {
-    state.partner.loading = false;
+    session.loading = false;
   }
 }
 
 async function submitPartnerPayout() {
-  if (!requireAuth()) return;
+  if (state.partner.payoutSending || !requireAuth()) return;
+  if (!partnerCashAllowed(partnerDashboard())) return;
+  const owner = partnerDashboard()?.profile?.user_id;
+  if (!Number.isSafeInteger(owner) || owner <= 0 || !globalThis.navigator?.locks?.request) {
+    toast('error', 'Заявка не отправлена', 'Не удалось включить защиту выплаты. Обновите страницу или браузер.');
+    return;
+  }
+  const session = state.partner;
+  const token = state.authToken;
+  const slot = 'nabex:partner:payout:' + owner;
+  try {
+    await navigator.locks.request(slot, { ifAvailable: true }, async lock => {
+      if (state.partner !== session || state.authToken !== token ||
+          partnerDashboard()?.profile?.user_id !== owner || !partnerCashAllowed(partnerDashboard())) return;
+      if (!lock) {
+        toast('info', 'Заявка уже обрабатывается', 'Дождитесь результата в другой вкладке.');
+        return;
+      }
+      await sendLockedPartnerPayout(slot);
+    });
+  } catch {
+    if (state.partner === session && state.authToken === token) {
+      toast('error', 'Не удалось проверить статус выплаты', 'Проверьте историю заявок и доступ к хранилищу браузера.');
+    }
+  }
+}
+
+async function sendLockedPartnerPayout(slot) {
   const amount = Number(document.getElementById('partnerPayoutAmount')?.value || '0');
   const card = (document.getElementById('partnerPayoutCard')?.value || '').trim();
   const name = (document.getElementById('partnerPayoutName')?.value || '').trim();
   const comment = (document.getElementById('partnerPayoutComment')?.value || '').trim();
-  if (!Number.isFinite(amount) || amount <= 0) { toast('error', 'Укажи сумму', 'Минимальная сумма вывода — 1000 ₽.'); return; }
+  const minimum = Number(partnerDashboard()?.stats?.min_payout_rub || 1000);
+  if (!Number.isFinite(amount) || amount <= 0 || amount < minimum) {
+    toast('error', 'Укажи сумму', 'Минимальная сумма вывода — ' + formatRub(minimum) + '.');
+    return;
+  }
   if (card.replace(/\D/g, '').length < 12) { toast('error', 'Проверь карту', 'Номер карты слишком короткий.'); return; }
   if (name.length < 5) { toast('error', 'Проверь ФИО', 'Укажи ФИО получателя.'); return; }
+  const session = state.partner;
+  const token = state.authToken;
+  const current = () => state.partner === session && state.authToken === token;
+  // A lost response can follow a committed write. Share only the opaque
+  // request key, never payment details. The per-partner lock covers cleanup.
+  const stored = localStorage.getItem(slot);
+  const retrying = stored !== null;
+  if (retrying && !/^webpayout_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(stored)) {
+    toast('error', 'Не удалось проверить предыдущую заявку', 'Обратитесь в поддержку перед повторной отправкой.');
+    return;
+  }
+  if (!retrying && !globalThis.crypto?.randomUUID) {
+    toast('error', 'Заявка не отправлена', 'Обновите браузер для безопасной отправки заявки.');
+    return;
+  }
+  const key = stored ?? ('webpayout_' + globalThis.crypto.randomUUID());
+  if (!retrying) localStorage.setItem(slot, key);
+  if (localStorage.getItem(slot) !== key) throw new Error('Payout key unavailable');
+  const clearKey = () => {
+    try {
+      if (localStorage.getItem(slot) === key) localStorage.removeItem(slot);
+    } catch { /* Preserve an uncertain key for safe replay. */ }
+  };
   state.partner.payoutSending = true;
   render();
   try {
-    await apiFetch('/api/partner/payouts', {
+    const response = await apiFetch('/api/partner/payouts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ amount_rub: amount, card_number: card, card_holder_name: name, comment }),
+      body: JSON.stringify({ amount_rub: amount, card_number: card, card_holder_name: name, comment, idempotency_key: key }),
     });
-    toast('success', 'Заявка отправлена', 'Выплата будет обработана до 3 рабочих дней.');
+    if (!current()) return;
+    const data = await response.json();
+    if (!current()) return;
+    const id = data?.payout_id;
+    const row = data?.payout;
+    const replay = data?.created === false && data?.idempotent_replay === true;
+    const closed = replay && ['rejected', 'cancelled', 'canceled'].includes(row?.status);
+    if (data?.ok !== true || typeof id !== 'string' || !id.trim() ||
+        !row?.id || String(row.id) !== id || row.amount_rub !== amount ||
+        (!closed && !['pending', 'processing', 'paid'].includes(row.status))) {
+      throw new Error('Unconfirmed payout');
+    }
+    if (closed) {
+      toast('info', row.status === 'rejected' ? 'Заявка отклонена' : 'Заявка отменена', 'Повторная заявка не создана.');
+    } else if (replay && row.status === 'paid') {
+      toast('info', 'Выплата уже выполнена', 'Повторная заявка не создана.');
+    } else if (data.created === true && data.idempotent_replay === false) {
+      toast('success', 'Заявка отправлена', 'Проверьте статус в истории выплат.');
+    } else if (replay) {
+      toast('info', row.status === 'processing' ? 'Заявка в обработке' : 'Заявка уже зарегистрирована', 'Повторная заявка не создана.');
+    } else {
+      throw new Error('Unknown payout result');
+    }
+    clearKey();
     state.partner.loaded = false;
     await loadPartnerDashboard({ silent: true, force: true, renderNow: true });
   } catch (e) {
-    toast('error', 'Не удалось отправить заявку', String(e.message || e));
+    if (!current()) return;
+    if (!retrying && (e?.status === 400 || e?.status === 422)) {
+      clearKey();
+      const known = ['Недостаточно средств для вывода.', 'Проверь номер карты и ФИО.',
+        'Минимальная сумма вывода — 1000 ₽.'];
+      toast('error', 'Заявка отклонена', known.includes(e.message) ? e.message :
+        'Проверьте условия вывода и реквизиты. Если ошибка повторится, обратитесь в поддержку.');
+    } else {
+      toast('error', 'Статус заявки не подтверждён', 'Проверьте историю выплат перед повторной отправкой.');
+      session.loaded = false;
+      await loadPartnerDashboard({ silent: true, force: true, renderNow: true });
+    }
   } finally {
-    state.partner.payoutSending = false;
-    if (state.studio === 'partner') render();
+    session.payoutSending = false;
+    if (current() && state.studio === 'partner') render();
   }
 }
 
@@ -9093,8 +9366,7 @@ async function loadVoices() {
       const res = await apiFetch('/api/tts/voices');
       const data = await res.json();
       state.voice.voices = Array.isArray(data) ? data : [];
-      const hasCurrentVoice = state.voice.voices.some((item) => item.voice_id === state.voice.voiceId);
-      if ((!state.voice.voiceId || !hasCurrentVoice) && state.voice.voices[0]) state.voice.voiceId = state.voice.voices[0].voice_id;
+      if (!state.voice.voiceId && state.voice.voices[0]) state.voice.voiceId = state.voice.voices[0].voice_id;
       saveState();
       render();
     } catch (e) {
@@ -9876,6 +10148,7 @@ function renderVideoHistoryShelf() {
 }
 
 async function runVideo() {
+  if (state.video.provider === 'kling45' && state.me?.kling45_pilot_enabled !== true) return;
   if (!requireAuth()) return;
   syncVideoSelection();
   if (state.video.isGenerating) return;
@@ -9906,11 +10179,19 @@ async function runVideo() {
   form.append('resolution', String(state.video.resolution || ''));
   form.append('aspect_ratio', String(state.video.aspectRatio || ''));
   form.append('enable_audio', state.video.enableAudio ? '1' : '0');
-  if (state.video.provider === 'happywan' || state.video.provider === 'seedance25') {
+  if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) {
     state.video.clientRequestId = state.video.clientRequestId || (window.crypto?.randomUUID ? window.crypto.randomUUID() : ('workspace-video-' + Date.now() + '-' + Math.random().toString(16).slice(2)));
     form.append('client_request_id', state.video.clientRequestId);
   }
   form.append('quality', String(state.video.quality || ''));
+  if (['seedance', 'seedance_kie', 'seedance25'].includes(state.video.provider)) {
+    const authorizedCost = getVideoRunCost();
+    if (authorizedCost.known && Number.isSafeInteger(Number(authorizedCost.tokens)) && Number(authorizedCost.tokens) > 0) {
+      // The server compares its measured charge against this user-visible authorization ceiling.
+      form.append('max_tokens', String(authorizedCost.tokens));
+    }
+  }
+  if (state.video.provider === 'kling45') form.append('max_tokens', String(getVideoRunCost().tokens));
   if (state.video.provider === 'grok') form.append('provider_mode', String(state.video.providerMode || 'normal'));
 
   if (state.video.model === 'kling-3.0-new') {
@@ -10150,7 +10431,7 @@ async function runVideo() {
     }
     // The accepted request is now durable server-side. Rotate the key so a
     // deliberate later run with identical settings creates a new generation.
-    if (['happywan', 'seedance25'].includes(state.video.provider)) state.video.clientRequestId = '';
+    if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) state.video.clientRequestId = '';
     state.video.statusText = data.status_text || 'Генерация началась.';
     if (data.source_video_upload_id) state.video.switchxSourceUploadId = data.source_video_upload_id;
     if (state.video.provider === 'switchx' && hasManualRef) {
@@ -10627,8 +10908,8 @@ async function runVoice() {
     toast('error', 'Нужен текст', 'Введи текст для озвучки.');
     return;
   }
-  if (!state.voice.voiceId) {
-    toast('error', 'Нужен голос', 'Сначала загрузи и выбери voice.');
+  if (!selectedVoiceData()) {
+    toast('error', 'Нужен голос', 'Выбери доступный голос в списке.');
     return;
   }
   state.voice.isGenerating = true;
@@ -10643,13 +10924,12 @@ async function runVoice() {
         voice_id: state.voice.voiceId,
         model_id: state.voice.modelId,
         output_format: VOICE_FIXED_OUTPUT_FORMAT,
-        language_code: state.voice.languageCode || 'auto',
+        language_code: voiceLanguageForRequest(),
         manual_voice_settings: !!state.voice.manualVoiceSettings,
         stability: Number(state.voice.stability),
         similarity_boost: Number(state.voice.similarityBoost),
         style: Number(state.voice.style),
         speed: Number(state.voice.speed),
-        use_speaker_boost: true,
       }),
     });
     const data = await res.json();
@@ -11687,6 +11967,9 @@ function handleInputChange(target, eventType = 'change') {
       state.video.switchxAlphaMode = ['auto', 'fill'].includes(String(value || '').toLowerCase()) ? String(value).toLowerCase() : 'auto';
       resetSwitchxMaskEditor({ clearMaskFile: true });
       break;
+    case 'video_durationKling45': state.video.duration = value; break;
+    case 'video_resolutionKling45': state.video.resolution = value; break;
+    case 'video_aspectRatioKling45': state.video.aspectRatio = value; break;
     case 'video_duration':
     case 'video_durationLegacy':
     case 'video_durationVeo':
@@ -12302,6 +12585,9 @@ function handleAction(action, dataset = {}) {
     case 'check-nb3': checkNb3Preview(); break;
     case 'run-image':
       runImage();
+      break;
+    case 'buy-nbp-1k-pack':
+      checkoutNbp1kPack();
       break;
     case 'load-voices': loadVoices(); break;
     case 'refresh-voice-history': loadVoiceHistory(); break;
@@ -13027,6 +13313,7 @@ async function init() {
     loadBootstrap(),
     checkApi({ renderNow: false }),
     loadImage26Tariffs(),
+    loadNbpNewTariffs(),
     loadNb3LiveTariffs(),
   ]);
   if (state.authToken) {

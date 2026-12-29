@@ -1,0 +1,25 @@
+name: MAGI-2 offline handler checks
+on:
+  pull_request:
+    paths:
+      - 'magi2_*.py'
+      - app/services/magi2_generation_lookup.py
+      - app/routers/web_workspace_api.py
+      - main.py
+      - worker_gen.py
+      - seedance_standard_toapis.py
+      - 'tests/test_magi2*.py'
+      - .github/workflows/magi2-handler.yml
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m compileall -q main.py worker_gen.py app/routers/web_workspace_api.py
+      - run: python -m unittest discover -s tests -p 'test_magi2*.py' -v

@@ -1,0 +1,49 @@
+name: Nano Banana Pro pricing
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/services/nano_banana_pro_billing.py'
+      - 'app/services/tbank_payments.py'
+      - 'app/services/workspace_worker_jobs.py'
+      - 'app/routers/web_workspace_api.py'
+      - 'main.py'
+      - 'worker_gen.py'
+      - 'nano_banana_pro_new_kie.py'
+      - 'nano_pro_queue.py'
+      - 'sql/*_nbp_*.sql'
+      - 'tests/sql/nbp_pricing_*'
+      - 'tests/test_nano_banana_pro_pricing.py'
+      - 'tests/test_nano_pro_reliable_queue.py'
+      - 'tests/test_tbank_payments.py'
+      - '.github/workflows/nano-banana-pro-pricing.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install aiohttp==3.12.15 httpx==0.28.1 redis==5.2.1 'psycopg[binary]==3.2.13'
+      - name: Check mocked bank and provider flows
+        run: |
+          python -m unittest discover -s tests -p test_tbank_payments.py
+          python -m unittest discover -s tests -p test_nano_banana_pro_pricing.py
+          python -m unittest discover -s tests -p test_nano_pro_reliable_queue.py
+      - name: Verify concurrent billing on isolated PostgreSQL
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          export PGHOST="$RUNNER_TEMP" PGDATABASE=nbp_disposable
+          export PGDATA="$RUNNER_TEMP/nbp-pgdata"
+          initdb -D "$PGDATA" --no-locale -E UTF8
+          pg_ctl -o "-k $PGHOST -c listen_addresses=''" -l "$RUNNER_TEMP/nbp-pg.log" -w start
+          trap 'pg_ctl -m fast -w stop' EXIT
+          createdb "$PGDATABASE"
+          python tests/sql/nbp_pricing_concurrency.py

@@ -7,11 +7,12 @@ import os
 import re
 import time
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from io import BufferedReader
+from typing import Any, BinaryIO, Callable, Dict, List, Optional, Sequence
 
 import httpx
 
-from kling_flow import KlingFlowError, upload_bytes_to_supabase
+from kling_flow import KlingFlowError, upload_bytes_to_supabase, upload_file_to_supabase
 
 KIE_API_BASE = (os.getenv("KIE_API_BASE") or "https://api.kie.ai").strip().rstrip("/")
 KIE_API_TOKEN = (
@@ -194,6 +195,14 @@ SEEDANCE_KIE_DISPLAY_NAMES = {
 
 
 class SeedanceKieError(RuntimeError):
+    pass
+
+
+class SeedanceKieTaskFailed(SeedanceKieError):
+    pass
+
+
+class SeedanceKieTimeout(SeedanceKieError):
     pass
 
 
@@ -409,21 +418,51 @@ def _max_prompt_audio_ref_index(prompt: Any) -> int:
     return max_idx
 
 
-def _upload_public_file(user_id: int, kind: str, idx: int, raw: bytes) -> str:
-    if not raw:
-        raise SeedanceKieError("Empty upload payload")
-    ext = _guess_ext(raw, default="bin")
-    mime = _guess_mime(ext, raw)
-    path = f"workspace_refs/{int(user_id)}/seedance_kie/{kind}/{int(time.time())}_{os.urandom(4).hex()}_{idx}.{ext}"
+def _upload_public_file(user_id: int, kind: str, idx: int, raw: bytes | StagedReference) -> str:
+    def upload(data, head: bytes) -> str:
+        if not head:
+            raise SeedanceKieError("Empty upload payload")
+        ext = _guess_ext(head, default="bin")
+        mime = _guess_mime(ext, head)
+        path = f"workspace_refs/{int(user_id)}/seedance_kie/{kind}/{int(time.time())}_{os.urandom(4).hex()}_{idx}.{ext}"
+        if isinstance(data, bytes):
+            return upload_bytes_to_supabase(path, data, mime)
+        return upload_file_to_supabase(path, data, mime)
+
     try:
-        return upload_bytes_to_supabase(path, raw, mime)
+        if isinstance(raw, StagedReference):
+            with raw.open_reader() as reader:
+                reader.seek(0)
+                head = reader.read(32)
+                reader.seek(0)
+                return upload(reader, head)
+        return upload(raw, raw[:32])
+    except SeedanceKieError:
+        raise
     except KlingFlowError as exc:
         raise SeedanceKieError(str(exc)) from exc
     except Exception as exc:
         raise SeedanceKieError(f"Failed to upload Seedance {kind} reference: {exc}") from exc
 
 
-async def _upload_files(user_id: int, files: Sequence[bytes] | None, kind: str, *, limit: int) -> List[str]:
+class StagedReference:
+    """A job-owned temporary file that can be streamed to storage."""
+
+    def __init__(self, stream: BinaryIO):
+        self.stream = stream
+
+    def open_reader(self) -> BufferedReader:
+        self.stream.flush()
+        self.stream.seek(0)
+        # storage3 accepts BufferedReader but not the TemporaryFile wrapper on Windows.
+        return os.fdopen(os.dup(self.stream.fileno()), "rb")
+
+
+def _reference(value: bytes | StagedReference) -> bytes | StagedReference:
+    return value if isinstance(value, StagedReference) else bytes(value)
+
+
+async def _upload_files(user_id: int, files: Sequence[bytes | StagedReference] | None, kind: str, *, limit: int) -> List[str]:
     urls: List[str] = []
     for idx, raw in enumerate(list(files or [])[:limit], start=1):
         if raw:
@@ -536,9 +575,9 @@ async def _wait_task(client: httpx.AsyncClient, task_id: str) -> Dict[str, Any]:
             return payload
         if state in {"fail", "failed", "error"}:
             detail = data.get("failMsg") or data.get("errorMessage") or data.get("msg") or data.get("message") or data
-            raise SeedanceKieError(f"KIE Seedance task failed: {detail}")
+            raise SeedanceKieTaskFailed(f"KIE Seedance task failed: {detail}")
         if (time.monotonic() - started) >= KIE_SEEDANCE_TIMEOUT_SECONDS:
-            raise SeedanceKieError(f"Seedance timeout. Last state: {last_state or 'unknown'}")
+            raise SeedanceKieTimeout(f"Seedance timeout. Last state: {last_state or 'unknown'}")
         await asyncio.sleep(max(1.0, KIE_SEEDANCE_POLL_SECONDS))
 
 
@@ -559,7 +598,17 @@ async def _run_seedance_task(
     model: str,
     input_payload: Dict[str, Any],
     on_task_id: Optional[Callable[[str], Any]] = None,
+    toapis_job_id: str = "",
 ) -> str:
+    if toapis_job_id:
+        from seedance_standard_toapis import ToAPIsFailed, ToAPIsPending, run
+
+        try:
+            return await run(input_payload, model=model, job_id=toapis_job_id, on_task_id=on_task_id)
+        except (ToAPIsFailed, ToAPIsPending):
+            raise
+        except Exception as exc:
+            raise ToAPIsPending("Seedance ToAPIs state needs reconciliation") from exc
     timeout = httpx.Timeout(max(60.0, KIE_SEEDANCE_TIMEOUT_SECONDS + 120.0), connect=60.0)
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
         created = await _create_task(client, model=model, input_payload=input_payload)
@@ -596,10 +645,11 @@ async def run_seedance_kie_text_to_video(
     duration: Any,
     aspect_ratio: Any = "16:9",
     on_task_id: Optional[Callable[[str], Any]] = None,
+    toapis_job_id: str = "",
 ) -> str:
     normalized_model = normalize_seedance_kie_model(model)
     input_payload = _base_input_payload(prompt=prompt, model=normalized_model, duration=duration, aspect_ratio=aspect_ratio)
-    return await _run_seedance_task(model=normalized_model, input_payload=input_payload, on_task_id=on_task_id)
+    return await _run_seedance_task(model=normalized_model, input_payload=input_payload, on_task_id=on_task_id, toapis_job_id=toapis_job_id)
 
 
 async def run_seedance_kie_image_to_video(
@@ -609,28 +659,29 @@ async def run_seedance_kie_image_to_video(
     prompt: str,
     duration: Any,
     aspect_ratio: Any = "16:9",
-    start_frame: bytes | None = None,
-    last_frame: bytes | None = None,
-    reference_images: Sequence[bytes] | None = None,
-    reference_audios: Sequence[bytes] | None = None,
+    start_frame: bytes | StagedReference | None = None,
+    last_frame: bytes | StagedReference | None = None,
+    reference_images: Sequence[bytes | StagedReference] | None = None,
+    reference_audios: Sequence[bytes | StagedReference] | None = None,
     on_task_id: Optional[Callable[[str], Any]] = None,
+    toapis_job_id: str = "",
 ) -> str:
     normalized_model = normalize_seedance_kie_model(model)
-    start_raw = bytes(start_frame) if start_frame else None
-    last_raw = bytes(last_frame) if last_frame else None
-    extra_images = [bytes(item) for item in list(reference_images or []) if item]
-    audio_refs = [bytes(item) for item in list(reference_audios or []) if item]
+    start_raw = _reference(start_frame) if start_frame else None
+    last_raw = _reference(last_frame) if last_frame else None
+    extra_images = [_reference(item) for item in list(reference_images or []) if item]
+    audio_refs = [_reference(item) for item in list(reference_audios or []) if item]
 
     # KIE docs: strict Image→Video and Multimodal Reference-to-Video are mutually exclusive.
     # Audio refs belong to Omni Reference; do not mix them into first/last-frame I2V payloads.
     if audio_refs:
-        refs: List[bytes] = []
+        refs: List[bytes | StagedReference] = []
         if start_raw:
             refs.append(start_raw)
         refs.extend(extra_images)
         if last_raw:
             refs.append(last_raw)
-        return await run_seedance_kie_omni_reference(
+        generation = run_seedance_kie_omni_reference(
             user_id=user_id,
             model=normalized_model,
             prompt=prompt,
@@ -639,9 +690,14 @@ async def run_seedance_kie_image_to_video(
             reference_images=refs,
             reference_audios=audio_refs,
             on_task_id=on_task_id,
+            toapis_job_id=toapis_job_id,
         )
 
-    frames: List[bytes] = []
+        del start_frame, last_frame, reference_images, reference_audios
+        del refs, start_raw, last_raw, extra_images, audio_refs
+        return await generation
+
+    frames: List[bytes | StagedReference] = []
     if start_raw:
         frames.append(start_raw)
     frames.extend(extra_images)
@@ -654,12 +710,15 @@ async def run_seedance_kie_image_to_video(
     if len(frames) > 2:
         raise SeedanceKieError("Seedance Image→Video supports maximum 2 images: first frame and optional last frame")
 
+    del start_frame, last_frame, reference_images, reference_audios
+    del start_raw, last_raw, extra_images, audio_refs
     image_urls = await _upload_files(int(user_id), frames, "image", limit=2)
+    del frames
     input_payload = _base_input_payload(prompt=prompt, model=normalized_model, duration=duration, aspect_ratio=aspect_ratio)
     input_payload["first_frame_url"] = image_urls[0]
     if len(image_urls) > 1:
         input_payload["last_frame_url"] = image_urls[1]
-    return await _run_seedance_task(model=normalized_model, input_payload=input_payload, on_task_id=on_task_id)
+    return await _run_seedance_task(model=normalized_model, input_payload=input_payload, on_task_id=on_task_id, toapis_job_id=toapis_job_id)
 
 
 async def run_seedance_kie_omni_reference(
@@ -669,15 +728,16 @@ async def run_seedance_kie_omni_reference(
     prompt: str,
     duration: Any,
     aspect_ratio: Any = "16:9",
-    reference_images: Sequence[bytes] | None = None,
-    reference_videos: Sequence[bytes] | None = None,
-    reference_audios: Sequence[bytes] | None = None,
+    reference_images: Sequence[bytes | StagedReference] | None = None,
+    reference_videos: Sequence[bytes | StagedReference] | None = None,
+    reference_audios: Sequence[bytes | StagedReference] | None = None,
     on_task_id: Optional[Callable[[str], Any]] = None,
+    toapis_job_id: str = "",
 ) -> str:
     normalized_model = normalize_seedance_kie_model(model)
-    image_refs = [bytes(item) for item in list(reference_images or []) if item]
-    video_refs = [bytes(item) for item in list(reference_videos or []) if item]
-    audio_refs = [bytes(item) for item in list(reference_audios or []) if item]
+    image_refs = [_reference(item) for item in list(reference_images or []) if item]
+    video_refs = [_reference(item) for item in list(reference_videos or []) if item]
+    audio_refs = [_reference(item) for item in list(reference_audios or []) if item]
 
     if not image_refs and not video_refs and not audio_refs:
         raise SeedanceKieError("Seedance Omni Reference requires at least one reference")
@@ -692,9 +752,14 @@ async def run_seedance_kie_omni_reference(
     if len(image_refs) + len(video_refs) + len(audio_refs) > SEEDANCE_KIE_MAX_TOTAL_OMNI_REFS:
         raise SeedanceKieError(f"Seedance supports maximum {SEEDANCE_KIE_MAX_TOTAL_OMNI_REFS} total references")
 
+    # Drop local references only. Other callers may reuse their input lists.
+    del reference_images, reference_videos, reference_audios
     image_urls = await _upload_files(int(user_id), image_refs, "image", limit=SEEDANCE_KIE_MAX_IMAGE_REFS)
+    del image_refs
     video_urls = await _upload_files(int(user_id), video_refs, "video", limit=SEEDANCE_KIE_MAX_VIDEO_REFS)
+    del video_refs
     audio_urls = await _upload_files(int(user_id), audio_refs, "audio", limit=SEEDANCE_KIE_MAX_AUDIO_REFS)
+    del audio_refs
 
     max_audio_ref = _max_prompt_audio_ref_index(prompt)
     if max_audio_ref > len(audio_urls):
@@ -717,4 +782,28 @@ async def run_seedance_kie_omni_reference(
         input_payload["reference_video_urls"] = video_urls
     if audio_urls:
         input_payload["reference_audio_urls"] = audio_urls
-    return await _run_seedance_task(model=normalized_model, input_payload=input_payload, on_task_id=on_task_id)
+    return await _run_seedance_task(model=normalized_model, input_payload=input_payload, on_task_id=on_task_id, toapis_job_id=toapis_job_id)
+
+
+async def resume_seedance_kie_task(task_id: str) -> str:
+    """Recover an existing KIE task without creating a new generation."""
+    task_id = str(task_id or "").strip()
+    if not task_id:
+        raise ValueError("KIE task ID is required")
+
+    timeout = httpx.Timeout(
+        max(60.0, KIE_SEEDANCE_TIMEOUT_SECONDS + 120.0),
+        connect=60.0,
+    )
+    async with httpx.AsyncClient(
+        timeout=timeout, follow_redirects=True
+    ) as client:
+        done = await _wait_task(client, task_id)
+
+    data = done.get("data") if isinstance(done, dict) else None
+    data = data if isinstance(data, dict) else {}
+    result = data.get("resultJson") or data.get("result") or data.get("output")
+    video_url = _extract_video_url_from_result(result)
+    if not video_url:
+        raise SeedanceKieError("Recovered task has no video URL")
+    return video_url

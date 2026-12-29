@@ -212,6 +212,8 @@ try {
 
   console.log('Main-branch desktop accessibility passed: button-name, frame-title and aria-dialog-name.');
   await page.close();
+  const {checkPartnerPayoutTabs} = await import('./partner_payout_tabs.mjs');
+  await checkPartnerPayoutTabs(browser, appSource);
 } finally {
   await browser.close();
 }

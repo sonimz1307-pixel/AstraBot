@@ -2316,7 +2316,7 @@
         </div>
         <div>
           <div class="ref-title">Реферальная программа</div>
-          <div class="ref-subtitle">Приглашайте друзей и получайте <span class="green-word">10%</span><br />с покупок токенов и подписок</div>
+          <div class="ref-subtitle" id="partnerTerms">Приглашайте друзей и получайте <span class="green-word">10%</span> за их покупки.</div>
         </div>
         <div class="ref-badge">10%</div>
       </div>
@@ -2332,12 +2332,12 @@
           </div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">Доступно к выводу</div>
-          <div class="stat-value"><span id="refMonthIncome">0 ₽</span></div>
+          <div class="stat-label" id="partnerAvailableLabel">Доступно к выводу</div>
+          <div class="stat-value"><span id="refMonthIncome">—</span></div>
         </div>
         <div class="stat-box">
           <div class="stat-label">Всего заработано</div>
-          <div class="stat-value"><span id="refTotalIncome">0 ₽</span></div>
+          <div class="stat-value"><span id="refTotalIncome">—</span></div>
         </div>
       </div>
 
@@ -2362,7 +2362,8 @@
         </div>
       </div>
 
-      <div class="partner-payout-wrap">
+      <div id="partnerTokenNote" class="partner-payout-note" role="status">Загружаем данные…</div>
+      <div class="partner-payout-wrap" style="display:none">
         <button class="green-btn" type="button" data-partner-payout>
           <span>💸 Запросить выплату в Telegram</span>
         </button>
@@ -2724,6 +2725,14 @@
       return rounded.toLocaleString("ru-RU", { maximumFractionDigits: rounded % 1 ? 2 : 0 }) + " ₽";
     }
 
+    const partnerTerms = document.getElementById("partnerTerms");
+    const rubTerms = partnerTerms.innerHTML;
+    function cashEnabled() {
+      const p = state.partnerBalance;
+      return !!p && typeof p === "object" && (p.mode === "rub" || (!("mode" in p) && "available_balance_rub" in p))
+        && Number.isFinite(p.available_balance_rub) && p.available_balance_rub >= 0;
+    }
+
     function renderAccount() {
       const balance = Number(state.balance);
       balanceValue.textContent = Number.isFinite(balance) ? String(Math.trunc(balance)) : "0";
@@ -2734,6 +2743,25 @@
       siteRefText.textContent = state.siteRef || "Ссылка недоступна";
       botRefText.textContent = state.botRef || "Ссылка недоступна";
       const partner = state.partnerBalance || {};
+      const cash = cashEnabled();
+      const tokens = partner.mode === "tokens";
+      const note = document.getElementById("partnerTokenNote");
+      document.querySelector(".partner-payout-wrap").style.display = cash ? "" : "none";
+      note.style.display = cash ? "none" : "";
+      document.getElementById("partnerAvailableLabel").textContent = cash ? "Доступно к выводу" : "Зачислено на баланс";
+      if (!cash) {
+        partnerTerms.textContent = tokens ? "Получайте 10% от оплаченных токенов друзей. Бонусы и возвраты не учитываются." : "Приглашайте друзей по вашей ссылке";
+        const {credited_tokens: credited, earned_tokens: total} = partner;
+        const ready = tokens && partner.status === "ready" && [credited,total].every(n => Number.isSafeInteger(n) && n >= 0) && credited === total
+          && Number.isInteger(partner.carry_tenths) && partner.carry_tenths >= 0 && partner.carry_tenths < 10;
+        const fmt = n => ready ? n.toLocaleString("ru-RU") + " ток." : "—";
+        document.getElementById("refMonthIncome").textContent = fmt(credited);
+        document.getElementById("refTotalIncome").textContent = fmt(total);
+        note.textContent = ready ? "Зачисленные токены доступны для генераций на сайте и в боте." :
+          tokens ? "Сверяем начисления. Вывод на карту отключён." : "Данные о начислениях пока недоступны.";
+        return;
+      }
+      partnerTerms.innerHTML = rubTerms;
       const available = Number(partner.available_balance_rub || 0);
       const earned = Number(partner.earned_total_rub || 0);
       const pending = Number(partner.pending_payout_balance_rub || 0);
@@ -2800,6 +2828,7 @@
     }
 
     function startPartnerPayoutInBot() {
+      if (!cashEnabled()) return;
       // When the cabinet was opened by the bot's reply-keyboard WebApp button,
       // sendData cleanly closes the WebApp and delivers a service message to the bot.
       const inTelegramClient = !!(tg && String(tg.platform || "").toLowerCase() !== "unknown");
@@ -3214,7 +3243,9 @@
     }
 
 
+    let accountLoadVersion = 0;
     async function loadAccount() {
+      const version = ++accountLoadVersion;
       const params = new URLSearchParams();
       const uid = query.get("uid") || query.get("tg_user_id") || query.get("user_id") || "";
       if (uid) params.set("uid", uid);
@@ -3225,6 +3256,7 @@
           headers: { "X-Telegram-Init-Data": tg && tg.initData ? tg.initData : "" }
         });
         const data = await response.json();
+        if (version !== accountLoadVersion) return;
         state.balance = data.balance ?? 0;
         state.refCode = data.ref_code || "";
         state.siteRef = data.site_ref || "";
@@ -3234,7 +3266,7 @@
         state.topupWebAppUrl = data.topup_webapp_url || state.topupWebAppUrl;
         state.contactEmail = data.contact_email || state.contactEmail || "";
         state.subscription = data.subscription || state.subscription;
-        state.partnerBalance = data.partner_balance || data.partnerBalance || state.partnerBalance || null;
+        state.partnerBalance = response.ok && data.ok === true ? (data.partner_balance || data.partnerBalance || null) : null;
         if (topupEmailInput && state.contactEmail) topupEmailInput.value = state.contactEmail;
         state.siteUrl = data.site_url || state.siteUrl;
         state.supportUrl = data.support_url || state.supportUrl;
@@ -3244,9 +3276,11 @@
           showToast("Откройте кабинет из Telegram-бота");
         }
       } catch (error) {
+        if (version !== accountLoadVersion) return;
+        state.partnerBalance = null;
         showToast("Не удалось загрузить аккаунт");
       } finally {
-        renderAccount();
+        if (version === accountLoadVersion) renderAccount();
       }
     }
 
@@ -3306,6 +3340,7 @@
         if (tg && tg.HapticFeedback) {
           try { tg.HapticFeedback.impactOccurred("light"); } catch (e) {}
         }
+        if (!cashEnabled()) return;
         showToast("Открываю выплату в Telegram…");
         startPartnerPayoutInBot();
         return;

@@ -79,6 +79,23 @@ class _Request:
         return self.values
 
 
+class WorkspaceArchiveRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_download_failure_defers_existing_video_for_archiving(self):
+        video_url = "https://cdn.example.test/completed.mp4"
+        with (
+            patch.object(workspace_api, "_update_workspace_generation"),
+            patch.object(workspace_api, "_archive_workspace_video_via_downloader",
+                         new=AsyncMock(return_value=None)),
+            patch.object(workspace_api, "_download_video_to_tempfile",
+                         new=AsyncMock(side_effect=TimeoutError("download timed out"))),
+            patch.object(workspace_api, "_defer_workspace_video_archive", new=AsyncMock()) as defer,
+        ):
+            await workspace_api._finalize_workspace_generation_from_url(
+                generation_id="generation-test", user_id=42, provider_video_url=video_url,
+            )
+        defer.assert_awaited_once_with("generation-test", 42, video_url, "archive_error")
+
+
 class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
     def test_workspace_edit_quote_uses_source_duration_for_output_reservation(self):
         quote = workspace_api._workspace_video_charge_spec(

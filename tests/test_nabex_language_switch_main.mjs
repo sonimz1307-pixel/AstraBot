@@ -17,7 +17,7 @@ assert.equal(count(indexSource, /<select\b[^>]*data-nabex-language/gi), 2, 'Home
 assert.equal(count(tariffsSource, /<select\b[^>]*data-nabex-language/gi), 1, 'Tariffs page must expose its RU/EN selector');
 for (const source of [indexSource, tariffsSource]) {
   assert.ok(source.includes('./nabex-language.css?v=20261216-language-v3'), 'Page must load the versioned language stylesheet');
-  assert.ok(source.includes('./nabex-language-v3.js?v=20261216-language-v3'), 'Page must load the versioned language script');
+  assert.ok(source.includes('./nabex-language-v3.js?v=partner10-20261220'), 'Page must load the versioned language script');
 }
 assert.ok(appSource.includes("select.matches('[data-nabex-language]')"), 'The native RU/EN selectors must be excluded from Workspace custom-select replacement');
 assert.ok(languageSource.includes("const storageKey = 'nabex:interfaceLanguage'"));

@@ -6,6 +6,7 @@ import math
 import json
 import mimetypes
 import os
+from app.services import nano_banana_pro_billing
 import re
 import tempfile
 import subprocess
@@ -55,9 +56,9 @@ from kie_claude_chat import (
     normalize_kie_claude_model,
 )
 from app.routers.tts import ALLOWED_VOICE_IDS, ALLOWED_VOICES
-from app.services.eleven_tts import ElevenTTS
+from app.services.eleven_tts import ElevenTTS, KIE_TTS_VOICE_UNAVAILABLE
 from app.services.google_auth import GoogleAuthError, get_google_client_id, verify_google_id_token
-from app.services.telegram_webauth import TelegramWebAuthError, validate_telegram_login_data
+from app.services.telegram_webauth import TelegramWebAuthError, validate_telegram_init_data, validate_telegram_login_data
 from app.services.max_webauth import (
     MaxWebAuthError,
     build_max_startapp_url,
@@ -66,6 +67,7 @@ from app.services.max_webauth import (
 )
 from app.services.workspace_account_service import (
     WorkspaceAccountError,
+    WorkspaceAccountUpdateUnavailable,
     WorkspaceAuthFailed,
     WorkspaceCodeExpired,
     WorkspaceCodeTooManyAttempts,
@@ -105,6 +107,7 @@ from wan3_billing import (
     Wan3InsufficientBalanceError, charge_wan3_once, mark_wan3_refund_pending, refund_wan3_once,
 )
 from wan3_queue_guard import wan3_queue_conflicts
+import magi2_workspace
 from happywan_config import HAPPYWAN_QUEUE_NAME, happywan_queue_redis_url_allowed
 from happywan_queue_guard import happywan_queue_conflicts
 from happywan_billing import (
@@ -279,7 +282,11 @@ def _workspace_auth_payload(response: Response, *, account: Dict[str, Any]) -> D
         "access_token": access_token,
         "token_type": "Bearer",
         "expires_in": WORKSPACE_SESSION_TTL_SEC,
-        "user": token_user,
+        "user": {
+            **token_user,
+            **_workspace_kling45_capabilities(token_user.get("linked_telegram_user_id")),
+            "magi2_workspace_enabled": magi2_workspace.enabled(),
+        },
         "balance_tokens": int(get_balance(int(account["id"])) or 0),
         "subscription": _workspace_subscription_payload(int(account["id"])),
     }
@@ -479,6 +486,9 @@ from kling3_turbo_kie import (
 )
 from songwriter_prompt import SONGWRITER_SYSTEM_PROMPT
 from queue_redis import enqueue_job, enqueue_job_delayed, enqueue_reliable_job
+from seedance_25_kie import wait_seedance25_toapis_task
+import seedance_standard_toapis
+from nano_pro_queue import NanoProEnqueueUnknown, enqueue_nano_pro
 from gpt_image_26_queue import enqueue_image26_job, Image26EnqueueUnknown
 from nano_banana_3_pricing import (
     tariff_response as nb3_tariff_response, NanoBanana3PricingUnavailable, NanoBanana3QuoteMismatch,
@@ -488,7 +498,7 @@ from nano_banana_3_request import parse_request as parse_nb3_request
 from nano_banana_3_submission import submit_nb3
 from nano_banana_3_queue import enqueue_nb3_job
 from nano_banana_3_feature_flags import generation_enabled as nb3_generation_enabled
-from queue_redis import enqueue_reliable_job, get_redis, reliable_job_was_enqueued as get_nb3_redis
+from queue_redis import enqueue_reliable_job, get_redis, reliable_job_was_enqueued
 from billing_db import resolve_billing_user_id as resolve_nb3_billing_user, supabase as nb3_billing_client
 from chat_job_store import create_chat_job_status, get_chat_job_status, set_chat_job_status
 from nano_banana import run_nano_banana
@@ -561,6 +571,9 @@ WORKSPACE_VEO_RELAX_QUEUE_NAME = (os.getenv("WORKSPACE_VEO_RELAX_QUEUE_NAME", "w
 SEEDANCE25_QUEUE_NAME = (os.getenv("SEEDANCE25_QUEUE_NAME", "seedance25") or "seedance25").strip() or "seedance25"
 
 SEEDANCE25_WORKSPACE_TARIFF_APPROVED = True
+
+# Workspace preview only: Kling 4.5 has no Workspace queue/settlement path yet.
+KLING45_WORKSPACE_GENERATION_ENABLED = os.getenv("KLING45_WORKSPACE_GENERATION_ENABLED", "0") == "1"
 # Explicit production opt-in. All staging and unconfigured services stay locked.
 def _seedance25_workspace_generation_enabled() -> bool:
     return os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0").strip() == "1"
@@ -1349,9 +1362,9 @@ def _chat_models() -> List[str]:
 def _get_tts() -> ElevenTTS:
     global _tts_client
     if _tts_client is None:
-        api_key = os.getenv("ELEVENLABS_API_KEY", "").strip()
+        api_key = (os.getenv("KIE_API_TOKEN") or os.getenv("KIE_API_KEY") or "").strip()
         if not api_key:
-            raise HTTPException(status_code=500, detail="ELEVENLABS_API_KEY is not set")
+            raise HTTPException(status_code=500, detail="KIE_API_TOKEN is not configured")
         _tts_client = ElevenTTS(api_key=api_key)
     return _tts_client
 
@@ -1368,6 +1381,22 @@ def _find_existing_bot_user(telegram_user_id: int) -> Optional[Dict[str, Any]]:
     return None
 
 
+def _workspace_kling45_pilot_enabled(linked_telegram_id: Any) -> bool:
+    from kling45_first_attempt import kling45_generation_allowed
+
+    return KLING45_WORKSPACE_GENERATION_ENABLED and kling45_generation_allowed(linked_telegram_id)
+
+
+def _workspace_kling45_capabilities(linked_telegram_id: Any) -> Dict[str, bool]:
+    from kling45_first_attempt import kling45_1080p_enabled
+
+    enabled = _workspace_kling45_pilot_enabled(linked_telegram_id)
+    return {
+        "kling45_pilot_enabled": enabled,
+        "kling45_1080p_enabled": enabled and kling45_1080p_enabled(),
+    }
+
+
 def _workspace_user_payload(user: Dict[str, Any]) -> Dict[str, Any]:
     account_id = int(user.get("workspace_user_id") or user.get("telegram_user_id") or user.get("id") or 0)
     linked_tg = user.get("linked_telegram_user_id")
@@ -1376,6 +1405,8 @@ def _workspace_user_payload(user: Dict[str, Any]) -> Dict[str, Any]:
     except Exception:
         linked_tg = None
     return {
+        **_workspace_kling45_capabilities(linked_tg),
+        "magi2_workspace_enabled": magi2_workspace.enabled(),
         "workspace_user_id": account_id,
         "telegram_user_id": account_id,
         "linked_telegram_user_id": linked_tg,
@@ -2764,27 +2795,6 @@ async def _finalize_workspace_generation_from_url(
             },
         )
     except Exception as e:
-        if provider == "happywan":
-            from happywan_billing import is_happywan_provider_submission_started
-            marker_started = await asyncio.to_thread(is_happywan_provider_submission_started, charge_ref_id)
-            if seedance25_task_id or str(provider_video_url or "").strip() or marker_started:
-                try:
-                    patch = {"status": "processing", "error_code": "provider_pending", "error_message": str(e)[:1000]}
-                    if seedance25_task_id:
-                        patch["task_id"] = seedance25_task_id
-                    if provider_video_url:
-                        patch["provider_video_url"] = str(provider_video_url)
-                    _update_workspace_generation(generation_id, patch)
-                except Exception:
-                    pass
-                raise HappyWanTaskPendingError(f"HappyWan internal post-task error needs retry without refund: {e}") from e
-            _mark_workspace_generation_failed(generation_id, f"Internal run error: {e}", error_code="internal_error")
-            if int(charge_tokens or 0) > 0:
-                await _workspace_happywan_refund_or_pending(
-                    charge=happywan_charge, charge_ref_id=charge_ref_id,
-                    generation_id=generation_id, stage="before_provider_task", error=e,
-                )
-            return False
         # Provider execution is finished. The durable archive outbox, not a
         # fresh generation or refund, owns retries from this point onwards.
         await _defer_workspace_video_archive(
@@ -3009,9 +3019,10 @@ async def _run_workspace_video_job(
     measured_video_seconds: Optional[List[float]] = None,
     measured_audio_seconds: Optional[List[float]] = None,
     happywan_charge: Optional[Dict[str, Any]] = None,
+    seedance_backend: str = "kie",
 ) -> bool:
     refund_reason = _canonical_workspace_video_refund_reason(provider, refund_reason)
-    if provider in {"seedance25", "wan3", "happywan"} and supabase is not None:
+    if (provider in {"seedance25", "wan3", "happywan"} or seedance_backend == "toapis") and supabase is not None:
         row = {}
         try:
             existing = (
@@ -3431,7 +3442,10 @@ async def _run_workspace_video_job(
             )
 
         elif provider == "seedance25":
-            if mode == "omni_reference":
+            route = {"toapis_job_id": job_id} if seedance_backend == "toapis" else {}
+            if route and resume_task_id:
+                provider_video_url = await wait_seedance25_toapis_task(resume_task_id, model)
+            elif mode == "omni_reference":
                 direct_images = [str(x or "").strip() for x in (reference_image_urls_direct or []) if str(x or "").strip()]
                 direct_videos = [str(x or "").strip() for x in (reference_video_urls_direct or []) if str(x or "").strip()]
                 direct_audios = [str(x or "").strip() for x in (reference_audio_urls_direct or []) if str(x or "").strip()]
@@ -3440,7 +3454,7 @@ async def _run_workspace_video_job(
                         user_id=user_id, prompt=prompt, resolution=resolution, duration=duration, aspect_ratio=aspect_ratio,
                         on_task_id=_persist_seedance_kie_task_id, reference_image_urls=direct_images,
                         reference_video_urls=direct_videos, reference_audio_urls=direct_audios,
-                        resume_task_id=resume_task_id,
+                        resume_task_id=resume_task_id, **route,
                     )
                 else:
                     # Backward-compatible fallback for any older queued jobs.
@@ -3448,19 +3462,22 @@ async def _run_workspace_video_job(
                         user_id=user_id, prompt=prompt, resolution=resolution, duration=duration, aspect_ratio=aspect_ratio,
                         on_task_id=_persist_seedance_kie_task_id, reference_images=reference_images,
                         reference_videos=reference_video_clips, reference_audios=reference_audio_clips,
-                        resume_task_id=resume_task_id,
+                        resume_task_id=resume_task_id, **route,
                     )
             else:
                 provider_video_url = await run_seedance25_text_to_video(
                     prompt=prompt, resolution=resolution, duration=duration, aspect_ratio=aspect_ratio,
                     on_task_id=_persist_seedance_kie_task_id,
-                    resume_task_id=resume_task_id,
+                    resume_task_id=resume_task_id, **route,
                 )
 
         elif provider == "seedance_kie":
-            if mode == "image_to_video" and not (reference_images or start_frame or last_frame):
-                raise RuntimeError("Для Seedance 2.0 Image→Video нужен хотя бы один image reference")
-            if mode == "image_to_video":
+            toapis_options = {"toapis_job_id": job_id} if seedance_backend == "toapis" else {}
+            if toapis_options and resume_task_id:
+                provider_video_url = await seedance_standard_toapis.resume(resume_task_id, model=model)
+            elif mode == "image_to_video":
+                if not (reference_images or start_frame or last_frame):
+                    raise RuntimeError("Для Seedance 2.0 Image→Video нужен хотя бы один image reference")
                 provider_video_url = await run_seedance_kie_image_to_video(
                     user_id=user_id,
                     model=model,
@@ -3472,6 +3489,7 @@ async def _run_workspace_video_job(
                     last_frame=last_frame,
                     reference_images=reference_images,
                     reference_audios=reference_audio_clips,
+                    **toapis_options,
                 )
             elif mode == "omni_reference":
                 provider_video_url = await run_seedance_kie_omni_reference(
@@ -3484,6 +3502,7 @@ async def _run_workspace_video_job(
                     reference_images=reference_images,
                     reference_videos=reference_video_clips,
                     reference_audios=reference_audio_clips,
+                    **toapis_options,
                 )
             else:
                 provider_video_url = await run_seedance_kie_text_to_video(
@@ -3492,6 +3511,7 @@ async def _run_workspace_video_job(
                     duration=duration,
                     aspect_ratio=aspect_ratio,
                     on_task_id=_persist_seedance_kie_task_id,
+                    **toapis_options,
                 )
 
         elif provider == "seedance":
@@ -3665,6 +3685,8 @@ async def _run_workspace_video_job(
             provider_video_url=provider_video_url,
         )
         return True
+    except seedance_standard_toapis.ToAPIsPending:
+        raise
     except _WorkspaceArchiveRecoveryError:
         # The result was generated, so refunding it would be incorrect. Reliable
         # queues may retry; the DB scanner also recovers its persisted URL.
@@ -3823,6 +3845,27 @@ async def _run_workspace_video_job(
                     pass
         return False
     except Exception as e:
+        if provider == "happywan":
+            from happywan_billing import is_happywan_provider_submission_started
+            marker_started = await asyncio.to_thread(is_happywan_provider_submission_started, charge_ref_id)
+            if seedance25_task_id or str(provider_video_url or "").strip() or marker_started:
+                try:
+                    patch = {"status": "processing", "error_code": "provider_pending", "error_message": str(e)[:1000]}
+                    if seedance25_task_id:
+                        patch["task_id"] = seedance25_task_id
+                    if provider_video_url:
+                        patch["provider_video_url"] = str(provider_video_url)
+                    _update_workspace_generation(generation_id, patch)
+                except Exception:
+                    pass
+                raise HappyWanTaskPendingError(f"HappyWan internal post-task error needs retry without refund: {e}") from e
+            _mark_workspace_generation_failed(generation_id, f"Internal run error: {e}", error_code="internal_error")
+            if int(charge_tokens or 0) > 0:
+                await _workspace_happywan_refund_or_pending(
+                    charge=happywan_charge, charge_ref_id=charge_ref_id,
+                    generation_id=generation_id, stage="before_provider_task", error=e,
+                )
+            return False
         if provider in {"seedance25", "wan3"} and (seedance25_task_id or str(provider_video_url or "").strip()):
             try:
                 patch = {"status": "processing", "error_code": "provider_pending", "error_message": str(e)[:1000]}
@@ -3868,6 +3911,10 @@ class TelegramAuthPayload(BaseModel):
     auth_data: Dict[str, Any]
     terms_accepted: bool = False
     personal_data_accepted: bool = False
+
+
+class TelegramMiniAppAuthPayload(BaseModel):
+    init_data: str = Field(..., min_length=1, max_length=12000)
 
 
 class GoogleAuthPayload(BaseModel):
@@ -4150,7 +4197,16 @@ def _workspace_image_input_path(user_id: int, slot: str, ext: str) -> str:
 def _upload_workspace_input_image(user_id: int, raw: bytes, *, filename: Optional[str], slot: str) -> str:
     ext = _workspace_detect_image_ext(raw, filename=filename)
     path = _workspace_image_input_path(user_id, slot, ext)
-    return upload_bytes_to_supabase(path, raw, _workspace_image_content_type(ext))
+    content_type = _workspace_image_content_type(ext)
+    if slot == "magi2_first_frame":
+        bucket = supabase.storage.from_(_WORKSPACE_VIDEOS_BUCKET)
+        bucket.upload(path, raw, file_options={"content-type": content_type})
+        signed = bucket.create_signed_url(path, 24 * 60 * 60)
+        url = _absolutize_supabase_url(_extract_storage_signed_url(signed))
+        if not url:
+            raise RuntimeError("Could not create a download URL for the MAGI-2 first frame")
+        return url
+    return upload_bytes_to_supabase(path, raw, content_type)
 
 
 def _supabase_public_object_url(bucket: str, path: str) -> str:
@@ -4791,12 +4847,52 @@ async def workspace_auth_telegram(payload: TelegramAuthPayload, request: Request
     except TelegramWebAuthError as e:
         raise HTTPException(status_code=401, detail=str(e))
 
+    return _workspace_login_with_telegram(verified, payload, request, response)
+
+
+@router.post("/auth/telegram/webapp")
+def workspace_auth_telegram_webapp(
+    payload: TelegramMiniAppAuthPayload,
+    request: Request,
+    response: Response,
+    user: Optional[Dict[str, Any]] = Depends(get_optional_workspace_user),
+) -> Dict[str, Any]:
+    origin = request.headers.get("origin")
+    allowed = {value.strip().rstrip("/") for value in os.getenv(
+        "WORKSPACE_ALLOWED_ORIGINS", "https://nabex.ru,https://www.nabex.ru"
+    ).split(",")}
+    if not origin or origin not in allowed:
+        raise HTTPException(status_code=403, detail="Недопустимый источник запроса.")
+    try:
+        verified = validate_telegram_init_data(payload.init_data, os.getenv("TELEGRAM_BOT_TOKEN", "").strip())
+    except (ValueError, TypeError, OverflowError):
+        raise HTTPException(status_code=401, detail="Заново откройте Мастерскую из Telegram-бота.")
+    if user and int(user.get("linked_telegram_user_id") or 0) != int(verified["id"]):
+        raise HTTPException(status_code=409, detail="В этой сессии открыт другой аккаунт Nabex. Выйдите из него и заново откройте Мастерскую из бота.")
+    result = _workspace_login_with_telegram(verified, payload, request, response)
+    response.headers["Cache-Control"] = "no-store"
+    return {"ok": result["ok"], "access_token": result["access_token"]}
+
+
+def _workspace_login_with_telegram(
+    verified: Dict[str, Any],
+    payload: TelegramAuthPayload | TelegramMiniAppAuthPayload,
+    request: Request,
+    response: Response,
+) -> Dict[str, Any]:
     uid = int(verified["id"])
     existing = _find_existing_bot_user(uid)
     if existing is None:
         raise HTTPException(status_code=403, detail="Пользователь не найден в AstraBot. Сначала открой Telegram-бота и запусти его хотя бы один раз.")
 
-    account = get_or_create_workspace_account_for_telegram(verified, existing)
+    try:
+        account = get_or_create_workspace_account_for_telegram(verified, existing)
+    except WorkspaceAccountUpdateUnavailable as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Не удалось обновить профиль. Повторите вход через Telegram.",
+            headers={"Retry-After": "1"},
+        ) from error
     return _workspace_auth_after_identity(
         response, account=account, payload=payload, source="telegram_auth", request=request
     )
@@ -5337,6 +5433,49 @@ async def stop_tbank_recovery():
 @router.get("/topup/packs")
 async def workspace_topup_packs() -> Dict[str, Any]:
     return {"ok": True, "packs": WORKSPACE_TOPUP_PACKS}
+
+
+class NanoBananaProPackPurchase(BaseModel):
+    return_url: Optional[str] = None
+
+
+@router.get("/image/nano-banana-pro-new/tariffs")
+async def workspace_nano_banana_pro_tariffs() -> Dict[str, Any]:
+    return {
+        "enabled": nano_banana_pro_billing.pricing_enabled(),
+        "pack_1k_images": tbank_payments.NBP_1K_PACK_IMAGES,
+        "pack_1k_kopecks": tbank_payments.NBP_1K_PACK_PRICE_KOPECKS,
+        "tokens_2k": 0.6, "tokens_4k": 2,
+    }
+
+
+@router.post("/topup/nano-banana-pro-1k/create")
+async def workspace_nano_banana_pro_pack_create(
+    payload: NanoBananaProPackPurchase, user: Dict[str, Any] = Depends(get_current_workspace_user)
+) -> Dict[str, Any]:
+    if not nano_banana_pro_billing.pricing_enabled():
+        raise HTTPException(status_code=404, detail="Пакет недоступен.")
+    account = ensure_workspace_account_from_claims(user)
+    uid = int(account.get("id") or user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
+    email = str(account.get("email") or "").strip().lower()
+    if uid <= 0 or not email:
+        raise HTTPException(status_code=400, detail="Для покупки пакета нужен аккаунт с email для чека.")
+    selected = select_checkout_account("tbank", uid, authenticated=True)
+    try:
+        payment_id, confirmation_url = await tbank_payments.create_payment(
+            payment_account=selected, authenticated_user=True, amount_rub=None, tokens=0,
+            user_id=uid, customer_email=email, return_url=payload.return_url,
+            description="Nano Banana Pro NEW 1K — 10 изображений", nbp_1k_pack=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Не удалось создать счёт за пакет 1K.") from exc
+    return {
+        "ok": True, "payment_id": payment_id, "confirmation_url": confirmation_url,
+        "images": tbank_payments.NBP_1K_PACK_IMAGES,
+        "amount_kopecks": tbank_payments.NBP_1K_PACK_PRICE_KOPECKS,
+    }
 
 
 @router.post("/topup/create")
@@ -6603,6 +6742,18 @@ async def workspace_video_run(
     form = await request.form()
 
     provider = str(form.get("provider") or "").strip().lower()
+    if provider == "magi2":
+        return await magi2_workspace.submit(form, uid)
+    if provider == "kling45" and not KLING45_WORKSPACE_GENERATION_ENABLED:
+        raise HTTPException(
+            status_code=503,
+            detail="Kling 4.5 Workspace preview is visible, but generation is disabled until the Workspace queue and billing settlement are verified. Tokens were not charged.",
+        )
+    if provider == "kling45":
+        if not _workspace_kling45_pilot_enabled(user.get("linked_telegram_user_id")):
+            raise HTTPException(403, "Kling 4.5 is available only to the closed pilot account.")
+        from kling45_workspace import submit_live_form
+        return await submit_live_form(form, uid, user.get("linked_telegram_user_id"))
     if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:
         raise HTTPException(
             status_code=503,
@@ -7550,6 +7701,7 @@ async def workspace_video_run(
                 enriched_elements.append(item)
             kling3_kie_elements = normalize_kling3_kie_elements(enriched_elements)
 
+        seedance_backend = await seedance_standard_toapis.choose_backend(provider, model)
         job = {
             "job_id": (
                 happywan_job_id if provider == "happywan"
@@ -7561,6 +7713,7 @@ async def workspace_video_run(
             "generation_id": generation_id,
             "user_id": uid,
             "provider": provider,
+            "seedance_backend": seedance_backend,
             "model": model,
             "mode": mode,
             "prompt": prompt,
@@ -7627,7 +7780,12 @@ async def workspace_video_run(
             target_queue = HAPPYWAN_QUEUE_NAME
         else:
             target_queue = WORKSPACE_MEDIA_QUEUE_NAME
-        if int(veo_relax_delay_sec or 0) > 0:
+        if provider == "seedance_kie" and seedance_backend == "toapis":
+            try:
+                await seedance_standard_toapis.enqueue(job, seedance_standard_toapis.WEB_QUEUE)
+            except seedance_standard_toapis.ToAPIsPending as exc:
+                raise HTTPException(503, "Статус очереди Seedance уточняется. Не отправляйте заявку повторно.") from exc
+        elif int(veo_relax_delay_sec or 0) > 0:
             await enqueue_job_delayed(job, delay_sec=int(veo_relax_delay_sec or 0), queue_name=target_queue)
         elif provider in {"seedance25", "wan3", "happywan"}:
             if provider == "wan3":
@@ -7778,7 +7936,7 @@ async def workspace_video_run(
                     seedance25_queue_pending = True
                 elif seedance25_enqueue_started:
                     try:
-                        enqueue_state = await get_nb3_redis(
+                        enqueue_state = await reliable_job_was_enqueued(
                             queue_name=SEEDANCE25_QUEUE_NAME, job_id=seedance25_job_id
                         )
                     except Exception:
@@ -8195,8 +8353,8 @@ async def workspace_video_job_status(
     }
 
 
-_WORKSPACE_TTS_ALLOWED_MODELS = {"eleven_multilingual_v2", "eleven_flash_v2_5", "eleven_turbo_v2_5"}
-_WORKSPACE_TTS_ALLOWED_FORMATS = {"mp3_44100_128", "mp3_44100_192"}
+_WORKSPACE_TTS_ALLOWED_MODELS = {"eleven_multilingual_v2", "eleven_turbo_v2_5"}
+_WORKSPACE_TTS_ALLOWED_FORMATS = {"mp3_44100_128"}
 _WORKSPACE_TTS_ALLOWED_LANGUAGE_CODES = {
     "auto", "ru", "en", "uk", "de", "fr", "es", "it", "pt", "pl", "tr", "ar", "hi", "zh", "ja", "ko"
 }
@@ -8223,8 +8381,6 @@ def _workspace_tts_voice_settings(payload: TTSGenerateIn) -> Optional[Dict[str, 
         settings["style"] = float(payload.style)
     if payload.speed is not None:
         settings["speed"] = float(payload.speed)
-    if payload.use_speaker_boost is not None:
-        settings["use_speaker_boost"] = bool(payload.use_speaker_boost)
     return settings or None
 
 
@@ -8554,6 +8710,7 @@ async def _workspace_run_nano_banana_pro_new_site(
     source_image_urls: Optional[list[str]] = None,
     resolution: str,
     aspect_ratio: Optional[str],
+    require_toapis: bool = False,
 ) -> tuple[bytes, str]:
     clean_prompt = str(prompt or "").strip()
     if not clean_prompt:
@@ -8585,6 +8742,7 @@ async def _workspace_run_nano_banana_pro_new_site(
         resolution=_workspace_nano_banana_pro_new_resolution(resolution),
         output_format="png",
         aspect_ratio=normalized_aspect,
+        require_toapis=require_toapis,
     )
 
 
@@ -9241,9 +9399,12 @@ async def workspace_tts_voices(user: Dict[str, Any] = Depends(get_current_worksp
 @router.post("/tts/run")
 async def workspace_tts_run(payload: TTSGenerateIn, user: Dict[str, Any] = Depends(get_current_workspace_user)) -> Dict[str, Any]:
     if payload.voice_id not in ALLOWED_VOICE_IDS:
-        raise HTTPException(status_code=400, detail="voice_id is not allowed")
+        raise HTTPException(status_code=400, detail=KIE_TTS_VOICE_UNAVAILABLE)
     if payload.model_id not in _WORKSPACE_TTS_ALLOWED_MODELS:
         raise HTTPException(status_code=400, detail="model_id is not allowed")
+    # Older Voice Studio builds always sent 192 kbps. Store the format KIE can return.
+    if payload.output_format == "mp3_44100_192":
+        payload = payload.model_copy(update={"output_format": "mp3_44100_128"})
     if payload.output_format not in _WORKSPACE_TTS_ALLOWED_FORMATS:
         raise HTTPException(status_code=400, detail="output_format is not allowed")
 
@@ -9271,6 +9432,7 @@ async def workspace_tts_run(payload: TTSGenerateIn, user: Dict[str, Any] = Depen
             {
                 "job_id": uuid4().hex,
                 "kind": "workspace_tts_run",
+                "free_tts_consumed": free_limit is not None,
                 "generation_id": generation_id,
                 "user_id": uid,
                 "payload": payload.model_dump(),
@@ -9592,7 +9754,7 @@ async def _workspace_nb3_run(form, uid: int) -> dict:
         if nb3_billing_client is None or supabase is None:
             raise NB3BillingUnconfirmed("Billing or storage unavailable")
         billing_uid = int(await asyncio.to_thread(resolve_nb3_billing_user, uid))
-        redis = await get_nb3_redis()
+        redis = await get_redis()
         # Stable, content-addressed paths using the existing storage interface.
         # An identical retry uploads identical bytes to the identical path.
         urls = []
@@ -9872,10 +10034,20 @@ async def workspace_image_run(
         cost = 0
     if provider == "midjourney" and _workspace_has_midjourney_included(uid, model, mj_speed_mode, resolution):
         cost = 0
-    if cost > 0 and bal < cost:
+    nbp_custom_price = (
+        provider == "nano_banana_pro_new" and resolution in {"1K", "2K"}
+        and nano_banana_pro_billing.pricing_enabled()
+    )
+    if not nbp_custom_price and cost > 0 and bal < cost:
         raise HTTPException(status_code=402, detail=f"Недостаточно токенов. Нужно: {cost} ток.")
+    quoted_cost = {"tokens_required": cost}
+    if nbp_custom_price:
+        quoted_cost = {"tokens_required": 0.6} if resolution == "2K" else {
+            "tokens_required": 0, "pack_images_required": 1,
+        }
 
     charged = False
+    nbp_billing_user_id = None
     reason = _workspace_image_charge_reason(provider, mode, action_type="generate", model=model)
     ref_id = uuid4().hex if cost > 0 and reason else ""
     generation_id = _insert_workspace_image_generation(
@@ -9907,7 +10079,16 @@ async def workspace_image_run(
     )
 
     try:
-        if cost > 0 and reason:
+        if nbp_custom_price:
+            ref_id = str(generation_id)
+            try:
+                nbp_billing_user_id = await asyncio.to_thread(
+                    nano_banana_pro_billing.reserve, uid, ref_id, resolution,
+                )
+            except nano_banana_pro_billing.InsufficientNanoBananaProBalance as exc:
+                detail = "Нужен пакет Nano Banana Pro 1K." if resolution == "1K" else "Недостаточно токенов. Нужно: 0,6 ток."
+                raise HTTPException(status_code=402, detail=detail) from exc
+        elif cost > 0 and reason:
             try:
                 add_tokens(uid, -cost, reason=reason, ref_id=ref_id, meta={"origin": "workspace_image", "provider": provider, "mode": mode})
             except TypeError:
@@ -9922,7 +10103,8 @@ async def workspace_image_run(
         source_image_url = source_image_urls[0] if source_image_urls else (_upload_workspace_input_image(uid, source_image, filename=getattr(source_upload, "filename", None), slot="workspace_image_source") if source_image else None)
         base_image_url = _upload_workspace_input_image(uid, base_image, filename=getattr(base_upload, "filename", None), slot="workspace_image_base") if base_image else None
 
-        await (enqueue_image26_job if provider == "gpt_image_26" else enqueue_job)(
+        image_enqueue = {"gpt_image_26": enqueue_image26_job, "nano_banana_pro_new": enqueue_nano_pro}.get(provider, enqueue_job)
+        await image_enqueue(
             {
                 "job_id": generation_id if provider == "gpt_image_26" else uuid4().hex,
                 "kind": "workspace_image_run",
@@ -9961,6 +10143,7 @@ async def workspace_image_run(
                 "mj_action": "generate" if provider == "midjourney" else None,
                 "charge_tokens": int(cost if charged else 0),
                 "charge_ref_id": ref_id,
+                "nbp_billing_user_id": nbp_billing_user_id,
                 "refund_reason": f"{reason}_refund" if reason else "workspace_image_refund",
                 "origin": "workspace_image",
             },
@@ -9981,15 +10164,18 @@ async def workspace_image_run(
             "provider": provider,
             "model": model,
             "mode": mode,
-            "tokens_required": cost,
+            **quoted_cost,
             "status": "queued",
             "status_text": "Изображение поставлено в очередь. Результат появится в рабочей зоне автоматически.",
             "balance_tokens": balance_tokens,
         }
-    except Image26EnqueueUnknown:
-        return {"ok": True, "generation_id": generation_id, "status": "processing", "status_text": "Проверяется постановка задачи в очередь", "tokens_required": cost}
+    except (Image26EnqueueUnknown, NanoProEnqueueUnknown):
+        return {"ok": True, "generation_id": generation_id, "status": "processing",
+                "status_text": "Проверяется постановка задачи в очередь", **quoted_cost}
     except HTTPException:
-        if charged:
+        if nbp_billing_user_id:
+            await asyncio.to_thread(nano_banana_pro_billing.refund, nbp_billing_user_id, ref_id, unclaimed_only=True)
+        elif charged:
             try:
                 try:
                     add_tokens(uid, cost, reason=f"{reason}_refund", ref_id=ref_id or uuid4().hex, meta={"origin": "workspace_image", "stage": "route_http_exception"})
@@ -10000,7 +10186,9 @@ async def workspace_image_run(
         _mark_workspace_image_generation_failed(generation_id, "Queueing failed", error_code="queue_error")
         raise
     except Exception as e:
-        if charged:
+        if nbp_billing_user_id:
+            await asyncio.to_thread(nano_banana_pro_billing.refund, nbp_billing_user_id, ref_id, unclaimed_only=True)
+        elif charged:
             try:
                 try:
                     add_tokens(uid, cost, reason=f"{reason}_refund", ref_id=ref_id or uuid4().hex, meta={"origin": "workspace_image", "error": str(e)})
@@ -10211,7 +10399,7 @@ async def workspace_image_action(
 
 async def workspace_tts_generate(payload: TTSGenerateIn, user: Dict[str, Any] = Depends(get_current_workspace_user)) -> Response:
     if payload.voice_id not in ALLOWED_VOICE_IDS:
-        raise HTTPException(status_code=400, detail="voice_id is not allowed")
+        raise HTTPException(status_code=400, detail=KIE_TTS_VOICE_UNAVAILABLE)
     if payload.model_id not in _WORKSPACE_TTS_ALLOWED_MODELS:
         raise HTTPException(status_code=400, detail="model_id is not allowed")
     if payload.output_format not in _WORKSPACE_TTS_ALLOWED_FORMATS:

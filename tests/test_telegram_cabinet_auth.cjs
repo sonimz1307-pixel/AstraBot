@@ -125,8 +125,17 @@ function makeContext(tg) {
   // existing Telegram deep link; sendData works only in reply-keyboard apps.
   for (const signed of [true, false]) {
     const { context, events } = makeContext({ initData: signed ? 'signed' : '', platform: 'android' });
-    context.state = { payoutBotUrl: 'https://t.me/ExampleBot?start=payout' };
+    context.state = {
+      payoutBotUrl: 'https://t.me/ExampleBot?start=payout',
+      partnerBalance: { mode: 'rub', available_balance_rub: 100 },
+    };
+    vm.runInNewContext(scriptFunction(account, 'cashEnabled', 'function renderAccount'), context);
     vm.runInNewContext(scriptFunction(account, 'startPartnerPayoutInBot', 'function buildTopupUrl'), context);
+    context.state.partnerBalance = { mode: 'tokens' };
+    context.startPartnerPayoutInBot();
+    assert.deepEqual(events.sent, []);
+    assert.deepEqual(events.links, []);
+    context.state.partnerBalance = { mode: 'rub', available_balance_rub: 100 };
     context.startPartnerPayoutInBot();
     if (signed) {
       assert.equal(events.sent.length, 0);

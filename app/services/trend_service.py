@@ -9,14 +9,23 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
+from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, TypeVar
 from uuid import UUID, uuid4
+
+from random import uniform
+from time import sleep
+from httpx import LocalProtocolError, ReadError, TransportError
 
 from db_supabase import supabase
 from billing_db import resolve_billing_user_id
+
+
+LOG = logging.getLogger(__name__)
 
 
 class TrendError(ValueError):
@@ -95,13 +104,53 @@ def config(*, required: bool = False) -> dict:
     return settings
 
 
+_ReadResult = TypeVar("_ReadResult")
+
+
+def public_read(operation: str, read: Callable[[], _ReadResult]) -> _ReadResult:
+    """Retry transient public reads with a longer budget for concurrent thumbnails."""
+    staggered = operation in {"catalog", "detail", "thumbnail"}
+    max_attempts = 4 if operation == "thumbnail" else 3
+    previous_read_error = False
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return read()
+        except Exception as exc:
+            cause = exc.__cause__ if isinstance(exc, TrendError) and exc.__cause__ else exc
+            read_error = isinstance(cause, ReadError)
+            read_error_retry = (staggered or operation == "media") and read_error
+            # A protocol error on the catalog retry can use the remaining read attempt.
+            catalog_protocol_retry = (
+                operation == "catalog" and previous_read_error and isinstance(cause, LocalProtocolError)
+            )
+            retry = (isinstance(cause, TransportError) and attempt == 1) or (
+                attempt < max_attempts and (read_error_retry or catalog_protocol_retry)
+            )
+            if not isinstance(exc, TrendError) or exc.status >= 500:
+                code = str(getattr(cause, "code", "") or "")
+                code = code if re.fullmatch(r"PGRST[0-9]{3}|[A-Z0-9]{5}", code) else "-"
+                LOG.warning(
+                    "Workshop public read failed operation=%s error_type=%s error_code=%s attempt=%d retry=%s",
+                    operation, type(cause).__name__, code, attempt, retry,
+                )
+            if not retry:
+                raise
+            previous_read_error = read_error
+            if staggered:
+                sleep(0.25 * attempt + uniform(0, 0.2))
+            else:
+                sleep(0.15 * attempt)
+    raise AssertionError("Public read retry exhausted")
+
+
 def public_config() -> dict:
     try:
-        settings = config()
+        settings = public_read("config", config)
     except Exception:
         return {"marketplace_enabled": False, "creation_enabled": False, "payouts_enabled": False}
     return {key: settings.get(key, False) for key in
-            ("marketplace_enabled", "creation_enabled", "payouts_enabled", "rewards_enabled")} | {
+            ("marketplace_enabled", "creation_enabled", "payouts_enabled", "rewards_enabled",
+             "author_token_rewards_enabled")} | {
                 "min_markup_tokens": settings.get("min_markup_tokens", 0),
                 "max_markup_tokens": settings.get("max_markup_tokens", 1000),
                 "allow_zero_markup": settings.get("allow_zero_markup", True),
@@ -195,6 +244,8 @@ def registry(*, creator: bool = False) -> list:
 
 
 def current_price(trend: dict, version: dict, *, buyer_id: int | None = None, is_test: bool = False, cache: dict | None = None) -> dict:
+    if version.get("model_key") == "seedance20_preview_only":
+        raise TrendError("Этот тренд доступен только для просмотра.", 403)
     from app.services.trend_registry import base_price
     cache = cache if cache is not None else {}
     if "settings" not in cache:
@@ -252,7 +303,18 @@ def public_trend(trend: dict, *, viewer_id: int | None = None, detailed: bool = 
     price = None
     available = bool(allowed.get("enabled"))
     try:
-        price = current_price(trend, version, buyer_id=viewer_id, cache=cache)["total_tokens"]
+        if model_key == "seedance20_preview_only":
+            available = False
+            recipe = version["recipe_json"]
+            settings = recipe.get("settings", {})
+            if (trend.get("slug") == "ya-lechu" and trend["type"] == "video"
+                    and trend.get("creator_markup_tokens") == 0
+                    and recipe.get("model_key") == model_key and recipe.get("mode") == "image_to_video"
+                    and settings == {"duration": 5, "resolution": "720p", "aspect_ratio": "9:16"}):
+                from seedance_kie import seedance_kie_tokens_for_duration
+                price = seedance_kie_tokens_for_duration("seedance-kie-720p", settings["duration"], input_video_duration_sec=0)
+        else:
+            price = current_price(trend, version, buyer_id=viewer_id, cache=cache)["total_tokens"]
         if int(trend.get("creator_markup_tokens") or 0) and not cache["settings"].get("rewards_enabled") and viewer_id != int(trend["creator_id"]):
             available = False
     except Exception:
@@ -265,6 +327,7 @@ def public_trend(trend: dict, *, viewer_id: int | None = None, detailed: bool = 
               ("id", "slug", "type", "title", "description", "category", "tags", "language", "published_at")}
     result.update({"preview_url": preview, "cover_url": cover, "image_url": cover or preview,
         "creator": creators[creator_id], "price_tokens": price,
+        "views_count": int(trend.get("views_count") or 0),
         "likes_count": int(trend.get("likes_count") or 0), "successful_runs": int(trend.get("successful_runs") or 0),
         "available": available, "url": "/trend/" + trend["slug"], "liked": False,
         "current_version_id": version["id"]})
@@ -323,9 +386,39 @@ def list_public(*, media_type: str = "", sort: str = "trending", q: str = "", ca
     return {"items": items, "next_cursor": safe_offset + len(items) if len(items) == safe_limit else None}
 
 
-def projection_cache(rows: list, *, creator: bool = False) -> dict:
+def favorite_cards(viewer_id: int, *, cursor: int, trend_ids: list[str]) -> dict:
+    settings = config(required=True)
+    if trend_ids:
+        rows = (db().table("trend_likes").select("trend_id,trends!inner(status)").eq("user_id", viewer_id)
+                .eq("trends.status", "published").is_("trends.deleted_at", "null")
+                .in_("trend_id", trend_ids).execute().data or [])
+        return {"liked_ids": [row["trend_id"] for row in rows]}
+
+    limit = 48
+    rows = (db().table("trends").select("*,trend_likes!inner(user_id)")
+            .eq("trend_likes.user_id", viewer_id).eq("status", "published").is_("deleted_at", "null")
+            .order("published_at", desc=True).order("id").range(cursor, cursor + limit).execute().data or [])
+    page = rows[:limit]
+    if not page:
+        return {"items": [], "next_cursor": None}
+    cache = projection_cache(page, settings=settings)
+    cache["likes"] = {(row["id"], viewer_id): True for row in page}
+    items = []
+    for row in page:
+        version_id = str(row.get("current_version_id") or "")
+        cache["versions"].setdefault(version_id, {})
+        try:
+            items.append(public_trend(row, viewer_id=viewer_id, cache=cache))
+        except TrendError as exc:
+            if exc.status != 404:
+                raise
+    return {"items": items, "next_cursor": cursor + limit if len(rows) > limit else None}
+
+
+def projection_cache(rows: list, *, creator: bool = False, settings: dict | None = None) -> dict:
     """Batch relations for creator/profile/admin lists within one HTTP request."""
-    cache = {"settings": config(), "versions": {}, "models": {}, "assets": {}, "creators": {}, "slots": {}, "fixed": {}}
+    cache = {"settings": config() if settings is None else settings,
+             "versions": {}, "models": {}, "assets": {}, "creators": {}, "slots": {}, "fixed": {}}
     def batch(table, field, values):
         values = list({str(v) for v in values if v is not None})
         return db().table(table).select("*").in_(field, values).execute().data or [] if values else []
@@ -491,12 +584,23 @@ def _encode(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode().rstrip("=")
 
 
-def create_quote(trend_id: str, user_id: int, *, is_test: bool = False) -> dict:
+def require_pilot_recipe(version: dict, pilot_version: str, pilot_model: str | None) -> None:
+    if version.get("id") != pilot_version:
+        raise TrendError("Эта версия тренда недоступна в пилоте Мастерской.", 403)
+    if version.get("model_key") != pilot_model or (version.get("recipe_json") or {}).get("model_key") != pilot_model:
+        raise TrendError("Эта модель недоступна в пилоте Мастерской.", 403)
+
+
+def create_quote(
+    trend_id: str, user_id: int, *, is_test: bool = False, pilot: tuple[str, str] | None = None,
+) -> dict:
     config(required=True)
     trend = get_trend(trend_id, owner_id=user_id if is_test else None)
     version = version_for(trend, creator=is_test)
     if not version:
         raise TrendError("Сначала сохраните рецепт.")
+    if pilot is not None:
+        require_pilot_recipe(version, *pilot)
     price = current_price(trend, version, buyer_id=user_id, is_test=is_test)
     body = {k: price[k] for k in ("base_tokens", "markup_tokens", "total_tokens")}
     body.update(trend_id=trend["id"], trend_version_id=version["id"], buyer_user_id=user_id,
@@ -530,12 +634,17 @@ def decode_quote(value: str, *, trend_id: str, user_id: int, is_test: bool) -> d
         raise TrendError("Расчёт цены недействителен. Обновите цену.", 409)
 
 
-def start_generation(trend_id: str, user_id: int, payload: dict, *, is_test: bool = False) -> dict:
+def start_generation(
+    trend_id: str, user_id: int, payload: dict, *, is_test: bool = False,
+    pilot_version: str | None = None, pilot_model: str | None = None,
+) -> dict:
     from app.services import trend_finance
     from app.services.trend_assets import get_owned_asset
     trend_id = entity_id(trend_id)
     idem = entity_id(payload.get("idempotency_key"))
     quote = decode_quote(str(payload.get("quote_id") or ""), trend_id=trend_id, user_id=user_id, is_test=is_test)
+    if pilot_version is not None and quote["trend_version_id"] != pilot_version:
+        raise TrendError("Эта версия тренда недоступна в пилоте Мастерской.", 403)
     inputs = payload.get("slot_assets")
     if not isinstance(inputs, dict) or len(inputs) > 16:
         raise TrendError("Проверьте загруженные материалы.")
@@ -558,6 +667,8 @@ def start_generation(trend_id: str, user_id: int, payload: dict, *, is_test: boo
     version = version_for(trend, creator=is_test)
     if version.get("id") != quote["trend_version_id"]:
         raise TrendError("Рецепт изменился. Обновите страницу.", 409)
+    if pilot_version is not None:
+        require_pilot_recipe(version, pilot_version, pilot_model)
     # Quotes have no wall-clock TTL. Revalidate all actual terms before debit,
     # including legacy signed quotes containing a numeric expires_at.
     price = current_price(trend, version, buyer_id=user_id, is_test=is_test)
@@ -648,7 +759,8 @@ def change_lifecycle(trend_id: str, user_id: int, action: str, *, expected_revis
 
 def validate_config(patch: dict) -> dict:
     patch = dict(patch)
-    bools = {"marketplace_enabled", "creation_enabled", "payouts_enabled", "rewards_enabled", "allow_zero_markup"}
+    bools = {"marketplace_enabled", "creation_enabled", "payouts_enabled", "rewards_enabled",
+             "author_token_rewards_enabled", "allow_zero_markup"}
     bounds = {"settlement_kopecks_per_markup_token": (0, 100000), "max_backed_settlement_kopecks_per_token": (0, 100000), "marketplace_fee_bps": (0, 10000),
               "min_markup_tokens": (0, 100000), "max_markup_tokens": (0, 100000),
               "min_payout_kopecks": (1, 100000000), "hold_seconds": (3600, 7776000)}
@@ -672,6 +784,8 @@ def validate_config(patch: dict) -> dict:
                 raise TrendError("Вес успешной генерации должен значительно превышать вес лайка.")
             patch[key] = value
     merged = config() | patch
+    if merged.get("author_token_rewards_enabled") and merged.get("rewards_enabled"):
+        raise TrendError("Выберите один способ начисления авторам — токены или денежный доход.")
     if merged["min_markup_tokens"] > merged["max_markup_tokens"]:
         raise TrendError("Минимальная наценка превышает максимальную.")
     return patch

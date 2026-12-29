@@ -3,22 +3,29 @@ import asyncio
 import json
 import base64
 import shutil
+import socket
 import subprocess
 import tempfile
+from contextlib import ExitStack, asynccontextmanager
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any, BinaryIO, Dict, Optional
 
 import httpx
+import seedance_standard_toapis
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from app.services.supabase_fallback import supabase_connection_fallback
 from app.services.workspace_storage_urls import workspace_storage_download_url, workspace_storage_public_url
-from queue_redis import dequeue_job
+from gen_queue_control import GenQueueControl, WorkerActivity
+from queue_redis import get_redis
 
 from nano_banana_pro import handle_nano_banana_pro
 from nano_banana_pro_new_kie import handle_nano_banana_pro_new
+from app.services import nano_banana_pro_billing
 from nano_banana_2_piapi import handle_nano_banana_2
 from billing_db import add_tokens, record_seedance_kie_task_id
-from seedance_kie import run_seedance_kie_image_to_video, run_seedance_kie_omni_reference, run_seedance_kie_text_to_video
+from seedance_kie import SeedanceKieTaskFailed, StagedReference, run_seedance_kie_image_to_video, run_seedance_kie_omni_reference, run_seedance_kie_text_to_video
 
 # --- Telegram ---
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")  # must be set in Render env
@@ -278,6 +285,7 @@ async def tg_send_photo_bytes(
     reply_markup: Optional[dict] = None,
     filename: Optional[str] = None,
     mime_type: Optional[str] = None,
+    allow_fallback: bool = True,
 ) -> Optional[int]:
     if not TG_API:
         print("TELEGRAM_BOT_TOKEN not set; cannot send photo")
@@ -311,6 +319,8 @@ async def tg_send_photo_bytes(
         payload = await _tg_post_multipart("sendPhoto", data=data, files=files, timeout=60.0)
         return int((payload.get("result") or {}).get("message_id") or 0) or None
     except Exception as e:
+        if not allow_fallback:
+            raise
         print(f"sendPhoto failed, fallback to sendDocument: {e}")
         return await tg_send_document_bytes(
             chat_id,
@@ -390,7 +400,7 @@ async def tg_send_document_bytes(
 
 async def tg_send_video_bytes(
     chat_id: int,
-    video_bytes: bytes,
+    video_bytes: bytes | BinaryIO,
     *,
     filename: str = "video.mp4",
     caption: Optional[str] = None,
@@ -466,6 +476,29 @@ async def tg_download_file_bytes(file_id: str) -> tuple[bytes, str]:
             ext = "jpg" if e == "jpeg" else e
             break
     return data, ext
+
+
+async def tg_download_file_to_stream(file_id: str, stream: BinaryIO) -> int:
+    """Download Telegram media without retaining the complete HTTP response."""
+    if not TG_FILE:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN not set")
+    file_path = await tg_get_file_path(file_id)
+    if not file_path:
+        raise RuntimeError("Telegram getFile returned no file_path")
+    size = 0
+    try:
+        async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
+            async with client.stream("GET", workspace_storage_download_url(f"{TG_FILE}/{file_path}")) as response:
+                response.raise_for_status()
+                async for chunk in response.aiter_bytes(chunk_size=256 * 1024):
+                    stream.write(chunk)
+                    size += len(chunk)
+        stream.seek(0)
+        return size
+    except BaseException:
+        stream.seek(0)
+        stream.truncate(0)
+        raise
 
 
 # --- PiAPI Seedance 2.0 (Text/Image -> Video) ---
@@ -665,6 +698,63 @@ async def _piapi_seedance_wait(task_id: str, *, timeout_s: int, poll_s: float) -
         await asyncio.sleep(poll_s)
 
 
+async def _seedance_progress_message(job, chat_id, toapis_job_id):
+    text = "⏳ Seedance: отправляю задачу…"
+    if not toapis_job_id:
+        return await tg_send_message(chat_id, text)
+    if job.get("seedance_progress_id"):
+        return int(job["seedance_progress_id"])
+    # Jobs queued before the API rollout have no message ID in their payload.
+    redis = await get_redis()
+    key = f"nabex:seedance-toapis:telegram:progress:{chat_id}:{toapis_job_id}"
+    if await redis.set(key, "sending", nx=True):
+        message_id = await tg_send_message(chat_id, text)
+        if message_id:
+            await redis.set(key, str(message_id))
+            return message_id
+    value = await redis.get(key)
+    if value and value.isdigit():
+        return int(value)
+    raise seedance_standard_toapis.ToAPIsPending("Legacy Telegram progress message needs reconciliation")
+
+
+async def _edit_seedance_video(chat_id, message_id, url):
+    # Every attempt targets the original acknowledgement, including binary fallback.
+    # An ambiguous response can therefore be retried without creating another post.
+    target = {"chat_id": chat_id, "message_id": message_id}
+    media = {"type": "video", "media": url, "caption": "🎬 Seedance 2.0 видео",
+             "supports_streaming": True}
+    endpoint = f"{TG_API}/editMessageMedia"
+
+    def confirmed(response):
+        result = response.json()
+        if response.status_code == 400 and "message is not modified" in str(result.get("description", "")).lower():
+            return True
+        msg = result.get("result") or {}
+        # Telegram can classify a silent MP4 as an animation.
+        animation = msg.get("animation") or {}
+        return bool(result.get("ok") and msg.get("message_id") == message_id and
+                    (msg.get("video") or animation.get("mime_type") == "video/mp4"))
+
+    async with httpx.AsyncClient(timeout=180) as client:
+        reply = await client.post(endpoint, json={**target, "media": media})
+        if confirmed(reply):
+            return
+        if reply.status_code not in (200, 400):
+            raise RuntimeError(f"Telegram media edit unconfirmed ({reply.status_code})")
+        with tempfile.TemporaryFile(mode="w+b") as video:
+            async with client.stream("GET", workspace_storage_download_url(url), follow_redirects=True) as source:
+                source.raise_for_status()
+                async for chunk in source.aiter_bytes(chunk_size=256 * 1024):
+                    video.write(chunk)
+            video.seek(0)
+            media["media"] = "attach://video"
+            reply = await client.post(endpoint, data={**target, "media": json.dumps(media)},
+                                      files={"video": ("seedance.mp4", video, "video/mp4")})
+            if not confirmed(reply):
+                raise RuntimeError(f"Telegram video upload edit unconfirmed ({reply.status_code})")
+
+
 async def tg_send_video_from_url(chat_id: int, video_url: str, caption: str = "") -> None:
     """Try sending via URL, fallback to direct upload if Telegram rejects the URL."""
     if not TG_API:
@@ -685,14 +775,21 @@ async def tg_send_video_from_url(chat_id: int, video_url: str, caption: str = ""
         if r.status_code < 300 and ok:
             return
 
-    # Fallback: download and upload bytes
+    # Keep large fallback videos out of the Python heap, including during upload.
     try:
-        vb = await http_get_bytes(video_url, timeout=180.0)
-        await tg_send_video_bytes(chat_id, vb, filename="seedance.mp4", caption=caption or None)
+        with tempfile.TemporaryFile(mode="w+b") as video:
+            async with httpx.AsyncClient(timeout=180.0, follow_redirects=True) as client:
+                async with client.stream("GET", workspace_storage_download_url(video_url)) as response:
+                    response.raise_for_status()
+                    async for chunk in response.aiter_bytes(chunk_size=256 * 1024):
+                        video.write(chunk)
+            video.seek(0)
+            await tg_send_video_bytes(chat_id, video, filename="seedance.mp4", caption=caption or None)
         return
     except Exception as e:
         # Last resort: send a plain link
-        await tg_send_message(chat_id, f"{caption}\n🎬 {video_url}\n(не удалось загрузить напрямую: {e})")
+        if not await tg_send_message(chat_id, f"{caption}\n🎬 {video_url}\n(не удалось загрузить напрямую)"):
+            raise RuntimeError("Telegram video and link delivery not confirmed") from e
 
 
 def _parse_progress_seq() -> list[int]:
@@ -710,7 +807,7 @@ def _parse_progress_seq() -> list[int]:
     return seq or [10, 25, 45, 65, 85, 95]
 
 
-async def handle_job(job: Dict[str, Any]) -> None:
+async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
     """
     Реальные типы job добавляем по одному. Сейчас делаем: type="photosession".
     Ожидаемые поля job:
@@ -1167,7 +1264,29 @@ async def handle_job(job: Dict[str, Any]) -> None:
         if not prompt:
             raise RuntimeError("nano_banana_pro_new job missing prompt")
 
-        msg_id = await tg_send_message(chat_id, "⏳ Nano Banana Pro - NEW: начинаю обработку…")
+        nbp_billing_user_id = job.get("nbp_billing_user_id")
+        nbp_request_id = str(job.get("job_id") or "")
+        if nbp_billing_user_id:
+            if resolution not in {"1K", "2K"}:
+                raise RuntimeError("Invalid Nano Banana Pro billing evidence")
+            try:
+                claimed = await asyncio.to_thread(
+                    nano_banana_pro_billing.claim, nbp_billing_user_id, nbp_request_id, resolution,
+                )
+            except nano_banana_pro_billing.NanoBananaProPackRevoked:
+                if await asyncio.to_thread(
+                    nano_banana_pro_billing.refund, nbp_billing_user_id, nbp_request_id, unclaimed_only=True,
+                ):
+                    await tg_send_message(chat_id, "За пакет 1K вернули оплату. Генерация отменена.")
+                return
+            if not claimed:
+                return
+        try:
+            msg_id = await tg_send_message(chat_id, "⏳ Nano Banana Pro - NEW: начинаю обработку…")
+        except Exception:
+            if nbp_billing_user_id:
+                await asyncio.to_thread(nano_banana_pro_billing.refund, nbp_billing_user_id, nbp_request_id)
+            raise
 
         stop = asyncio.Event()
 
@@ -1190,6 +1309,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
 
         prog_task = asyncio.create_task(_progress_loop_nano_new())
 
+        delivery_started = False
         try:
             out_bytes, ext = await handle_nano_banana_pro_new(
                 prompt,
@@ -1198,6 +1318,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
                 resolution=resolution,
                 output_format=output_format,
                 aspect_ratio=aspect_ratio,
+                require_toapis=bool(nbp_billing_user_id),
             )
 
             stop.set()
@@ -1218,15 +1339,21 @@ async def handle_job(job: Dict[str, Any]) -> None:
                 dl_label = "⬇️ Скачать оригинал 4К" if resolution == "4K" else "⬇️ Скачать оригинал 2К"
                 reply_markup = {"inline_keyboard": [[{"text": dl_label, "callback_data": f"dl2k:{token}"}]]}
 
-            await tg_send_photo_bytes(
+            delivery_started = True
+            message_id = await tg_send_photo_bytes(
                 chat_id,
                 out_bytes,
                 caption="🍌 Nano Banana Pro - NEW — готово",
                 reply_markup=reply_markup,
                 filename=f"nano_banana_pro_new.{ext or 'jpg'}",
                 mime_type=_image_mime_type(ext or 'jpg'),
+                allow_fallback=nano_pro_receipt is None,
             )
 
+            if nano_pro_receipt:
+                if not message_id:
+                    raise RuntimeError("Missing Telegram delivery receipt")
+                await nano_pro_receipt(message_id)
             if msg_id:
                 try:
                     await tg_edit_message_text(chat_id, msg_id, "✅ Nano Banana Pro - NEW: готово")
@@ -1235,6 +1362,8 @@ async def handle_job(job: Dict[str, Any]) -> None:
             return
 
         except Exception as e:
+            if delivery_started and nano_pro_receipt:
+                raise
             err = str(e)[:800]
             print("nano_banana_pro_new failed:", err)
 
@@ -1245,7 +1374,10 @@ async def handle_job(job: Dict[str, Any]) -> None:
                 pass
 
             try:
-                add_tokens(user_id, cost, reason="nano_banana_pro_new_refund")
+                if nbp_billing_user_id:
+                    await asyncio.to_thread(nano_banana_pro_billing.refund, nbp_billing_user_id, nbp_request_id)
+                else:
+                    add_tokens(user_id, cost, reason="nano_banana_pro_new_refund")
             except Exception:
                 pass
 
@@ -1415,19 +1547,26 @@ async def handle_job(job: Dict[str, Any]) -> None:
         charge_tokens = int(job.get("charge_tokens") or 0)
         charge_ref_id = str(job.get("charge_ref_id") or "").strip() if provider_kind == "seedance_kie" else ""
         task_id: Optional[str] = None
+        use_seedance_kie = provider_kind == "seedance_kie" or seedance_model == "seedance-kie-mini" or task_type == "seedance-2-mini"
+        toapis_job_id = str(job.get("job_id") or "") if job.get("seedance_backend") == "toapis" else ""
+        toapis_options = {"toapis_job_id": toapis_job_id} if toapis_job_id else {}
+        if toapis_job_id and await seedance_standard_toapis.delivery_complete(toapis_job_id):
+            return
 
         if not chat_id or not user_id:
             raise RuntimeError("seedance_video job missing chat_id/user_id")
         if not parent_task_id and not prompt:
             raise RuntimeError("seedance_video job missing prompt")
 
-        msg_id = await tg_send_message(chat_id, "⏳ Seedance: отправляю задачу…")
+        msg_id = await _seedance_progress_message(job, chat_id, toapis_job_id)
 
         stop = asyncio.Event()
 
         async def _progress_loop_seedance() -> None:
             if not msg_id:
                 return
+            if toapis_job_id and await seedance_standard_toapis.recorded_task(toapis_job_id):
+                return  # A replay may be looking at an already-delivered video.
             seq = _parse_progress_seq()
             i = 0
             while not stop.is_set():
@@ -1443,91 +1582,133 @@ async def handle_job(job: Dict[str, Any]) -> None:
                     continue
 
         prog_task = asyncio.create_task(_progress_loop_seedance())
+        recovery_key = None
+        recovery_lock = None
+        recovery_redis = None
+        recovery_heartbeat = None
 
         try:
-            use_seedance_kie = provider_kind == "seedance_kie" or seedance_model == "seedance-kie-mini" or task_type == "seedance-2-mini"
             if use_seedance_kie:
                 job_mode = str(job.get("mode") or "").strip().lower()
+                accepted_toapis_id = await seedance_standard_toapis.recorded_task(toapis_job_id) if toapis_job_id else None
                 video_file_ids = job.get("video_file_ids") or []
                 audio_file_ids = job.get("audio_file_ids") or []
 
-                reference_images: list[bytes] = []
-                reference_videos: list[bytes] = []
-                reference_audios: list[bytes] = []
+                with ExitStack() as staged:
+                    async def collect(ids, limit, *, audio=False):
+                        refs = []
+                        # Reuse downloads within one job and media type only.
+                        by_id = {}
+                        if not isinstance(ids, list):
+                            return refs
+                        for fid in ids[:limit]:
+                            if not isinstance(fid, str) or not fid.strip():
+                                continue
+                            fid = fid.strip()
+                            if fid in by_id:
+                                refs.append(by_id[fid])
+                                continue
+                            stream = staged.enter_context(tempfile.TemporaryFile(mode="w+b"))
+                            if not await tg_download_file_to_stream(fid, stream):
+                                continue
+                            if audio:
+                                raw = _normalize_seedance_kie_audio_ref(stream.read())
+                                stream.seek(0)
+                                stream.truncate(0)
+                                stream.write(raw)
+                                del raw
+                            stream.seek(0)
+                            by_id[fid] = StagedReference(stream)
+                            refs.append(by_id[fid])
+                        return refs
 
-                if isinstance(image_file_ids, list):
-                    for fid in image_file_ids[:7]:
-                        if not isinstance(fid, str) or not fid.strip():
-                            continue
-                        b, _ext = await tg_download_file_bytes(fid.strip())
-                        if b:
-                            reference_images.append(b)
-                if isinstance(video_file_ids, list):
-                    for fid in video_file_ids[:3]:
-                        if not isinstance(fid, str) or not fid.strip():
-                            continue
-                        b, _ext = await tg_download_file_bytes(fid.strip())
-                        if b:
-                            reference_videos.append(b)
-                if isinstance(audio_file_ids, list):
-                    for fid in audio_file_ids[:3]:
-                        if not isinstance(fid, str) or not fid.strip():
-                            continue
-                        b, _ext = await tg_download_file_bytes(fid.strip())
-                        if b:
-                            reference_audios.append(_normalize_seedance_kie_audio_ref(b))
+                    reference_images = [] if accepted_toapis_id else await collect(image_file_ids, 7)
+                    reference_videos = [] if accepted_toapis_id else await collect(video_file_ids, 3)
+                    reference_audios = [] if accepted_toapis_id else await collect(audio_file_ids, 3, audio=True)
 
-                if not seedance_model:
-                    if task_type == "seedance-2-mini":
-                        seedance_model = "seedance-kie-mini"
+                    if not seedance_model:
+                        if task_type == "seedance-2-mini":
+                            seedance_model = "seedance-kie-mini"
+                        else:
+                            seedance_model = "seedance-kie-480p" if task_type == "seedance-2-fast" else "seedance-kie-720p"
+
+                    async def _remember_seedance_kie_task_id(created_task_id: str) -> None:
+                        nonlocal task_id, recovery_key, recovery_lock, recovery_redis, recovery_heartbeat
+                        task_id_text = str(created_task_id or "").strip()
+                        if task_id_text:
+                            task_id = task_id_text
+                            if toapis_job_id:
+                                if charge_ref_id and charge_tokens > 0:
+                                    linked = await asyncio.to_thread(record_seedance_kie_task_id, charge_ref_id, task_id)
+                                    if not linked:
+                                        raise seedance_standard_toapis.ToAPIsPending("ToAPIs task ledger link is pending")
+                                staged.close()
+                                return
+                            recovery_redis = await get_redis(queue_name=GEN_QUEUE_NAME)
+                            key = f"{_seedance_recovery_prefix()}{task_id}"
+                            lock = recovery_redis.lock(
+                                _seedance_delivery_lock_key(task_id),
+                                timeout=180,
+                                thread_local=False,
+                            )
+                            if not await lock.acquire(blocking=False):
+                                raise RuntimeError("Seedance KIE task already has a delivery owner")
+                            recovery_key, recovery_lock = key, lock
+                            recovery_heartbeat = asyncio.create_task(_renew_seedance_delivery_lock(lock))
+                            await recovery_redis.set(key, json.dumps({
+                                "task_id": task_id,
+                                "chat_id": chat_id,
+                                "charge_ref_id": charge_ref_id,
+                            }))
+                            if charge_ref_id and charge_tokens > 0:
+                                linked = await asyncio.to_thread(record_seedance_kie_task_id, charge_ref_id, task_id)
+                                if not linked:
+                                    raise RuntimeError("Seedance KIE could not link the task to its original debit")
+
+                        staged.close()  # Uploads finished before provider polling.
+
+                    if accepted_toapis_id:
+                        await _remember_seedance_kie_task_id(accepted_toapis_id)
+                        generation = seedance_standard_toapis.resume(accepted_toapis_id, model=seedance_model)
+                    elif job_mode == "omni_reference" or reference_videos or reference_audios:
+                        generation = run_seedance_kie_omni_reference(
+                            user_id=int(user_id),
+                            model=seedance_model,
+                            prompt=prompt,
+                            duration=duration,
+                            aspect_ratio=aspect_ratio,
+                            on_task_id=_remember_seedance_kie_task_id,
+                            reference_images=reference_images,
+                            reference_videos=reference_videos,
+                            reference_audios=reference_audios,
+                            **toapis_options,
+                        )
+                    elif reference_images:
+                        # Image→Video: first image = first_frame_url, second image = last_frame_url.
+                        generation = run_seedance_kie_image_to_video(
+                            user_id=int(user_id),
+                            model=seedance_model,
+                            prompt=prompt,
+                            duration=duration,
+                            aspect_ratio=aspect_ratio,
+                            on_task_id=_remember_seedance_kie_task_id,
+                            start_frame=reference_images[0],
+                            last_frame=reference_images[1] if len(reference_images) > 1 else None,
+                            reference_images=None,
+                            reference_audios=None,
+                            **toapis_options,
+                        )
                     else:
-                        seedance_model = "seedance-kie-480p" if task_type == "seedance-2-fast" else "seedance-kie-720p"
+                        generation = run_seedance_kie_text_to_video(
+                            model=seedance_model,
+                            prompt=prompt,
+                            duration=duration,
+                            aspect_ratio=aspect_ratio,
+                            on_task_id=_remember_seedance_kie_task_id,
+                            **toapis_options,
+                        )
 
-                async def _remember_seedance_kie_task_id(created_task_id: str) -> None:
-                    nonlocal task_id
-                    task_id_text = str(created_task_id or "").strip()
-                    if task_id_text:
-                        task_id = task_id_text
-                        if charge_ref_id and charge_tokens > 0:
-                            linked = await asyncio.to_thread(record_seedance_kie_task_id, charge_ref_id, task_id)
-                            if not linked:
-                                raise RuntimeError("Seedance KIE could not link the task to its original debit")
-
-                if job_mode == "omni_reference" or reference_videos or reference_audios:
-                    url = await run_seedance_kie_omni_reference(
-                        user_id=int(user_id),
-                        model=seedance_model,
-                        prompt=prompt,
-                        duration=duration,
-                        aspect_ratio=aspect_ratio,
-                        on_task_id=_remember_seedance_kie_task_id,
-                        reference_images=reference_images,
-                        reference_videos=reference_videos,
-                        reference_audios=reference_audios,
-                    )
-                elif reference_images:
-                    # Image→Video: first image = first_frame_url, second image = last_frame_url.
-                    url = await run_seedance_kie_image_to_video(
-                        user_id=int(user_id),
-                        model=seedance_model,
-                        prompt=prompt,
-                        duration=duration,
-                        aspect_ratio=aspect_ratio,
-                        on_task_id=_remember_seedance_kie_task_id,
-                        start_frame=reference_images[0],
-                        last_frame=reference_images[1] if len(reference_images) > 1 else None,
-                        reference_images=None,
-                        reference_audios=None,
-                    )
-                else:
-                    url = await run_seedance_kie_text_to_video(
-                        model=seedance_model,
-                        prompt=prompt,
-                        duration=duration,
-                        aspect_ratio=aspect_ratio,
-                        on_task_id=_remember_seedance_kie_task_id,
-                    )
-
+                    url = await generation
                 url = workspace_storage_public_url(url)
                 stop.set()
                 try:
@@ -1535,16 +1716,25 @@ async def handle_job(job: Dict[str, Any]) -> None:
                 except Exception:
                     pass
 
-                if msg_id:
+                if msg_id and not toapis_job_id:
                     try:
                         await tg_edit_message_text(chat_id, msg_id, "✅ Seedance 2.0: готово. Отправляю видео…")
                     except Exception:
                         pass
 
+                if recovery_lock is not None and not await recovery_lock.owned():
+                    return  # The recovery sweep now owns delivery.
+                if toapis_job_id:
+                    await _edit_seedance_video(chat_id, msg_id, url)
+                    await seedance_standard_toapis.delivery_complete(toapis_job_id, mark=True)
+                    return
                 try:
                     await tg_send_video_from_url(chat_id, url, caption="🎬 Seedance 2.0 видео")
                 except Exception:
-                    await tg_send_message(chat_id, f"✅ Seedance 2.0 готово!\n🎬 {url}")
+                    if not await tg_send_message(chat_id, f"✅ Seedance 2.0 готово!\n🎬 {url}"):
+                        raise RuntimeError("Telegram link delivery not confirmed")
+                if recovery_key:
+                    await recovery_redis.delete(recovery_key)
                 return
 
             # Preview / legacy path
@@ -1630,6 +1820,27 @@ async def handle_job(job: Dict[str, Any]) -> None:
 
             recovered = False
             recovery_error = None
+            if toapis_job_id and isinstance(e, seedance_standard_toapis.ToAPIsPending):
+                raise
+            if toapis_job_id and task_id and not isinstance(e, seedance_standard_toapis.ToAPIsFailed):
+                raise seedance_standard_toapis.ToAPIsPending("ToAPIs delivery still needs confirmation") from e
+            if recovery_lock is not None and not await recovery_lock.owned():
+                return
+            if use_seedance_kie and not toapis_job_id and task_id and not isinstance(e, SeedanceKieTaskFailed):
+                try:
+                    from seedance_kie import resume_seedance_kie_task
+                    recovered_url = await resume_seedance_kie_task(task_id)
+                    recovered_url = workspace_storage_public_url(recovered_url)
+                    try:
+                        await tg_send_video_from_url(chat_id, recovered_url)
+                    except Exception:
+                        if not await tg_send_message(chat_id, recovered_url):
+                            raise RuntimeError("Recovered video delivery not confirmed")
+                    recovered = True
+                except Exception as recovery_exc:
+                    recovery_error = recovery_exc
+                    print(f"Seedance KIE recovery failed: {recovery_exc}")
+
             if (not use_seedance_kie) and task_id:
                 print(f"Seedance: exception after task creation, trying recovery task_id={task_id}: {e}")
                 for _ in range(max(0, SEEDANCE_RECOVERY_CHECKS)):
@@ -1667,6 +1878,8 @@ async def handle_job(job: Dict[str, Any]) -> None:
                     await asyncio.sleep(max(1.0, SEEDANCE_RECOVERY_DELAY_SEC))
 
             if recovered:
+                if recovery_key:
+                    await recovery_redis.delete(recovery_key)
                 return
 
             final_error = str(e)
@@ -1674,6 +1887,15 @@ async def handle_job(job: Dict[str, Any]) -> None:
                 final_error += f"\nTask ID: {task_id}"
             if recovery_error:
                 final_error += f"\nRecovery check: {recovery_error}"
+
+            if use_seedance_kie and not toapis_job_id and task_id and not isinstance(e, SeedanceKieTaskFailed) and not isinstance(recovery_error, SeedanceKieTaskFailed):
+                # A known provider task may still succeed; do not refund an ambiguous outcome.
+                print(f"Seedance KIE unresolved task_id={task_id}; manual reconciliation required")
+                try:
+                    await tg_send_message(chat_id, f"Seedance: результат требует проверки. Обратитесь в поддержку. Task ID: {task_id}")
+                except Exception:
+                    pass
+                return
 
             if charge_tokens > 0:
                 try:
@@ -1695,6 +1917,15 @@ async def handle_job(job: Dict[str, Any]) -> None:
             except Exception:
                 pass
             return
+        finally:
+            if recovery_heartbeat is not None:
+                recovery_heartbeat.cancel()
+                await asyncio.gather(recovery_heartbeat, return_exceptions=True)
+            if recovery_lock is not None:
+                try:
+                    await recovery_lock.release()
+                except Exception as exc:
+                    print(f"Seedance KIE delivery lock release failed: {type(exc).__name__}")
 
     # --- Default / unknown type ---
     else:
@@ -1704,20 +1935,192 @@ async def handle_job(job: Dict[str, Any]) -> None:
 
 
 
-async def worker_loop() -> None:
-    sem = asyncio.Semaphore(MAX_CONCURRENCY)
+def _seedance_recovery_prefix() -> str:
+    return f"nabex:{GEN_QUEUE_NAME}:seedance-kie-delivery:"
+
+
+def _seedance_delivery_lock_key(task_id: str) -> str:
+    return f"nabex:{GEN_QUEUE_NAME}:seedance-kie-delivery-lock:{task_id}"
+
+
+async def _renew_seedance_delivery_lock(lock) -> None:
+    while True:
+        await asyncio.sleep(45)
+        await lock.extend(180, replace_ttl=True)
+
+
+async def recover_seedance_deliveries() -> None:
+    from seedance_kie import SeedanceKieTaskFailed, resume_seedance_kie_task
+
+    redis = await get_redis(queue_name=GEN_QUEUE_NAME)
+    async for key in redis.scan_iter(match=f"{_seedance_recovery_prefix()}*"):
+        task_id = key.removeprefix(_seedance_recovery_prefix())
+        lock = redis.lock(_seedance_delivery_lock_key(task_id), timeout=180)
+        if not await lock.acquire(blocking=False):
+            continue
+        try:
+            raw = await redis.get(key)
+            if not raw:
+                continue
+            pending = json.loads(raw)
+            url = await asyncio.wait_for(resume_seedance_kie_task(pending["task_id"]), timeout=60)
+            url = workspace_storage_public_url(url)
+            try:
+                await asyncio.wait_for(tg_send_video_from_url(pending["chat_id"], url), timeout=60)
+            except Exception:
+                if not await asyncio.wait_for(tg_send_message(pending["chat_id"], url), timeout=30):
+                    continue
+            await redis.delete(key)
+        except SeedanceKieTaskFailed:
+            # Retain the record for billing reconciliation and stop automatic video retries.
+            await redis.rename(key, f"nabex:{GEN_QUEUE_NAME}:seedance-kie-failed:{pending['task_id']}")
+        except Exception as exc:
+            print(f"Seedance KIE pending delivery: {type(exc).__name__}")
+        finally:
+            await lock.release()
+
+
+async def _seedance_recovery_loop(control: GenQueueControl, activity: WorkerActivity) -> None:
+    while True:
+        activity.recovery_active = True
+        try:
+            if not await control.recovery_paused():
+                await recover_seedance_deliveries()
+        except Exception as exc:
+            print(f"Seedance KIE recovery sweep failed: {type(exc).__name__}")
+        finally:
+            activity.recovery_active = False
+        await asyncio.sleep(30)
+
+
+async def _publish_activity(control: GenQueueControl, worker_id: str, activity: WorkerActivity) -> None:
+    while True:
+        try:
+            await control.publish(worker_id, activity)
+        except (RedisConnectionError, RedisTimeoutError) as exc:
+            print(f"Gen worker activity update failed: {type(exc).__name__}", flush=True)
+        await asyncio.sleep(2)
+
+
+async def run_generation_worker() -> None:
+    control = GenQueueControl(await get_redis(queue_name=GEN_QUEUE_NAME), GEN_QUEUE_NAME)
+    activity = WorkerActivity()
+    worker_id = f"{socket.gethostname()}-{uuid.uuid4().hex[:12]}"
+    recovery = asyncio.create_task(_seedance_recovery_loop(control, activity))
+    reporter = asyncio.create_task(_publish_activity(control, worker_id, activity))
+    capacity = asyncio.Semaphore(MAX_CONCURRENCY)
+
+    @asynccontextmanager
+    async def admit_toapis_job():
+        async with capacity:
+            # Count the claim itself so a pause cannot acknowledge a drain
+            # while a pre-pause Redis read is still able to return a job.
+            activity.active_jobs += 1
+            try:
+                yield not await control.recovery_paused()
+            finally:
+                activity.active_jobs -= 1
+
+    toapis = asyncio.create_task(
+        seedance_standard_toapis.consume(
+            (seedance_standard_toapis.WEB_QUEUE, seedance_standard_toapis.TELEGRAM_QUEUE),
+            _handle_toapis_job,
+            admission=admit_toapis_job,
+        )
+    ) if (os.getenv("TOAPIS_SEEDANCE_KEY") or os.getenv("TOAPIS_SEEDANCE_FAST_KEY")) else None
+    try:
+        await worker_loop(control, activity, capacity=capacity)
+    finally:
+        recovery.cancel()
+        reporter.cancel()
+        if toapis:
+            toapis.cancel()
+        await asyncio.gather(recovery, reporter, *([toapis] if toapis else []), return_exceptions=True)
+
+
+async def _handle_toapis_job(job: Dict[str, Any], queue_name: str) -> None:
+    if queue_name == seedance_standard_toapis.WEB_QUEUE and job.get("kind") == "workspace_magi2_video_run":
+        from magi2_workspace import process
+        await process(job)
+        if job.get("telegram_chat_id") is not None:
+            await _deliver_magi2_telegram(job)
+        return
+    if queue_name == seedance_standard_toapis.WEB_QUEUE:
+        from app.services.workspace_worker_jobs import process_workspace_video_job
+
+        await process_workspace_video_job(job)
+    else:
+        await handle_job(job)
+
+
+async def _deliver_magi2_telegram(job: Dict[str, Any]) -> None:
+    from pathlib import Path
+    from app.routers import web_workspace_api as workspace
+    from billing_db import get_balance
+
+    chat_id = int(job["telegram_chat_id"])
+    if chat_id <= 0 or chat_id != int(job["user_id"]):
+        raise ValueError("MAGI-2 Telegram destination does not match the job owner")
+    generation_id = job["generation_id"]
+    if await seedance_standard_toapis.delivery_complete(generation_id):
+        return
+    row = workspace.get_workspace_generation_row(chat_id, generation_id)
+    if row and row["status"] == "completed" and row.get("storage_path"):
+        url = workspace._build_workspace_video_access_urls(
+            storage_path=row["storage_path"], fallback_url=None, expires_in=86400,
+        )["video_url"]
+        size = int(row.get("file_size_bytes") or 0)
+        if 0 < size < 50_000_000:
+            path, downloaded_bytes, _ = await workspace._download_video_to_tempfile(url)
+            try:
+                if downloaded_bytes >= 50_000_000:
+                    if not await tg_send_message(chat_id, f"🎬 MAGI‑2 готово. Скачать MP4: {url}"):
+                        raise RuntimeError("Telegram did not confirm the MAGI-2 link")
+                else:
+                    with Path(path).open("rb") as content:
+                        await tg_send_video_bytes(chat_id, content, filename="magi2.mp4", caption="🎬 MAGI‑2 готово")
+            finally:
+                Path(path).unlink(missing_ok=True)
+        elif not await tg_send_message(chat_id, f"🎬 MAGI‑2 готово. Скачать MP4: {url}"):
+            raise RuntimeError("Telegram did not confirm the MAGI-2 link")
+    elif row and row["status"] == "failed":
+        balance = await asyncio.to_thread(get_balance, chat_id)
+        message = row.get("error_message") or "MAGI‑2 завершился с ошибкой."
+        if not await tg_send_message(chat_id, f"{message}\nБаланс NABEX: {balance} ток."):
+            raise RuntimeError("Telegram did not confirm the MAGI-2 error message")
+    else:
+        raise seedance_standard_toapis.ToAPIsPending("MAGI-2 result is not ready for Telegram")
+    await seedance_standard_toapis.delivery_complete(generation_id, mark=True)
+
+
+async def worker_loop(control: GenQueueControl, activity: WorkerActivity, *, capacity=None) -> None:
+    # Reserve capacity before removing a job from Redis. This bounds both
+    # running jobs and tasks waiting to start, preventing unbounded prefetch.
+    sem = capacity if capacity is not None else asyncio.Semaphore(MAX_CONCURRENCY)
 
     async def _run_one(job: Dict[str, Any]) -> None:
-        async with sem:
-            try:
-                await handle_job(job)
-            except Exception as e:
-                print("Job failed:", e)
+        try:
+            await handle_job(job)
+        except Exception as e:
+            print("Job failed:", e)
+        finally:
+            activity.active_jobs -= 1
+            sem.release()
 
     while True:
-        job = await dequeue_job(queue_name=GEN_QUEUE_NAME, timeout_sec=10)
-        if not job:
+        await sem.acquire()
+        try:
+            activity.pause_id, job = await control.pop()
+        except (RedisConnectionError, RedisTimeoutError) as exc:
+            sem.release()
+            print(f"Gen worker queue check failed: {type(exc).__name__}", flush=True)
+            await asyncio.sleep(2)
             continue
+        if not job:
+            sem.release()
+            await asyncio.sleep(1)
+            continue
+        activity.active_jobs += 1
         asyncio.create_task(_run_one(job))
 
 
@@ -1726,7 +2129,7 @@ def main() -> None:
     with supabase_connection_fallback(
         SUPABASE_URL, os.getenv("GEN_SUPABASE_FALLBACK_URL", ""), worker="gen",
     ):
-        asyncio.run(worker_loop())
+        asyncio.run(run_generation_worker())
 
 
 if __name__ == "__main__":

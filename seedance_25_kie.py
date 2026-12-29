@@ -528,8 +528,35 @@ async def wait_seedance25_task(task_id: str) -> str:
             await asyncio.sleep(max(1.0, SEEDANCE25_POLL_SECONDS))
 
 
-async def _run_task(*, input_payload: Dict[str, Any], on_task_id: Optional[Callable[[str], Any]] = None, resume_task_id: str = "") -> str:
+async def wait_seedance25_toapis_task(task_id: str, model: str) -> str:
+    import seedance_standard_toapis as adapter
+
+    try:
+        return await adapter.resume(task_id, model=normalize_seedance25_model(model))
+    except adapter.ToAPIsFailed as exc:
+        raise Seedance25TaskFailedError(str(exc)) from exc
+    except Exception as exc:
+        raise Seedance25TaskPendingError(str(exc)) from exc
+
+
+async def _run_task(*, input_payload: Dict[str, Any], on_task_id: Optional[Callable[[str], Any]] = None, resume_task_id: str = "", toapis_job_id: str = "") -> str:
     task_id = str(resume_task_id or "").strip()
+    if toapis_job_id:
+        import seedance_standard_toapis as adapter
+        model = normalize_seedance25_model(input_payload["resolution"])
+        if task_id:
+            return await wait_seedance25_toapis_task(task_id, model)
+
+        async def persist(task):
+            await _notify_task_id(on_task_id, task)
+
+        try:
+            return await adapter.run(input_payload, job_id=toapis_job_id, on_task_id=persist, model=model)
+        except adapter.ToAPIsFailed as exc:
+            raise Seedance25TaskFailedError(str(exc)) from exc
+        except Exception as exc:
+            # After reserving a job the submission outcome may be unknown.
+            raise Seedance25TaskPendingError(str(exc)) from exc
     if not task_id:
         body: Dict[str, Any] = {"model": SEEDANCE25_MODEL_ID, "input": input_payload}
         if SEEDANCE25_CALLBACK_URL:
@@ -557,13 +584,13 @@ def _base_payload(*, prompt: Any, model: Any, duration: Any, aspect_ratio: Any) 
     }
 
 
-async def run_seedance25_text_to_video(*, model: Any = None, resolution: Any = None, prompt: str, duration: Any, aspect_ratio: Any = "adaptive", on_task_id: Optional[Callable[[str], Any]] = None, resume_task_id: str = "") -> str:
+async def run_seedance25_text_to_video(*, model: Any = None, resolution: Any = None, prompt: str, duration: Any, aspect_ratio: Any = "adaptive", on_task_id: Optional[Callable[[str], Any]] = None, resume_task_id: str = "", toapis_job_id: str = "") -> str:
     if normalize_seedance25_duration(duration) == -1:
         raise Seedance25KieError("Video Editing доступен в Omni Reference с одним исходным видео.")
     selected = model if model is not None else resolution
     normalized_model = normalize_seedance25_model(selected or "seedance25-720p")
     payload = _base_payload(prompt=prompt, model=normalized_model, duration=duration, aspect_ratio=aspect_ratio)
-    return await _run_task(input_payload=payload, on_task_id=on_task_id, resume_task_id=resume_task_id)
+    return await _run_task(input_payload=payload, on_task_id=on_task_id, resume_task_id=resume_task_id, **({"toapis_job_id": toapis_job_id} if toapis_job_id else {}))
 
 
 async def run_seedance25_omni_reference(
@@ -579,6 +606,7 @@ async def run_seedance25_omni_reference(
     reference_audios: Sequence[bytes] | None = None,
     on_task_id: Optional[Callable[[str], Any]] = None,
     resume_task_id: str = "",
+    toapis_job_id: str = "",
 ) -> str:
     selected = model if model is not None else resolution
     normalized_model = normalize_seedance25_model(selected or "seedance25-720p")
@@ -611,7 +639,7 @@ async def run_seedance25_omni_reference(
         payload["reference_video_urls"] = video_urls
     if audio_urls:
         payload["reference_audio_urls"] = audio_urls
-    return await _run_task(input_payload=payload, on_task_id=on_task_id, resume_task_id=resume_task_id)
+    return await _run_task(input_payload=payload, on_task_id=on_task_id, resume_task_id=resume_task_id, **({"toapis_job_id": toapis_job_id} if toapis_job_id else {}))
 
 async def run_seedance25_omni_reference_urls(
     *,
@@ -626,6 +654,7 @@ async def run_seedance25_omni_reference_urls(
     reference_audio_urls: Sequence[str] | None = None,
     on_task_id: Optional[Callable[[str], Any]] = None,
     resume_task_id: str = "",
+    toapis_job_id: str = "",
 ) -> str:
     """Run Omni Reference from already-uploaded public/signed URLs.
 
@@ -653,7 +682,7 @@ async def run_seedance25_omni_reference_urls(
         payload["reference_video_urls"] = video_urls
     if audio_urls:
         payload["reference_audio_urls"] = audio_urls
-    return await _run_task(input_payload=payload, on_task_id=on_task_id, resume_task_id=resume_task_id)
+    return await _run_task(input_payload=payload, on_task_id=on_task_id, resume_task_id=resume_task_id, **({"toapis_job_id": toapis_job_id} if toapis_job_id else {}))
 
 
 # Backward-compatible helpers used by the Telegram/workspace integration.
