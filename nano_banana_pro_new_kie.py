@@ -24,6 +24,21 @@ _ALLOWED_OUTPUT_FORMATS = {"png", "jpg", "jpeg"}
 _POLLING_STATES = {"waiting", "queuing", "generating", "processing", "pending", "submitted"}
 
 
+def _toapis_requested() -> bool:
+    return os.getenv("NANO_BANANA_PRO_NEW_PROVIDER", "kie").strip().lower() == "toapis"
+
+
+def _toapis_key() -> str:
+    return os.getenv("TOAPIS_NANO_BANANA_PRO_KEY", "").strip()
+
+
+if _toapis_requested():
+    if _toapis_key():
+        print("[nano-banana-pro] provider=toapis key=present", flush=True)
+    else:
+        print("[nano-banana-pro] provider=kie toapis_key=missing", flush=True)
+
+
 class NanoBananaProNewError(RuntimeError):
     pass
 
@@ -267,11 +282,10 @@ async def handle_nano_banana_pro_new(
 
     # Telegram download URLs contain the bot token. Keep these edits on their
     # existing route until references can be staged at a provider-safe URL.
-    use_toapis = os.getenv("NANO_BANANA_PRO_NEW_PROVIDER", "kie").strip().lower() == "toapis"
-    if use_toapis and not (telegram_file_id or telegram_file_ids) and normalized_output_format == "png":
+    key = _toapis_key() if _toapis_requested() else ""
+    if key and not (telegram_file_id or telegram_file_ids) and normalized_output_format == "png":
         from nano_banana_pro_toapis import submit, read_result
 
-        key = os.getenv("TOAPIS_NANO_BANANA_PRO_KEY", "").strip()
         async with httpx.AsyncClient(timeout=60.0) as client:
             task_id = await submit(client, key, clean_prompt, normalized_resolution,
                                    normalized_aspect, tuple(source_urls))
@@ -283,6 +297,7 @@ async def handle_nano_banana_pro_new(
                     ext = _detect_ext(image, fallback="")
                     if not ext:
                         raise NanoBananaProNewError("ToAPIs returned an invalid image")
+                    print(f"[nano-banana-pro] provider=toapis result=received resolution={normalized_resolution}", flush=True)
                     return image, ext
                 await asyncio.sleep(3)
             raise NanoBananaProNewError("ToAPIs Nano Banana Pro timeout")

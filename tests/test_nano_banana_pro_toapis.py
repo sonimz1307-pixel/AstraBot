@@ -28,3 +28,22 @@ class NanoBananaProRouteTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(client.post.await_args.kwargs["json"]["metadata"]["resolution"], size)
                 client.post.assert_awaited_once()
                 client.get.assert_awaited_once()
+
+    async def test_missing_toapis_key_keeps_kie(self):
+        png = b"\x89PNG\r\n\x1a\n" + bytes(16)
+        with (
+            patch.dict(os.environ, {
+                "NANO_BANANA_PRO_NEW_PROVIDER": "toapis",
+                "TOAPIS_NANO_BANANA_PRO_KEY": "",
+            }),
+            patch.object(httpx, "AsyncClient"),
+            patch.object(handler, "_kie_request_json", new=AsyncMock(
+                return_value={"data": {"taskId": "kie-task"}}
+            )) as kie_request,
+            patch.object(handler, "_poll_task", new=AsyncMock(return_value="https://example.invalid/result.png")),
+            patch.object(handler, "_download_bytes", new=AsyncMock(return_value=png)),
+            patch("nano_banana_pro_toapis.submit", new=AsyncMock()) as toapis_submit,
+        ):
+            self.assertEqual(await handler.handle_nano_banana_pro_new("robot"), (png, "png"))
+        kie_request.assert_awaited_once()
+        toapis_submit.assert_not_awaited()
