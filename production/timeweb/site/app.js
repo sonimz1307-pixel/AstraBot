@@ -2416,7 +2416,8 @@ function syncImageSelection() {
   if (!modeIds.includes(state.image.mode)) state.image.mode = modeIds[0];
 
   if (state.image.provider === 'nano_banana_2' || state.image.provider === 'nano_banana_pro_new') {
-    if (!['2K', '4K'].includes(String(state.image.resolution || '2K'))) state.image.resolution = '2K';
+    const resolution = String(state.image.resolution || '2K');
+    if (!kieNanoBananaResolutionOptions().some(([option]) => option === resolution)) state.image.resolution = '2K';
     const allowedAspect = state.image.mode === 'image_to_image'
       ? ['match_input_image', '16:9', '9:16', '1:1', '4:5']
       : ['16:9', '9:16', '1:1', '4:5'];
@@ -2708,14 +2709,25 @@ async function loadNbpNewTariffs() {
     const res = await apiFetch('/api/workspace/image/nano-banana-pro-new/tariffs', { cache: 'no-store' });
     const data = res.ok ? await res.json() : null;
     nbpNewTariffs = data?.enabled === true ? data : null;
-    if (nbpNewTariffs && new URLSearchParams(location.search).get('nbp-pack') === '1') {
+    if (nbpNewTariffs && BOOT_QUERY.get('nbp-pack') === '1') {
       state.view = 'workspace';
       state.studio = 'image';
-      Object.assign(state.image, { provider: 'nano_banana_pro_new', resolution: '1K', panel: 'params' });
+      Object.assign(state.image, { provider: 'nano_banana_pro_new', mode: 'text_to_image', resolution: '1K', panel: 'params' });
     }
   } catch {
     nbpNewTariffs = null;
   }
+}
+
+function kieNanoBananaResolutionOptions() {
+  if (state.image.provider === 'nano_banana_pro_new' && nbpNewTariffs) {
+    return [
+      ['1K', '1K • пакет'],
+      ['2K', `2K • ${nbpNewTariffs.tokens_2k.toLocaleString('ru-RU')} ток.`],
+      ['4K', `4K • ${nbpNewTariffs.tokens_4k.toLocaleString('ru-RU')} ток.`],
+    ];
+  }
+  return [['2K','2K • 1 ток.'],['4K','4K • 2 ток.']];
 }
 
 function usingNbp1kPack() {
@@ -8669,7 +8681,7 @@ function renderImageModeFields() {
   const isKieNanoBanana = isNanoBanana2 || isNanoBananaProNew;
   const isSeedream = state.image.provider === 'seedream';
   const resolutionOptions = isKieNanoBanana
-    ? [['2K','2K • 1 ток.'],['4K','4K • 2 ток.']]
+    ? kieNanoBananaResolutionOptions()
     : [['1K','1K'],['2K','2K']];
   const aspectOptions = isKieNanoBanana
     ? (state.image.mode === 'image_to_image'
