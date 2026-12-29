@@ -3105,7 +3105,8 @@ def _nano_banana_pro_aspect_inline_kb(current: str = "9:16") -> dict:
 def _nano_banana_pro_new_tariff_label(resolution: str, refs_count: int = 0) -> str:
     if nano_banana_pro_billing.pricing_enabled() and refs_count == 0:
         if resolution == "1K":
-            return "1 изображение из пакета"
+            rubles, kopecks = divmod(tbank_payments.NBP_1K_PACK_PRICE_KOPECKS, 100)
+            return f"{tbank_payments.NBP_1K_PACK_IMAGES} изображений за {rubles},{kopecks:02d} ₽"
         if resolution == "2K":
             return "0,6 ток."
     return f"{nano_banana_pro_new_cost(resolution)} ток."
@@ -3129,7 +3130,8 @@ def _nano_banana_pro_new_inline_kb(current_aspect: str = "9:16", current_resolut
     if refs_count:
         action_row.append({"text": "🗑 Очистить фото", "callback_data": "nbpn:clear"})
 
-    return {"inline_keyboard": [res_row, aspect_row, action_row]}
+    resolution_rows = [[res_row[0]], res_row[1:]] if resolutions[0] == "1K" else [res_row]
+    return {"inline_keyboard": [*resolution_rows, aspect_row, action_row]}
 
 
 def _nano_banana_2_aspect_inline_kb(current: str = "9:16") -> dict:
