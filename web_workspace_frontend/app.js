@@ -5750,6 +5750,164 @@ function buildVideoEditorLaunchUrl() {
   return `${baseUrl}/workspace/video-editor-v2?${params.toString()}`;
 }
 
+async function openVideoDubbing() {
+  if (!requireAuth()) return;
+  const current = document.getElementById('videoDubbingDialog');
+  if (current) return;
+  const base = '/api/workspace/video/dubbing';
+  let options;
+  try {
+    options = await (await apiFetch(`${base}/options`)).json();
+  } catch (error) {
+    toast('error', 'Перевод видео недоступен', error.message);
+    return;
+  }
+  if (!options.enabled) {
+    toast('error', 'Перевод видео пока недоступен');
+    return;
+  }
+  if (document.getElementById('videoDubbingDialog')) return;
+  const dialog = document.createElement('dialog');
+  dialog.id = 'videoDubbingDialog';
+  dialog.className = 'result-card';
+  dialog.setAttribute('aria-labelledby', 'videoDubbingHeading');
+  dialog.style.cssText = 'width:min(480px, calc(100% - 28px)); max-height:85vh; padding:20px; color:inherit';
+  dialog.innerHTML = `
+    <form>
+      <h2 id="videoDubbingHeading">Перевести видео</h2>
+      <label class="field">Видео MP4 или MOV до 20 МБ<input type="file" name="file" accept=".mp4,.mov" required></label>
+      <label class="field">Язык озвучки<select name="target_language">${Object.entries(options.languages).map(([code, label]) =>
+        `<option value="${escapeHtml(code)}">${escapeHtml(label)}</option>`).join('')}</select></label>
+      <p>Тариф — 1 токен за каждые начатые ${Number(options.seconds_per_token)} секунд.</p>
+      <p data-dubbing-status role="status" aria-live="polite"></p>
+      <div class="actions compact-gap">
+        <button class="btn primary" type="submit">Рассчитать цену</button>
+        <button class="btn outline" type="button" data-dubbing-close>Закрыть</button>
+      </div>
+      <div class="actions compact-gap" data-dubbing-result></div>
+    </form>`;
+  document.body.append(dialog);
+  dialog.showModal();
+  const form = dialog.querySelector('form');
+  const action = form.querySelector('[type="submit"]');
+  const notice = form.querySelector('[data-dubbing-status]');
+  const result = form.querySelector('[data-dubbing-result]');
+  const activeKey = 'nabex:videoDubbingJob';
+  let quote = null;
+  let pollTimer;
+  let lastStatus;
+
+  function show(job) {
+    notice.textContent = job.status === 'completed' ? 'Перевод готов.' : job.status === 'failed'
+      ? (job.refunded_tokens ? `Перевод не удался. Возвращено ${job.refunded_tokens} ток.` : job.error_message || 'Перевод не удался.')
+      : 'Перевожу видео…';
+    if (job.status !== lastStatus && ['processing', 'completed', 'failed'].includes(job.status)) {
+      loadBalance().catch(() => {});
+    }
+    lastStatus = job.status;
+    if (job.status === 'completed') {
+      const video = document.createElement('a');
+      video.className = 'btn outline';
+      video.href = job.video_url;
+      video.target = '_blank';
+      video.rel = 'noopener noreferrer';
+      video.textContent = 'Открыть MP4';
+      const subtitles = document.createElement('button');
+      subtitles.type = 'button';
+      subtitles.className = 'btn outline';
+      subtitles.textContent = 'Скачать SRT';
+      subtitles.addEventListener('click', async () => {
+        subtitles.disabled = true;
+        try {
+          const file = await apiFetch(`${base}/${encodeURIComponent(job.id)}/subtitles`);
+          const url = URL.createObjectURL(await file.blob());
+          const download = document.createElement('a');
+          download.href = url;
+          download.download = 'subtitles.srt';
+          download.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (error) {
+          notice.textContent = error.message;
+        } finally {
+          subtitles.disabled = false;
+        }
+      });
+      result.append(video, subtitles);
+    }
+    if (['completed', 'failed'].includes(job.status)) {
+      action.disabled = false;
+      action.textContent = 'Рассчитать цену';
+      form.file.disabled = form.target_language.disabled = false;
+      quote = null;
+      return true;
+    }
+    return false;
+  }
+
+  async function poll(id) {
+    if (!dialog.open) return;
+    try {
+      if (show(await (await apiFetch(`${base}/${encodeURIComponent(id)}`)).json())) return;
+    } catch (error) {
+      if ([401, 403, 404].includes(error.status)) {
+        sessionStorage.removeItem(activeKey);
+        action.disabled = form.file.disabled = form.target_language.disabled = false;
+        notice.textContent = error.message;
+        return;
+      }
+      notice.textContent = `Не удалось обновить статус. Повторяю проверку. ${error.message}`;
+    }
+    if (dialog.open) pollTimer = setTimeout(() => poll(id), 4000);
+  }
+
+  function watch(id) {
+    sessionStorage.setItem(activeKey, id);
+    action.disabled = form.file.disabled = form.target_language.disabled = true;
+    notice.textContent = 'Перевожу видео…';
+    void poll(id);
+  }
+
+  form.addEventListener('change', () => {
+    quote = null;
+    action.textContent = 'Рассчитать цену';
+    notice.textContent = '';
+    result.replaceChildren();
+  });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    action.disabled = true;
+    result.replaceChildren();
+    let watching = false;
+    try {
+      if (quote) {
+        form.file.disabled = form.target_language.disabled = true;
+        await apiFetch(`${base}/run`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ quote_id: quote.id, cost_tokens: quote.cost_tokens }),
+        });
+        watch(quote.id);
+        watching = true;
+      } else {
+        sessionStorage.removeItem(activeKey);
+        const submitted = new FormData(form);
+        notice.textContent = 'Проверяю длительность видео…';
+        form.file.disabled = form.target_language.disabled = true;
+        quote = await (await apiFetch(`${base}/quote`, { method: 'POST', body: submitted })).json();
+        notice.textContent = `Длительность — ${quote.duration_sec} сек. Стоимость — ${quote.cost_tokens} ток.`;
+        action.textContent = `Перевести · ${quote.cost_tokens} ток.`;
+      }
+    } catch (error) {
+      notice.textContent = error.message;
+    } finally {
+      if (!watching) action.disabled = form.file.disabled = form.target_language.disabled = false;
+    }
+  });
+  form.querySelector('[data-dubbing-close]').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => { clearTimeout(pollTimer); dialog.remove(); });
+  const activeId = sessionStorage.getItem(activeKey);
+  if (activeId) watch(activeId);
+}
+
 function renderVideoWorkspace() {
   const activeItem = historySelectedItem();
   const showHistoryVideo = state.video.panel === 'library' && activeItem && historyVideoUrl(activeItem);
@@ -5843,6 +6001,7 @@ function renderVideoWorkspace() {
   return `
     <div class="workspace-grid single video-workspace-grid">
       <div class="workspace-main scroll video-workspace-main">
+        <div class="actions compact-gap"><button class="btn outline" type="button" data-action="open-video-dubbing">Перевести видео</button></div>
         <div class="result-card video-stage-card video-stage-card-plain">
           <div class="placeholder-stage video video-stage-clean">
             ${stageInner}
@@ -12390,6 +12549,7 @@ function handleAction(action, dataset = {}) {
       saveState();
       render();
       break;
+    case 'open-video-dubbing': void openVideoDubbing(); break;
     case 'clear-video-run': clearVideoRunState({ keepPrompt: true }); render(); break;
     case 'refresh-site-projects':
       loadSiteBuilderProjects({ silent: false, keepSelection: true });

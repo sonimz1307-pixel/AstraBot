@@ -329,6 +329,7 @@ def create_workspace_upload_record(*, user_id: int, filename: str, content_type:
         "height": int(meta.get("height") or 0),
         "fps": float(meta.get("fps") or 0.0),
         "frame_count": int(meta.get("frame_count") or 0),
+        "has_audio": bool(meta.get("has_audio")),
     })
     return out
 

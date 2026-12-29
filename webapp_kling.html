@@ -1458,6 +1458,7 @@
       </div>
     </div>
 
+    <button class="btn" id="videoDubbingBtn" hidden type="button">Перевести видео</button>
     <div class="debug" id="debug"></div>
   </div>
 
@@ -2438,6 +2439,10 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
 
     // Telegram init (safe)
     const tg = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+    qs('#videoDubbingBtn')?.addEventListener('click', () => {
+      if (!tg || typeof tg.sendData !== 'function') return;
+      tg.sendData(JSON.stringify({ action: 'open_video_dubbing' }));
+    });
     document.getElementById('openKling4').addEventListener('click', () => {
       if (tg && tg.initData) {
         // Signed inline context can navigate directly on the same backend.
