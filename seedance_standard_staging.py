@@ -298,10 +298,10 @@ document.querySelector('#tests').addEventListener('click', async event => {
                 and chat.get("type") == "private"
                 and str(chat.get("id")) == str(user.get("id"))
                 and (not str(callback.get("data") or "").startswith("nbpn:") or _ensure_state(int(user["id"]), int(user["id"])).get("mode") == "nano_banana_pro_new")
-                and (callback.get("data") == "seedance_prompt:done" or str(callback.get("data") or "").startswith(("seedance25_confirm:run:", "nbpn:res:", "nbpn:aspect:")))
-                and (str(callback.get("data") or "").startswith("nbpn:") or monotonic() < prompt_until)
+                and (callback.get("data") == "seedance_prompt:done" or str(callback.get("data") or "").startswith(("seedance25_confirm:run:", "nbpn:res:", "nbpn:aspect:", "dub:")))
+                and (str(callback.get("data") or "").startswith(("nbpn:", "dub:")) or monotonic() < prompt_until)
             )
-            if allowed and callback.get("data") != "seedance_prompt:done":
+            if allowed and callback.get("data") != "seedance_prompt:done" and not str(callback.get("data") or "").startswith("dub:"):
                 prompt_until = 0.0
                 selected_until = 0.0
             return allowed
@@ -311,6 +311,11 @@ document.querySelector('#tests').addEventListener('click', async event => {
         if str(user.get("id")) != os.environ["KLING45_PILOT_TELEGRAM_ID"] or chat.get("type") != "private":
             return False
         text = str(message.get("text") or "").strip().casefold()
+        if str(chat.get("id")) == str(user.get("id")) and (
+            text in {"/translate_video", "/start translate_video"}
+            or ((message.get("video") or message.get("document")) and str((message.get("reply_to_message") or {}).get("text") or "").startswith("Перевести видео · "))
+        ):
+            return True
         if text in {"/seedance_fast", "/seedance_1080", "/seedance25_480", "/seedance25_720"}:
             is25 = text.startswith("/seedance25_")
             message.pop("text", None)
@@ -334,6 +339,8 @@ document.querySelector('#tests').addEventListener('click', async event => {
             selection = json.loads((message.get("web_app_data") or {}).get("data") or "{}")
         except (TypeError, ValueError):
             return False
+        if isinstance(selection, dict) and selection.get("action") == "open_video_dubbing":
+            return str(chat.get("id")) == str(user.get("id"))
         allowed = (
             isinstance(selection, dict)
             and selection.get("type") == "seedance_settings"
@@ -350,6 +357,15 @@ document.querySelector('#tests').addEventListener('click', async event => {
     async def restrict(request: Request, call_next):
         nonlocal selected_until, prompt_until
         path = request.url.path
+        if request.method == "GET" and path in {"/webapp/kling", "/api/workspace/video/dubbing/options"}:
+            return await call_next(request)
+        if path == "/api/workspace/balance" or path.startswith("/api/workspace/video/dubbing/"):
+            user = workspace_user_from_request(request)
+            if not user or str(user.get("telegram_user_id")) != os.environ["KLING45_PILOT_TELEGRAM_ID"]:
+                return JSONResponse({"detail": "Staging pilot required"}, status_code=403)
+            if request.method == "POST" and request.headers.get("origin") != stage_origin:
+                return JSONResponse({"detail": "Staging origin required"}, status_code=403)
+            return await call_next(request)
         if path == "/api/workspace/image/run" and request.method == "POST":
             user = workspace_user_from_request(request)
             if not user or str(user.get("telegram_user_id")) != os.environ["KLING45_PILOT_TELEGRAM_ID"] or request.headers.get("origin") != stage_origin:
@@ -411,6 +427,9 @@ document.querySelector('#tests').addEventListener('click', async event => {
                 if pilot and command == "/nano_menu":
                     return JSONResponse({"method":"sendMessage","chat_id":chat["id"],"text":"Выберите модель",
                                          "reply_markup":{"keyboard":[["🍌 Nano Banana Pro - NEW"]],"resize_keyboard":True}})
+                if pilot and command == "/dubbing_menu":
+                    return JSONResponse({"method": "sendMessage", "chat_id": chat["id"], "text": "Откройте «Видео будущего» для теста перевода.",
+                                         "reply_markup": {"keyboard": [[{"text": "🎬 Видео будущего", "web_app": {"url": stage_origin + "/webapp/kling"}}]], "resize_keyboard": True}})
                 if command == "/seedance_run" and pilot and monotonic() < prompt_until:
                     uid = int(sender["id"])
                     state = _ensure_state(uid, uid)
