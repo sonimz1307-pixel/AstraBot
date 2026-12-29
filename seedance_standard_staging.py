@@ -64,7 +64,8 @@ async def run_worker():
     configure("srv-d8md6pjtqb8s73bugts0")
     import seedance_standard_toapis as adapter
     from fast480_stage_transport import install
-    from worker_gen import GenQueueControl, WorkerActivity, consume_toapis_queues, MAX_CONCURRENCY
+    from worker_gen import GenQueueControl, WorkerActivity, consume_toapis_queues, MAX_CONCURRENCY, _handle_dubbing_job
+    from video_dubbing import QUEUE_NAME as dubbing_queue
 
     install()
     # Exercise the isolated SiteImage consumers in a separate interpreter so
@@ -89,6 +90,7 @@ async def run_worker():
         consume_ui("site"), consume_ui("telegram"), consume_ui("dedicated"),
         consume_toapis_queues(GenQueueControl(redis, "gen"), WorkerActivity(),
                               asyncio.Semaphore(MAX_CONCURRENCY)),
+        adapter.consume(dubbing_queue, _handle_dubbing_job),
         _seedance25_worker_slot(1),
     )
 
