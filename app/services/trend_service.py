@@ -158,7 +158,8 @@ def public_config(user: dict | None = None) -> dict:
     except Exception:
         return {"marketplace_enabled": False, "creation_enabled": False, "payouts_enabled": False}
     return {key: settings.get(key, False) for key in
-            ("marketplace_enabled", "creation_enabled", "payouts_enabled", "rewards_enabled")} | {
+            ("marketplace_enabled", "creation_enabled", "payouts_enabled", "rewards_enabled",
+             "author_token_rewards_enabled")} | {
                 "creation_enabled": draft_access(settings, user),
                 "min_markup_tokens": settings.get("min_markup_tokens", 0),
                 "max_markup_tokens": settings.get("max_markup_tokens", 1000),
