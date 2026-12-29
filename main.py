@@ -11011,6 +11011,12 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             except Exception:
                 pass
 
+        if data.startswith("dub:"):
+            from video_dubbing_telegram import handle_callback
+
+            await handle_callback(callback_query, tg_send_message)
+            return {"ok": True}
+
         if data.startswith("magi2:"):
             from magi2_telegram import handle_callback as handle_magi2_callback
 
@@ -13061,6 +13067,14 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
     from magi2_telegram import handle_message as handle_magi2_message
 
     if await handle_magi2_message(message, tg_send_message):
+        return {"ok": True}
+
+    from video_dubbing_telegram import handle_message as handle_dubbing_message
+
+    async def download_dubbing_video(file_id):
+        return await tg_download_file_bytes(await tg_get_file_path(file_id))
+
+    if await handle_dubbing_message(message, tg_send_message, download_dubbing_video):
         return {"ok": True}
 
     if await _handle_kling45_entry_message(message):
