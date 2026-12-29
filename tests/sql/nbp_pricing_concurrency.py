@@ -83,6 +83,20 @@ def verify():
 
     canceled = simultaneous([(apply, (pack_id, "staging", "test-1", 4970, True), None)] * 5)
     assert sum(row["changed"] for row in canceled) == 1, canceled
+    assert value(apply, *paid) == {"ok": True, "changed": False, "status": "refunded"}
+
+    early_refund = uuid4()
+    with connect() as conn:
+        conn.execute(
+            """insert into public.nabex_tbank_orders
+               (id, terminal_key, bank_payment_id, user_id, amount_kopecks, tokens, nbp_1k_pack)
+               values (%s, 'staging', 'test-2', 701, 4970, 0, true)""",
+            (early_refund,),
+        )
+    proof = (early_refund, "staging", "test-2", 4970)
+    assert value(apply, *proof, True) == {"ok": True, "changed": True, "status": "refunded"}
+    assert value(apply, *proof, False) == {"ok": True, "changed": False, "status": "refunded"}
+    assert value("select count(*) from nbp_pricing.packs where order_id=%s", early_refund) == 0
     for request, used in zip(pack_uses, uses):
         if used:
             if request == completed:

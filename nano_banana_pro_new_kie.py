@@ -284,7 +284,14 @@ async def handle_nano_banana_pro_new(
                                    normalized_aspect, tuple(source_urls))
             deadline = time.monotonic() + KIE_NBP_NEW_MAX_WAIT_SECONDS
             while time.monotonic() < deadline:
-                result_url = await read_result(client, key, task_id)
+                try:
+                    result_url = await read_result(client, key, task_id)
+                except httpx.TransportError:
+                    result_url = None
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code not in (429, 500, 502, 503, 504):
+                        raise
+                    result_url = None
                 if result_url:
                     image = await _download_bytes(result_url)
                     ext = _detect_ext(image, fallback="")

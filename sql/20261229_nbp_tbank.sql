@@ -2,9 +2,10 @@
 begin;
 
 alter table public.nabex_tbank_orders add column nbp_1k_pack boolean not null default false;
+alter table public.nabex_tbank_orders add column nbp_1k_refunded_at timestamptz;
 alter table public.nabex_tbank_orders drop constraint nabex_tbank_orders_tokens_check;
 alter table public.nabex_tbank_orders add constraint nabex_tbank_orders_product_check check (
-    (not nbp_1k_pack and tokens > 0) or
+    (not nbp_1k_pack and tokens > 0 and nbp_1k_refunded_at is null) or
     (nbp_1k_pack and tokens = 0 and amount_kopecks = 4970 and plan_code is null and duration_days is null)
 );
 
@@ -25,21 +26,30 @@ begin
         raise exception 'NBP_TBANK_PROOF_MISMATCH';
     end if;
 
-    if p_refunded then
-        if sale.state <> 'applied' then
-            raise exception 'NBP_TBANK_ORDER_NOT_APPLIED';
-        end if;
-        changed := public.nabex_nbp_cancel_pack(sale.id, sale.user_id, sale.bank_payment_id, p_amount_kopecks);
-    else
-        changed := public.nabex_nbp_confirm_pack(sale.id, sale.user_id, sale.bank_payment_id, p_amount_kopecks);
-        if changed then
-            update public.nabex_tbank_orders
-                set state = 'applied', applied_at = now(), next_check_at = null
-                where id = sale.id;
-        end if;
+    if sale.nbp_1k_refunded_at is not null then
+        return jsonb_build_object('ok', true, 'status', 'refunded', 'changed', false);
     end if;
 
-    return jsonb_build_object('ok', true, 'changed', changed);
+    if p_refunded then
+        if sale.state = 'applied' then
+            perform public.nabex_nbp_cancel_pack(sale.id, sale.user_id, sale.bank_payment_id, p_amount_kopecks);
+        end if;
+        -- Persist a confirmed full refund even if it arrives before crediting.
+        update public.nabex_tbank_orders
+            set nbp_1k_refunded_at = now(), next_check_at = null,
+                state = case when sale.state = 'pending' then 'canceled' else sale.state end
+            where id = sale.id;
+        return jsonb_build_object('ok', true, 'status', 'refunded', 'changed', true);
+    end if;
+
+    changed := public.nabex_nbp_confirm_pack(sale.id, sale.user_id, sale.bank_payment_id, p_amount_kopecks);
+    if changed then
+        update public.nabex_tbank_orders
+            set state = 'applied', applied_at = now(), next_check_at = null
+            where id = sale.id;
+    end if;
+
+    return jsonb_build_object('ok', true, 'status', 'applied', 'changed', changed);
 end;
 $$;
 

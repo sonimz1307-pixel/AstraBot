@@ -2,6 +2,8 @@
 
 import os
 
+from httpx import TransportError
+
 import billing_db
 
 
@@ -31,15 +33,18 @@ def _billing_rpc(name, account_id, request_id, **arguments):
 def reserve(user_id, request_id, resolution):
     account_id = billing_db.resolve_billing_user_id(user_id)
     try:
-        reserved = _billing_rpc("nabex_nbp_charge", account_id, request_id, p_resolution=resolution)
+        try:
+            _billing_rpc("nabex_nbp_charge", account_id, request_id, p_resolution=resolution)
+        except TransportError:
+            # The debit may already be committed. The RPC returns false only
+            # for the same still-valid reservation; the worker claims it once.
+            _billing_rpc("nabex_nbp_charge", account_id, request_id, p_resolution=resolution)
     except Exception as exc:
         if any(code in str(exc) for code in (
             "NBP_NO_AVAILABLE_1K_IMAGE", "NBP_TOKEN_BALANCE_CHANGE_REJECTED",
         )):
             raise InsufficientNanoBananaProBalance from exc
         raise
-    if not reserved:
-        raise RuntimeError("Nano Banana Pro request already reserved")
     return account_id
 
 

@@ -64,7 +64,7 @@ class Payments(unittest.IsolatedAsyncioTestCase):
 
     async def test_nano_banana_pack_reconcile_uses_verified_full_refund(self):
         order = dict(ORDER, nbp_1k_pack=True, amount_kopecks=4970, tokens=0, state="applied")
-        self.db.rpc.return_value.execute.return_value.data = {"ok": True, "changed": True}
+        self.db.rpc.return_value.execute.return_value.data = {"ok": True, "changed": True, "status": "refunded"}
         with patch.object(bank, "bank_call", new_callable=AsyncMock) as request:
             request.return_value = proof(Status="PARTIAL_REFUNDED", Amount=4473)
             with self.assertRaises(RuntimeError):
@@ -78,6 +78,25 @@ class Payments(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(arguments["p_amount_kopecks"], 4970)
         self.assertIs(arguments["p_refunded"], True)
         self.partner.assert_not_called()
+
+    async def test_late_nano_banana_confirmation_keeps_refunded_status(self):
+        self.lookup.return_value = dict(ORDER, nbp_1k_pack=True, amount_kopecks=4970, tokens=0, state="applied")
+        self.db.rpc.return_value.execute.return_value.data = {"ok": True, "changed": False, "status": "refunded"}
+        with patch.object(bank, "bank_call", new_callable=AsyncMock, return_value=proof(Amount=4970)):
+            result = await bank.buyer_status("tb-" + OID, 42)
+        self.assertEqual(result, {"ok": True, "payment_id": "tb-" + OID, "status": "refunded"})
+        self.assertIs(self.db.rpc.call_args.args[1]["p_refunded"], False)
+
+    async def test_nano_banana_refund_before_credit_is_recorded_once(self):
+        order = dict(ORDER, nbp_1k_pack=True, amount_kopecks=4970, tokens=0)
+        self.db.rpc.return_value.execute.return_value.data = {"ok": True, "changed": True, "status": "refunded"}
+        with patch.object(bank, "bank_call", new_callable=AsyncMock, return_value=proof(Status="REFUNDED", Amount=0)) as request:
+            self.assertEqual((await bank.reconcile(order))["status"], "refunded")
+            self.assertIs(self.db.rpc.call_args.args[1]["p_refunded"], True)
+            saved = dict(order, state="canceled", nbp_1k_refunded_at="2026-12-29T00:00:00Z")
+            self.assertEqual((await bank.reconcile(saved, confirmed_notice=True))["status"], "refunded")
+            request.assert_awaited_once()
+        self.db.rpc.assert_called_once()
 
     def test_signature_official_notification_vector(self):
         data = {"TerminalKey": "1234567890DEMO", "OrderId": "000000", "Success": True, "Status": "AUTHORIZED",

@@ -242,8 +242,10 @@ def apply_nbp_pack(order, *, refunded):
         "p_bank_payment_id": order["bank_payment_id"], "p_amount_kopecks": order["amount_kopecks"],
         "p_refunded": refunded,
     }).execute().data
-    if not isinstance(result, dict) or result.get("ok") is not True:
+    if (not isinstance(result, dict) or result.get("ok") is not True
+            or result.get("status") not in ("applied", "refunded")):
         raise RuntimeError("Не удалось сверить пакет Nano Banana Pro 1K.")
+    return result["status"]
 
 
 def deliver_partner(order):
@@ -307,20 +309,21 @@ def cancel_pending(order):
 
 async def reconcile(order, *, confirmed_notice=False):
     state = order["state"]
+    is_nbp_pack = order.get("nbp_1k_pack")
+    if is_nbp_pack and order.get("nbp_1k_refunded_at") is not None:
+        return {"ok": True, "payment_id": "tb-" + order["id"], "status": "refunded"}
     # Revalidate previously applied orders with the provider too. A local
     # "applied" marker is not evidence that a later refund/reversal did not occur.
-    if state in {"pending", "applied"} or (confirmed_notice and state == "canceled"):
+    if state in {"pending", "applied"} or (state == "canceled" and (confirmed_notice or is_nbp_pack)):
         proof = await bank_call("GetState", {"PaymentId": order["bank_payment_id"]})
         if not matches_order(proof, order):
             raise RuntimeError("Ответ Т-Банка не совпадает с заказом.")
         status = proof.get("Status")
-        if order.get("nbp_1k_pack"):
+        if is_nbp_pack:
             if status == "CONFIRMED":
-                await asyncio.to_thread(apply_nbp_pack, order, refunded=False)
-                state = "applied"
-            elif state == "applied" and status in {"REFUNDED", "REVERSED"}:
-                await asyncio.to_thread(apply_nbp_pack, order, refunded=True)
-                state = "refunded"
+                state = await asyncio.to_thread(apply_nbp_pack, order, refunded=False)
+            elif status in {"REFUNDED", "REVERSED"}:
+                state = await asyncio.to_thread(apply_nbp_pack, order, refunded=True)
             elif state == "applied":
                 raise RuntimeError("Требуется сверка возврата пакета Nano Banana Pro 1K.")
             elif status in CANCELED:
