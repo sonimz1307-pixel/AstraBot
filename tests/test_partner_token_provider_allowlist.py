@@ -29,7 +29,10 @@ class PartnerTokenProviderAllowlistContract(unittest.TestCase):
         stars = (ROOT / "main.py").read_text(encoding="utf-8")
         self.assertIn('provider="telegram_stars"', stars)
         self.assertIn('ADMIN_STARS_200_REASON = "telegram_stars_admin_200"', stars)
-        self.assertIn("admin-only purchase", stars)
+        admin_payment = stars.split('if payload.startswith("admin_stars_200"):', 2)[2]
+        admin_payment = admin_payment.split('if not payload.startswith("stars_topup:")', 1)[0]
+        self.assertIn("if not _is_admin(user_id):", admin_payment)
+        self.assertIn('if int(admin_payload.get("admin_user_id") or 0) != user_id:', admin_payment)
 
     def test_candidate_token_event_schema_does_not_accept_unverified_stars_provider(self):
         sql = (ROOT / "scripts/partner_token_purchase_events.sql").read_text(encoding="utf-8")
