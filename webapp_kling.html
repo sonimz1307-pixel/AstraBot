@@ -3085,7 +3085,7 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
         e.preventDefault();
 
         const provider = getProvider();
-        if (provider === 'magi2') {
+        if (provider === 'magi2' && getMagi2Settings().model === 'magi-2') {
           qs('#toast').textContent = 'MAGI-2 · Staging. Запуск отключён.';
           showToast();
           return;
