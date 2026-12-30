@@ -7,10 +7,10 @@ import main as bot
 
 
 class TelegramMainMenuV2Tests(unittest.TestCase):
-    def menu(self, enabled, admin=False, center="0"):
+    def menu(self, enabled, admin=False, center="0", dubbing=False):
         with patch.dict(os.environ, {"NABEX_TG_MAIN_MENU_V2": enabled, "NABEX_TG_GENERATION_CENTER": center}), patch.object(
             bot, "TELEGRAM_BOT_TOKEN", "synthetic-menu-test-secret"
-        ), patch.object(bot, "_telegram_workshop_url", return_value=""):
+        ), patch.object(bot, "_telegram_workshop_url", return_value=""), patch("video_dubbing.enabled", return_value=dubbing):
             return bot._main_menu_keyboard(is_admin=admin, user_id=101)
 
     def test_flag_disabled_preserves_legacy_layout(self):
@@ -60,6 +60,14 @@ class TelegramMainMenuV2Tests(unittest.TestCase):
                     self.assertEqual(labels.count("📂 Мои генерации"), 1)
                     self.assertEqual(labels.count("❓ Помощь"), int(enabled == "1"))
                     self.assertEqual(menu["keyboard"][-3 if admin else -1], [{"text": "📂 Мои генерации"}])
+
+    def test_dubbing_button_is_available_in_both_layouts_when_enabled(self):
+        for enabled in ("0", "1"):
+            with self.subTest(enabled=enabled):
+                rows = self.menu(enabled, dubbing=True)["keyboard"]
+                self.assertEqual(rows[2], [{"text": "Перевести видео"}])
+                self.assertEqual(rows[:2] + rows[3:], self.menu(enabled)["keyboard"])
+        self.assertTrue(bot._is_nav_or_menu_text("Перевести видео"))
 
     def test_admin_only_controls_remain_separate(self):
         public = self.menu("1", admin=False)

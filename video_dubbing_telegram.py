@@ -9,6 +9,7 @@ import seed_audio_toapis as provider
 import video_dubbing as jobs
 
 PREFIX = "dub:"
+MENU_LABEL = "Перевести видео"
 
 
 def _private_id(message, sender):
@@ -35,7 +36,11 @@ async def handle_message(message, send, download):
             data = json.loads(data)
         except ValueError:
             data = None
-    if text in {"/translate_video", "/start translate_video"} or isinstance(data, dict) and data.get("action") == "open_video_dubbing":
+    if (
+        text in {"/translate_video", "/start translate_video"}
+        or text.casefold() == MENU_LABEL.casefold()
+        or isinstance(data, dict) and data.get("action") == "open_video_dubbing"
+    ):
         if not jobs.enabled():
             await send(uid, "Перевод видео пока недоступен.")
         else:

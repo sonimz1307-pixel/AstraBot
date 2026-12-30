@@ -1293,7 +1293,7 @@ def _is_nav_or_menu_text(t: str) -> bool:
         # main menu buttons (texts)
         "ии (чат)", "ии", "ии чат", "чат", "ai chat", "chatgpt", "gpt",
         "фото будущего", "видео будущего", "музыка будущего",
-        "озвучить текст", "для pro", "промпты",
+        "озвучить текст", "перевести видео", "для pro", "промпты",
         "баланс", "профиль", "тарифы", "оплата", "пополнить",
         "статистика", "рассылка",
         # submenus you use in keyboards
@@ -5350,6 +5350,9 @@ def _telegram_workshop_url() -> str:
 
 
 def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -> dict:
+    from video_dubbing import enabled as video_dubbing_enabled
+    from video_dubbing_telegram import MENU_LABEL as dubbing_menu_label
+
     rows = [
         [{"text": "ИИ (чат)"}, {"text": "Фото будущего"}],
         [
@@ -5376,6 +5379,8 @@ def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -
             rows[3],
             [{"text": "❓ Помощь"}],
         ]
+    if video_dubbing_enabled():
+        rows.insert(2, [{"text": dubbing_menu_label}])
     if _tg_generation_center_enabled():
         rows.append([{"text": "📂 Мои генерации"}])
     if _telegram_workshop_url():
