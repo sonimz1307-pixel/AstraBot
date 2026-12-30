@@ -429,11 +429,15 @@ def creator_trends(response: Response, user: dict = Depends(get_current_workspac
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Vary"] = "Cookie, Authorization"
     owner = svc.uid(user)
-    rows = svc.rpc("creator_cards", user_id=owner) or []
-    if isinstance(rows, dict):
-        rows = [rows]
-    cache = svc.projection_cache(rows, creator=True)
-    result = {"items": [svc.creator_detail(row, cache=cache) for row in rows], "stats": svc.creator_stats(owner)}
+
+    def read():
+        rows = svc.rpc("creator_cards", user_id=owner) or []
+        if isinstance(rows, dict):
+            rows = [rows]
+        cache = svc.projection_cache(rows, creator=True)
+        return {"items": [svc.creator_detail(row, cache=cache) for row in rows], "stats": svc.creator_stats(owner)}
+
+    result = svc.public_read("creator", read)
     if include_token_rewards:
         try:
             result["token_rewards"] = svc.rpc("author_token_summary", user_id=owner)
@@ -442,6 +446,14 @@ def creator_trends(response: Response, user: dict = Depends(get_current_workspac
                 raise
             result["token_rewards"] = None
     return result
+
+
+@router.get("/api/creator/token-rewards")
+def creator_token_rewards(response: Response, user: dict = Depends(get_current_workspace_user)):
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Vary"] = "Cookie, Authorization"
+    owner = svc.uid(user)
+    return {"token_rewards": svc.public_read("creator", lambda: svc.rpc("author_token_summary", user_id=owner))}
 
 
 @router.post("/api/creator/trends", dependencies=[Depends(mutation_guard)])

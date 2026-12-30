@@ -22,6 +22,7 @@ from urllib.parse import urlparse
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 
 from PIL import Image, ImageOps, UnidentifiedImageError
+from app.services.trend_read_connection import workshop_client
 
 PRIVATE_BUCKET = "trend-private"
 PUBLIC_BUCKET = "trend-public"
@@ -48,7 +49,7 @@ def _client():
     from db_supabase import supabase
     if supabase is None:
         raise RuntimeError("Supabase is not configured")
-    return supabase
+    return workshop_client(supabase)
 
 
 def _uuid(value: Any, field: str) -> str:

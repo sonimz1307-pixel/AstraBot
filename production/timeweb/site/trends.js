@@ -331,8 +331,8 @@
   }
   function card(item, own = false) {
     const ownStatus = own ? creatorStatus(item) : null;
-    const income = own && !state.config.author_token_rewards_enabled
-      ? `<span class="tw-muted tw-text-small">Доход: ${item.earned_kopecks == null ? 'в статистике' : rub(item.earned_kopecks)}</span>`
+    const income = own
+      ? `<span class="tw-muted tw-text-small" data-studio-cash-income${state.config.marketplace_enabled && !state.config.author_token_rewards_enabled ? '' : ' hidden'}>Доход: ${item.earned_kopecks == null ? 'в статистике' : rub(item.earned_kopecks)}</span>`
       : '';
     return `<article class="tw-card">${own ? `<a class="tw-card-media" href="/trends?edit=${encodeURIComponent(item.id)}">${media(item)}<span class="tw-badge">${item.type==='video' ? 'Видео' : 'Фото'}</span></a>` : catalogMedia(item)}<div class="tw-card-body"><h3><a href="${own ? `/trends?edit=${encodeURIComponent(item.id)}` : trendUrl(item)}">${esc(item.title || 'Без названия')}</a></h3>${own ? `<div>${badge(ownStatus)}</div>` : `<a class="tw-card-author" href="/trends?creator=${encodeURIComponent(creatorId(item) || '')}">${esc(creatorName(item))}</a>`}<div class="tw-card-bottom"><span>${own?'♡ '+n(item.likes_count):`<button type="button" data-action="card-like" data-id="${attr(item.id)}" aria-pressed="${!!item.liked}" aria-label="Нравится: ${attr(item.title)}" title="Поставить лайк" style="background:transparent;border:0;cursor:pointer;color:inherit;padding:7px 4px;min-width:42px;font:inherit;font-size:16px;white-space:nowrap">${item.liked?'♥':'♡'} ${n(item.likes_count)}</button>`} ${viewBadge(item)} · Сделали ${n(item.successful_runs ?? item.successful_uses ?? item.successful_count)}</span><span class="tw-price">${(item.price_tokens ?? item.price?.total_tokens) != null ? `${n(item.price_tokens ?? item.price.total_tokens)} ток.` : '—'}</span></div>${own ? `${income}<div class="tw-actions"><a class="tw-button tw-quiet tw-small" href="/trends?edit=${encodeURIComponent(item.id)}">Редактировать</a><button class="tw-button tw-quiet tw-small" data-action="stats" data-id="${attr(item.id)}">Статистика</button>${item.status === 'hidden' && item.current_version_id ? `<button class="tw-button tw-quiet tw-small" data-action="restore" data-id="${attr(item.id)}">Вернуть в каталог</button>` : ''}${item.status === 'published' ? `<button class="tw-button tw-quiet tw-small" data-action="share" data-id="${attr(item.id)}">Поделиться</button><button class="tw-button tw-quiet tw-small" data-action="hide" data-id="${attr(item.id)}">Скрыть</button>` : ''}<button class="tw-button tw-danger tw-small" data-action="delete" data-id="${attr(item.id)}">Удалить</button></div>` : `<a class="tw-button tw-quiet tw-small tw-card-create" href="${trendUrl(item)}">Смотреть тренд</a>`}</div></article>`;
   }
@@ -352,7 +352,7 @@
     if (params.get('q')) query.set('q',params.get('q'));
 
     if (append) query.set('cursor',state.cursor);
-    const data = await publicRead(`${API}?${query}`).catch(error => {
+    const data = await publicRead(`${API}?${query}`, 8000).catch(error => {
       if (isCurrent()) throw error;
     });
     if (!isCurrent()) return;
@@ -431,7 +431,7 @@
     return slug ? decodeURIComponent(slug) : null;
   }
   function readDetail(slug) {
-    return publicRead(`${API}/${encodeURIComponent(slug)}`, 20000);
+    return publicRead(`${API}/${encodeURIComponent(slug)}`, 8000);
   }
   app.addEventListener('click', event => {
     const link = event.target.closest('.tw-grid a[href]');
@@ -823,24 +823,59 @@
       const timer=setTimeout(()=>{state.polls.delete(timer);tick();},3000); state.polls.add(timer);
     }; return tick();
   }
+  let studioRequest = 0;
+  let studioConfigRequest;
+  function studioConfig() {
+    if (!studioConfigRequest) {
+      studioConfigRequest = publicRead(`${API}/config`, 8000, 3)
+        .then(config => (state.config = config), () => null)
+        .finally(() => { studioConfigRequest = null; });
+    }
+    return studioConfigRequest;
+  }
+  function workshopClosed() {
+    app.innerHTML='<div class="tw-empty"><h2>Мастерская скоро откроется</h2><p>Пока вы можете создавать фото и видео в обычных студиях Nabex.</p><div class="tw-actions"><a class="tw-button" href="/index.html#workspace">Открыть Nabex</a></div></div>';
+    app.setAttribute('aria-busy','false');
+  }
+  async function updateStudioMetrics(configRequest, data, request) {
+    const current = () => state.view === 'studio' && request === studioRequest;
+    const config = await configRequest;
+    if (!current() || !config) return;
+    if (!config.marketplace_enabled) { workshopClosed(); return; }
+    $('#tw-studio-create').hidden = !config.creation_enabled;
+    const income = $('#tw-studio-metrics');
+    const message = $('#tw-studio-income-status');
+    const tokenMode = config.author_token_rewards_enabled === true;
+    app.querySelectorAll('[data-studio-cash-income]').forEach(el => { el.hidden = tokenMode; });
+    message.hidden = true;
+    if (!tokenMode) {
+      income.innerHTML = metric('Доход', rub(data.stats?.earned_kopecks ?? list(data).reduce((sum, item) => sum + Number(item.earned_kopecks || 0), 0)));
+      return;
+    }
+    const earnings = await publicRead(`${CREATOR}/token-rewards`, 8000).then(result => result.token_rewards, () => null);
+    if (!current() || !income.isConnected) return;
+    income.innerHTML = metric('Зачислено токенов', earnings ? n(earnings.credited_tokens) : '—')
+      + metric('Накоплено долями', earnings ? `${n(Math.max(0, earnings.pending_tenths) / 10)} ток.` : '—');
+    message.hidden = Boolean(earnings);
+  }
   async function studio() {
     state.view='studio';
+    const request = ++studioRequest;
     const previousFilter=$('#tw-own-status')?.value || '';
     markNav('studio'); if (!needAuth()) { app.innerHTML='<div class="tw-empty"><h2>Мои тренды</h2><p>Войдите в Nabex, чтобы создавать рецепты и видеть статистику.</p><div class="tw-actions"><a class="tw-button" href="/index.html?auth=login#workspace">Войти</a></div></div>'; return; }
-    const tokenMode = state.config.author_token_rewards_enabled === true;
-    const query = tokenMode ? '?include_token_rewards=true' : '';
-    const data = await publicRead(`${CREATOR}/trends${query}`, 8000, 3);
-    if (state.view !== 'studio') return;
-    const snapshot=JSON.stringify(data);if($('#tw-own-status') && state.studioSnapshot===snapshot)return;
+    const configRequest = studioConfig();
+    const data = await publicRead(`${CREATOR}/trends`, 8000, 3);
+    if (state.view !== 'studio' || request !== studioRequest) return;
+    if (state.config.marketplace_enabled === false) { workshopClosed(); return; }
+    const snapshot=JSON.stringify(data);
+    if ($('#tw-own-status') && state.studioSnapshot === snapshot) {
+      void updateStudioMetrics(configRequest, data, request);
+      return;
+    }
     state.studioSnapshot=snapshot;state.items=list(data);
-    const earnings = data.token_rewards;
-    const income = tokenMode
-      ? metric('Зачислено токенов', earnings ? n(earnings.credited_tokens) : '—')
-        + metric('Накоплено долями', earnings ? `${n(Math.max(0, earnings.pending_tenths) / 10)} ток.` : '—')
-      : metric('Доход', rub(data.stats?.earned_kopecks ?? state.items.reduce((sum, item) => sum + Number(item.earned_kopecks || 0), 0)));
-    const incomeStatus = tokenMode && !earnings ? '<p class="tw-muted">Не удалось загрузить начисления. Попробуйте обновить статусы.</p>' : '';
-    app.innerHTML=`<div class="tw-heading"><div><div class="tw-eyebrow">Creator Studio</div><h1>Мои тренды</h1><p>Ваши идеи, генерации и доход.</p></div><div class="tw-actions"><button class="tw-button tw-quiet" data-action="refresh-studio">Обновить статусы</button><button class="tw-button tw-quiet" data-action="wallet">Кошелёк автора</button>${state.config.creation_enabled ? '<a class="tw-button" href="/trends?create=1">+ Создать тренд</a>' : ''}</div></div><div class="tw-money-grid">${metric('Опубликовано',n(data.stats?.published ?? data.stats?.published_trends ?? state.items.filter(i=>i.status==='published').length))}${metric('Лайки',n(data.stats?.likes ?? state.items.reduce((s,i)=>s+Number(i.likes_count || 0),0)))}${metric('Успешные создания',n(data.stats?.successful_runs ?? data.stats?.successful_generations ?? state.items.reduce((s,i)=>s+Number(i.successful_runs || 0),0)))}${income}</div>${incomeStatus}<div class="tw-spacer"></div><div class="tw-filters"><select id="tw-own-status" aria-label="Статус тренда"><option value="">Все статусы</option>${['draft','test_required','test_running','ready_for_review','moderation','published','rejected','hidden','suspended'].map(s=>`<option value="${s}">${statuses[s]}</option>`).join('')}</select></div><div id="tw-own-list">${state.items.length ? `<div class="tw-grid">${state.items.map(i=>card(i,true)).join('')}</div>` : '<div class="tw-empty"><h2>Первый тренд начинается с идеи</h2><p>Настройте рецепт, создайте пробный результат и отправьте его на публикацию.</p></div>'}</div>`;
+    app.innerHTML=`<div class="tw-heading"><div><div class="tw-eyebrow">Creator Studio</div><h1>Мои тренды</h1><p>Ваши идеи, генерации и доход.</p></div><div class="tw-actions"><button class="tw-button tw-quiet" data-action="refresh-studio">Обновить статусы</button><button class="tw-button tw-quiet" data-action="wallet">Кошелёк автора</button><a class="tw-button" id="tw-studio-create" href="/trends?create=1" hidden>+ Создать тренд</a></div></div><div class="tw-money-grid">${metric('Опубликовано',n(data.stats?.published ?? data.stats?.published_trends ?? state.items.filter(i=>i.status==='published').length))}${metric('Лайки',n(data.stats?.likes ?? state.items.reduce((s,i)=>s+Number(i.likes_count || 0),0)))}${metric('Успешные создания',n(data.stats?.successful_runs ?? data.stats?.successful_generations ?? state.items.reduce((s,i)=>s+Number(i.successful_runs || 0),0)))}<div id="tw-studio-metrics" style="display:contents"></div></div><p class="tw-muted" id="tw-studio-income-status" hidden>Не удалось загрузить начисления. Попробуйте обновить статусы.</p><div class="tw-spacer"></div><div class="tw-filters"><select id="tw-own-status" aria-label="Статус тренда"><option value="">Все статусы</option>${['draft','test_required','test_running','ready_for_review','moderation','published','rejected','hidden','suspended'].map(s=>`<option value="${s}">${statuses[s]}</option>`).join('')}</select></div><div id="tw-own-list">${state.items.length ? `<div class="tw-grid">${state.items.map(i=>card(i,true)).join('')}</div>` : '<div class="tw-empty"><h2>Первый тренд начинается с идеи</h2><p>Настройте рецепт, создайте пробный результат и отправьте его на публикацию.</p></div>'}</div>`;
     const filter=$('#tw-own-status');if(filter && previousFilter){filter.value=previousFilter;filter.dispatchEvent(new Event('change',{bubbles:true}));}
+    void updateStudioMetrics(configRequest, data, request);
   }
   function metric(label,value) { return `<div class="tw-metric"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`; }
   async function creatorProfile(id) {
@@ -1361,6 +1396,11 @@
       return;
     }
     const params = new URLSearchParams(location.search);
+    if (params.has('studio') && !['create', 'edit', 'creator', 'liked'].some(key => params.has(key))) {
+      await account;
+      await route();
+      return;
+    }
     const needsAccount = ['create', 'edit', 'studio'].some(key => params.has(key));
     if (!needsAccount && !params.has('creator')) {
       // The catalog endpoint enforces the marketplace gate. Config supplies only optional controls here.
@@ -1373,7 +1413,7 @@
       return;
     }
     state.config = await publicRead(`${API}/config`, 8000, 3);
-    if(!state.config.marketplace_enabled){app.innerHTML='<div class="tw-empty"><h2>Мастерская скоро откроется</h2><p>Пока вы можете создавать фото и видео в обычных студиях Nabex.</p><div class="tw-actions"><a class="tw-button" href="/index.html#workspace">Открыть Nabex</a></div></div>';app.setAttribute('aria-busy','false');return;}
+    if (!state.config.marketplace_enabled) { workshopClosed(); return; }
     if (needsAccount) await account;
     await route();
   }
