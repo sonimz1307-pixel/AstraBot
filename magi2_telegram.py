@@ -165,7 +165,7 @@ async def handle_message(message, send):
         await send(user_id, "Укажите длительность от 4 до 30 секунд и промпт до 8000 символов. "
                             "Фото должно быть до 10 МБ.", reply_markup=_choice_keyboard())
         return True
-    price = muse.token_price(seconds) if is_muse else magi.token_price(seconds)
+    price = muse.token_price(seconds) if is_muse else magi.token_price(seconds, model=model)
     balance = await asyncio.to_thread(get_balance, user_id)
     if balance < price:
         await send(user_id, f"{label} · {seconds} сек. · {resolution}\n"
@@ -218,7 +218,7 @@ async def handle_callback(callback, send, download_photo):
     model = draft.get("model", magi.MODEL)
     is_muse = model == muse.MODEL
     label = muse.LABEL if is_muse else "MAGI‑2.5" if model == magi.MODEL_25 else "MAGI‑2"
-    price = muse.token_price(draft["duration"]) if is_muse else magi.token_price(draft["duration"])
+    price = muse.token_price(draft["duration"]) if is_muse else magi.token_price(draft["duration"], model=model)
     if price != draft["price"]:
         await send(user_id, "Цена изменилась. Откройте /magi2, чтобы получить новую стоимость.")
         return True

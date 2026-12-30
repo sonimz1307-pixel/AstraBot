@@ -74,7 +74,7 @@ async def submit(form, uid, *, telegram_chat_id=None):
             magi2.validate_options(request["prompt"], request["mode"], request["duration"],
                                    request["aspect_ratio"], model=model)
             magi2.validate_export_resolution(request["resolution"])
-            tokens = magi2.token_price(request["duration"])
+            tokens = magi2.token_price(request["duration"], model=model)
         confirmed = int(str(form.get("max_tokens") or "0"))
         if confirmed < tokens or (is_muse and confirmed != tokens):
             raise ValueError(f"Стоимость — {tokens} ток. Обновите цену перед запуском.")
