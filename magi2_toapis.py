@@ -4,6 +4,7 @@ from urllib.parse import urlsplit
 
 
 MODEL = "magi-2"
+MODEL_25 = "magi-2.5"
 KEY_ENV = "TOAPIS_MAGI2_KEY"
 TOKENS_PER_FIVE_SECONDS = 7
 EXPORT_RESOLUTIONS = ("720p", "1080p", "4K")
@@ -21,8 +22,12 @@ def token_price(duration: int) -> int:
     return (duration * TOKENS_PER_FIVE_SECONDS + 4) // 5
 
 
-def queued_token_price(duration: int, quoted_tokens: int | None) -> int:
+def queued_token_price(duration: int, quoted_tokens: int | None, *, model: str = MODEL) -> int:
     current = token_price(duration)
+    if model == MODEL_25:
+        if type(quoted_tokens) is not int or quoted_tokens != current:
+            raise ValueError("Invalid MAGI-2.5 price on queued job")
+        return quoted_tokens
     legacy = 3 * duration
     if quoted_tokens is None:
         # Jobs already queued before this tariff did not carry a price.
@@ -32,26 +37,33 @@ def queued_token_price(duration: int, quoted_tokens: int | None) -> int:
     return quoted_tokens
 
 
-def validate_options(prompt: str, mode: str, duration: int, aspect_ratio: str) -> None:
+def validate_options(prompt: str, mode: str, duration: int, aspect_ratio: str, *, model: str = MODEL) -> None:
+    if model not in (MODEL, MODEL_25):
+        raise ValueError("Unknown MAGI model")
     token_price(duration)
     if mode not in MODES:
         raise ValueError("Unsupported MAGI-2 video mode")
-    if not prompt or len(prompt) > 8000:
-        raise ValueError("MAGI-2 prompt must contain 1 to 8000 characters")
+    prompt_limit = 15000 if model == MODEL_25 else 8000
+    if not prompt or len(prompt) > prompt_limit:
+        raise ValueError(f"Prompt must contain 1 to {prompt_limit} characters")
     if aspect_ratio not in ASPECT_RATIOS:
         raise ValueError("Unsupported MAGI-2 aspect ratio")
+    if model == MODEL_25 and mode == "image_to_video" and aspect_ratio == "21:9":
+        raise ValueError("MAGI-2.5 does not accept 21:9 with a first frame")
 
 
-def build_payload(source: dict, business_id: str) -> dict:
+def build_payload(source: dict, business_id: str, *, model: str = MODEL) -> dict:
     prompt = source["prompt"].strip()
     mode = source["mode"]
     duration = source["duration"]
     ratio = source["aspect_ratio"]
-    validate_options(prompt, mode, duration, ratio)
+    validate_options(prompt, mode, duration, ratio, model=model)
     validate_export_resolution(source.get("resolution"))
+    if model == MODEL_25 and source["resolution"] != "1080p":
+        raise ValueError("MAGI-2.5 requires 1080p")
 
     payload = {
-        "model": MODEL,
+        "model": model,
         "video_generation_mode": MODES[mode],
         "client_business_id": business_id,
         "prompt": prompt,
@@ -65,7 +77,8 @@ def build_payload(source: dict, business_id: str) -> dict:
         if source.get("last_frame_url"):
             payload["last_frame_url"] = _media_url(source["last_frame_url"])
     elif mode == "omni_reference":
-        for medium, limit in (("image", 10), ("video", 5), ("audio", 5)):
+        limits = (50, 10, 10) if model == MODEL_25 else (10, 5, 5)
+        for medium, limit in zip(("image", "video", "audio"), limits):
             urls = source.get(f"reference_{medium}_urls") or ()
             if len(urls) > limit:
                 raise ValueError(f"MAGI-2 accepts at most {limit} {medium} references")
