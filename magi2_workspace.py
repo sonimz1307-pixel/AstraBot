@@ -4,13 +4,19 @@ import asyncio
 import hashlib
 import json
 import os
+import shutil
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from fastapi import HTTPException
 
 from app.services.magi2_generation_lookup import read_magi2_generation
 
+from magi2_video_duration import InvalidMagi2Video, fit_duration
+
 import magi2_toapis as magi2
+import muse_video2_toapis as muse
 import seedance_standard_toapis as transport
 
 
@@ -22,6 +28,8 @@ def capabilities() -> dict:
     return {
         "magi2_workspace_enabled": enabled(),
         "magi25_workspace_enabled": magi25_enabled(),
+        "muse_video2_enabled": muse.enabled(),
+        "muse_video2_prices": muse.PRICES,
         "magi25_tokens_per_five_seconds": magi2.TOKENS_PER_FIVE_SECONDS,
         "magi2_tokens_per_five_seconds": magi2.TOKENS_PER_FIVE_SECONDS,
         "magi2_export_resolutions": list(magi2.EXPORT_RESOLUTIONS),
@@ -39,36 +47,45 @@ async def submit(form, uid, *, telegram_chat_id=None):
         raise HTTPException(403, "MAGI-2 доступен в личном чате.")
     model = form.get("model")
     is_25 = model == magi2.MODEL_25
-    if (is_25 and not magi25_enabled()) or (not is_25 and telegram_chat_id is None and not enabled()) or ww.supabase is None:
-        raise HTTPException(503, "MAGI-2 пока недоступен.")
+    is_muse = model == muse.MODEL
+    label = muse.LABEL if is_muse else "MAGI-2"
+    available = muse.enabled() if is_muse else magi25_enabled() if is_25 else telegram_chat_id is not None or enabled()
+    if not available or ww.supabase is None:
+        raise HTTPException(503, f"{label} пока недоступен.")
     request_id = ww._normalize_workspace_video_client_request_id(form.get("client_request_id"))
     if not request_id:
         raise HTTPException(422, "Для MAGI-2 требуется идентификатор запроса.")
     try:
-        if model not in (magi2.MODEL, magi2.MODEL_25):
+        if model not in (magi2.MODEL, magi2.MODEL_25, muse.MODEL):
             raise ValueError("Unsupported MAGI-2 model")
         request = {
             "prompt": str(form.get("prompt") or "").strip(),
             "mode": str(form.get("mode") or ""),
             "duration": int(str(form.get("duration") or "5")),
             "aspect_ratio": str(form.get("aspect_ratio") or "9:16"),
-            "resolution": str(form.get("resolution") or "1080p"),
-            "generate_audio": ww._parse_form_bool(form.get("enable_audio")),
+            "resolution": str(form.get("resolution") or (muse.RESOLUTION if is_muse else "1080p")),
+            "generate_audio": is_muse or ww._parse_form_bool(form.get("enable_audio")),
         }
-        magi2.validate_options(
-            request["prompt"], request["mode"], request["duration"], request["aspect_ratio"],
-            model=model,
-        )
-        magi2.validate_export_resolution(request["resolution"])
-        if is_25 and request["resolution"] != "1080p":
-            raise ValueError("Для MAGI-2.5 выберите 1080p.")
-        tokens = magi2.token_price(request["duration"])
-        if int(str(form.get("max_tokens") or "0")) < tokens:
-            raise ValueError(f"Стоимость MAGI-2 — {tokens} ток. Обновите цену перед запуском.")
+        if is_muse:
+            muse.validate_options(request["prompt"], request["mode"], request["duration"],
+                                  request["aspect_ratio"], request["resolution"])
+            if form.get("last_frame") or any(form.getlist("reference_" + kind) for kind in ("images", "videos", "audios")):
+                raise ValueError("Muse Video 2: поддерживается один стартовый кадр.")
+            tokens = muse.token_price(request["duration"])
+        else:
+            magi2.validate_options(request["prompt"], request["mode"], request["duration"],
+                                   request["aspect_ratio"], model=model)
+            magi2.validate_export_resolution(request["resolution"])
+            if is_25 and request["resolution"] != "1080p":
+                raise ValueError("Для MAGI-2.5 выберите 1080p.")
+            tokens = magi2.token_price(request["duration"])
+        confirmed = int(str(form.get("max_tokens") or "0"))
+        if confirmed < tokens or (is_muse and confirmed != tokens):
+            raise ValueError(f"Стоимость — {tokens} ток. Обновите цену перед запуском.")
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
 
-    family = "magi25" if is_25 else "magi2"
+    family = "muse-video-2" if is_muse else "magi25" if is_25 else "magi2"
     generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:{family}:{uid}:{request_id}"))
     existing = await read_magi2_generation(ww.get_workspace_generation_row, uid, generation_id)
     if existing:
@@ -76,7 +93,7 @@ async def submit(form, uid, *, telegram_chat_id=None):
         if existing["status"] != "queued" or await reliable_job_was_enqueued(
             queue_name=transport.WEB_QUEUE, job_id=generation_id,
         ) is not False:
-            return ww._workspace_video_idempotent_replay(uid, existing, provider_label="MAGI-2")
+            return ww._workspace_video_idempotent_replay(uid, existing, provider_label=label)
         stored_request = (existing["prompt"], existing["mode"], int(existing["duration_sec"]),
                           existing["aspect_ratio"], existing["resolution"], bool(existing["enable_audio"]))
         retry_request = (request["prompt"], request["mode"], request["duration"],
@@ -105,7 +122,10 @@ async def submit(form, uid, *, telegram_chat_id=None):
                     await _upload_media(ww, uid, file, medium) for file in files
                 ]
     try:
-        magi2.build_payload(request, f"nabex-{family}-{generation_id}", model=model)
+        if is_muse:
+            muse.build_payload(request, f"nabex-{family}-{generation_id}")
+        else:
+            magi2.build_payload(request, f"nabex-{family}-{generation_id}", model=model)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
 
@@ -122,7 +142,7 @@ async def submit(form, uid, *, telegram_chat_id=None):
         except Exception:
             existing = await read_magi2_generation(ww.get_workspace_generation_row, uid, generation_id)
             if existing:
-                return ww._workspace_video_idempotent_replay(uid, existing, provider_label="MAGI-2")
+                return ww._workspace_video_idempotent_replay(uid, existing, provider_label=label)
             raise
 
     # The worker debits only after a job has been durably admitted to the queue.
@@ -133,7 +153,7 @@ async def submit(form, uid, *, telegram_chat_id=None):
     }
     if telegram_chat_id is not None:
         job["telegram_chat_id"] = telegram_chat_id
-    if is_25:
+    if is_25 or is_muse:
         job["model"] = model
     try:
         await transport.enqueue(job, transport.WEB_QUEUE)
@@ -184,6 +204,33 @@ def _settle(ww, uid, generation_id, tokens, fingerprint, action):
     return response.data
 
 
+async def _archive_exact_video(ww, uid, generation_id, url, duration, resolution, *, require_audio=False):
+    source, _, _ = await ww._download_video_to_tempfile(url)
+    try:
+        with TemporaryDirectory(prefix="nabex-magi2-") as directory:
+            output = Path(directory) / "result.mp4"
+            options = {"resolution": resolution}
+            if require_audio:
+                options["require_audio"] = True
+            path = await fit_duration(Path(source), output, duration, **options)
+            uploaded = await asyncio.to_thread(
+                ww._upload_workspace_video_file,
+                local_path=str(path), user_id=uid, generation_id=generation_id,
+                content_type="video/mp4",
+            )
+        if not uploaded.get("storage_path"):
+            raise RuntimeError("MAGI-2 archive did not return a storage path")
+        # Only the verified file is eligible for playback or download.
+        ww._update_workspace_generation(generation_id, {
+            "status": "completed", "storage_path": uploaded["storage_path"],
+            "provider_video_url": None, "file_size_bytes": uploaded["file_size_bytes"],
+            "mime_type": "video/mp4", "completed_at": ww._utc_now_iso(),
+            "error_code": None, "error_message": None,
+        })
+    finally:
+        Path(source).unlink(missing_ok=True)
+
+
 async def process(job):
     from app.routers import web_workspace_api as ww
 
@@ -196,11 +243,19 @@ async def process(job):
     if row["status"] in {"completed", "failed", "cancelled"}:
         return
     model = job.get("model", magi2.MODEL)
-    if model not in (magi2.MODEL, magi2.MODEL_25) or model != (row.get("model") or magi2.MODEL):
+    if model not in (magi2.MODEL, magi2.MODEL_25, muse.MODEL) or model != (row.get("model") or magi2.MODEL):
         raise RuntimeError("MAGI generation model does not match the queued job")
     if not os.getenv(transport.PROFILES[model].key_env, "").strip():
         raise transport.ToAPIsPending("MAGI-2 provider key is missing on the worker")
-    tokens = magi2.queued_token_price(request["duration"], job.get("cost_tokens"), model=model)
+    if model == muse.MODEL and (not shutil.which("ffmpeg") or not shutil.which("ffprobe")):
+        raise transport.ToAPIsPending("MAGI-2 video tools are missing on the worker")
+    if model == muse.MODEL:
+        tokens = muse.token_price(request["duration"])
+        if type(job.get("cost_tokens")) is not int or job["cost_tokens"] != tokens:
+            raise ValueError("Invalid Muse Video 2 queued price")
+    else:
+        tokens = magi2.queued_token_price(request["duration"], job.get("cost_tokens"), model=model)
+    refund_message = f" Возврат на баланс: {tokens} ток."
     fingerprint = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
     charge = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "charge")
     if charge == "insufficient_balance":
@@ -219,12 +274,20 @@ async def process(job):
         url = await transport.run(
             request, job_id=generation_id, on_task_id=persist_task, model=model,
         )
-    except transport.ToAPIsFailed:
+        if model == muse.MODEL:
+            await _archive_exact_video(ww, uid, generation_id, url, request["duration"], muse.RESOLUTION, require_audio=True)
+    except (transport.ToAPIsFailed, InvalidMagi2Video) as exc:
         refund = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "refund")
         if refund not in {"refunded", "already_refunded"}:
             raise RuntimeError("MAGI-2 refund was not confirmed")
+        if model == muse.MODEL:
+            message = "ToAPIs отклонил задачу." if isinstance(exc, transport.ToAPIsFailed) else "Не удалось подготовить MP4 со звуком."
+            code = "provider_error" if isinstance(exc, transport.ToAPIsFailed) else "video_duration_error"
+            ww._mark_workspace_generation_failed(generation_id, message + refund_message, error_code=code)
+            return
         ww._mark_workspace_generation_failed(generation_id, "ToAPIs отклонил задачу. Токены возвращены.", error_code="provider_error")
         return
-    await ww._finalize_workspace_generation_from_url(
-        generation_id=generation_id, user_id=uid, provider_video_url=url,
-    )
+    if model != muse.MODEL:
+        await ww._finalize_workspace_generation_from_url(
+            generation_id=generation_id, user_id=uid, provider_video_url=url,
+        )
