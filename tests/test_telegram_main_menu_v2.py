@@ -65,9 +65,10 @@ class TelegramMainMenuV2Tests(unittest.TestCase):
         for enabled in ("0", "1"):
             with self.subTest(enabled=enabled):
                 rows = self.menu(enabled, dubbing=True)["keyboard"]
-                self.assertEqual(rows[2], [{"text": "Перевести видео"}])
+                self.assertEqual(rows[2], [{"text": "🌐 Перевести видео"}])
                 self.assertEqual(rows[:2] + rows[3:], self.menu(enabled)["keyboard"])
         self.assertTrue(bot._is_nav_or_menu_text("Перевести видео"))
+        self.assertTrue(bot._is_nav_or_menu_text("🌐 Перевести видео"))
 
     def test_admin_only_controls_remain_separate(self):
         public = self.menu("1", admin=False)

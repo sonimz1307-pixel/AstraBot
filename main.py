@@ -1266,7 +1266,7 @@ def _normalize_btn_text(t: str) -> str:
     t = t.replace("✅", "").replace("☑️", "").replace("✔️", "").strip()
 
     # strip common leading menu emojis so exact-match works
-    for em in ("🎬", "🎵", "💰", "📊", "⬅", "🔄", "➕", "🍌", "🖼", "🔎", "🎞", "📹"):
+    for em in ("🎬", "🎵", "💰", "📊", "⬅", "🔄", "➕", "🍌", "🖼", "🔎", "🎞", "📹", "🌐"):
         if t.startswith(em):
             t = t[len(em):].strip()
 

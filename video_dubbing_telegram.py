@@ -9,7 +9,8 @@ import seed_audio_toapis as provider
 import video_dubbing as jobs
 
 PREFIX = "dub:"
-MENU_LABEL = "Перевести видео"
+LEGACY_MENU_LABEL = "Перевести видео"
+MENU_LABEL = f"🌐 {LEGACY_MENU_LABEL}"
 
 
 def _private_id(message, sender):
@@ -38,7 +39,7 @@ async def handle_message(message, send, download):
             data = None
     if (
         text in {"/translate_video", "/start translate_video"}
-        or text.casefold() == MENU_LABEL.casefold()
+        or text.casefold() in {MENU_LABEL.casefold(), LEGACY_MENU_LABEL.casefold()}
         or isinstance(data, dict) and data.get("action") == "open_video_dubbing"
     ):
         if not jobs.enabled():
