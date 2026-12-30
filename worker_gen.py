@@ -2102,6 +2102,8 @@ async def _deliver_magi2_telegram(job: Dict[str, Any]) -> None:
     is_magi25 = job.get("model") == "magi-2.5"
     label = "MAGI‑2.5" if is_magi25 else "MAGI‑2"
     filename = "magi2-5.mp4" if is_magi25 else "magi2.mp4"
+    if job.get("model") == "muse-video-2":
+        label, filename = "Muse Video 2", "muse-video-2.mp4"
     from pathlib import Path
     from app.routers import web_workspace_api as workspace
     from billing_db import get_balance
