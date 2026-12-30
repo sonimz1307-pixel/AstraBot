@@ -1838,13 +1838,14 @@ from fastapi.responses import HTMLResponse
 
 @app.get("/webapp/kling", response_class=HTMLResponse)
 async def webapp_kling():
-    from magi2_toapis import TOKENS_PER_FIVE_SECONDS
+    from magi2_toapis import MAGI25_TOKENS_PER_FIVE_SECONDS, TOKENS_PER_FIVE_SECONDS
     import muse_video2_toapis as muse
 
     with open(os.path.join(BASE_DIR, "webapp_kling.html"), "r", encoding="utf-8") as f:
         from video_dubbing import enabled as dubbing_enabled
 
         content = f.read().replace("__MAGI2_TOKENS_PER_FIVE__", str(TOKENS_PER_FIVE_SECONDS))
+        content = content.replace("__MAGI25_TOKENS_PER_FIVE__", str(MAGI25_TOKENS_PER_FIVE_SECONDS))
         content = content.replace('"__NABEX_MUSE_VIDEO2_PRICES__"', json.dumps(muse.PRICES if muse.enabled() else None))
         if dubbing_enabled():
             content = content.replace('id="videoDubbingBtn" hidden', 'id="videoDubbingBtn"', 1)
