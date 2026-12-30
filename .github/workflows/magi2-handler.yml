@@ -36,6 +36,8 @@ jobs:
             -f sql/magi2_workspace_price_v2.sql \
             -f sql/magi25_workspace_ledger_model.sql \
             -f sql/magi25_workspace_ledger_model.sql \
+            -f sql/magi25_reference_price.sql \
+            -f sql/magi25_reference_price.sql \
             -f tests/sql/magi25_settlement.sql
   offline:
     runs-on: ubuntu-latest

@@ -3353,7 +3353,22 @@ function getVideoRunCost() {
     const isMagi25 = state.video.model === 'magi-2.5';
     const perFive = isMagi25 ? state.me?.magi25_tokens_per_five_seconds : (state.me?.magi2_tokens_per_five_seconds ?? 15);
     if (isMagi25 && !(Number.isInteger(perFive) && perFive > 0)) return { known: false, label: 'Цена недоступна', helper: 'Обновите тариф перед запуском.' };
-    const tokens = Math.ceil(seconds * perFive / 5);
+    const base = Math.ceil(seconds * perFive / 5);
+    const refs = isMagi25 && state.video.mode === 'omni_reference' ? getFile('video.referenceVideos') || [] : [];
+    if (refs.length) {
+      refs.forEach(probeSeedanceReferenceDuration);
+      if (refs.some(entry => entry.seedanceDurationSec === null)) {
+        return { known: false, blocked: true, label: 'Длительность не определена', helper: 'Выберите другой видеофайл.' };
+      }
+      if (refs.some(entry => entry.seedanceDurationSec === undefined)) {
+        return { known: false, blocked: true, label: 'Считаем длительность…', helper: 'Цена зависит от длины видеореференсов.' };
+      }
+      const referenceMs = refs.reduce((sum, entry) => sum + Math.ceil(entry.seedanceDurationSec * 1000), 0);
+      const extra = Math.ceil(base * 50 * referenceMs / (72 * seconds * 1000));
+      return { known: true, tokens: base + extra, label: (base + extra) + ' ток.',
+        helper: 'Генерация: ' + base + ' ток. · видеореференсы: +' + extra + ' ток.' };
+    }
+    const tokens = base;
     return { known: true, tokens, label: `${tokens} ток.`, helper: `${isMagi25 ? 'MAGI-2.5' : 'MAGI-2'} · экспорт ${state.video.resolution || '1080p'} · ${perFive} ток. за 5 сек. Звук входит в цену.` };
   }
   syncVideoSelection();
@@ -3763,8 +3778,8 @@ function probeSeedanceReferenceDuration(entry) {
     video.load();
     entry.seedanceDurationSec = Number.isFinite(duration) && duration > 0 ? duration : null;
     entry.seedanceDurationPending = false;
-    if (state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference'
-      && getFile('video.referenceVideos')?.includes(entry)) render();
+    if ((state.video.provider === 'seedance_kie' || (state.video.provider === 'magi2' && state.video.model === 'magi-2.5'))
+      && state.video.mode === 'omni_reference' && getFile('video.referenceVideos')?.includes(entry)) render();
   }
   video.preload = 'metadata';
   video.onloadedmetadata = () => finish(video.duration);

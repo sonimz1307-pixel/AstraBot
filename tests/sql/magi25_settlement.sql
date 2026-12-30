@@ -27,3 +27,30 @@ BEGIN
     END LOOP;
 END;
 $test$;
+DO $test$
+DECLARE
+    ref uuid;
+    price integer;
+    fingerprint text := repeat('a', 64);
+BEGIN
+    FOREACH price IN ARRAY ARRAY[8, 12] LOOP
+        ref := gen_random_uuid();
+        INSERT INTO public.workspace_video_generations (id, model, provider, magi25_reference_quote_tokens)
+        VALUES (ref, 'magi-2.5', 'magi2', price);
+        BEGIN
+            PERFORM public.nabex_magi2_workspace_settle(42, ref, 7, 'charge', fingerprint, gen_random_uuid());
+            RAISE EXCEPTION 'Accepted incorrect reference price';
+        EXCEPTION WHEN invalid_parameter_value THEN NULL;
+        END;
+        IF public.nabex_magi2_workspace_settle(42, ref, price, 'charge', fingerprint, gen_random_uuid()) <> 'charged'
+        OR public.nabex_magi2_workspace_settle(42, ref, price, 'charge', fingerprint, gen_random_uuid()) <> 'already_charged'
+        THEN RAISE EXCEPTION 'Reference charge or replay failed'; END IF;
+        IF public.nabex_magi2_workspace_settle(42, ref, price, 'refund', fingerprint, gen_random_uuid()) <> 'refunded'
+        OR public.nabex_magi2_workspace_settle(42, ref, price, 'refund', fingerprint, gen_random_uuid()) <> 'already_refunded'
+        THEN RAISE EXCEPTION 'Reference refund or replay failed'; END IF;
+        IF (SELECT balance_tokens FROM public.bot_user_balance WHERE telegram_user_id = 42) <> 20
+        OR (SELECT count(*) FROM public.bot_balance_ledger WHERE ref_id = ref) <> 2
+        THEN RAISE EXCEPTION 'Unexpected reference ledger balance'; END IF;
+    END LOOP;
+END;
+$test$;
