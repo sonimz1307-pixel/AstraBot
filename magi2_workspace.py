@@ -21,18 +21,24 @@ def enabled() -> bool:
     return os.getenv("NABEX_MAGI2_WORKSPACE_ENABLED", "").strip() == "1"
 
 
+def magi25_enabled() -> bool:
+    return os.getenv("NABEX_MAGI25_ENABLED", "").strip() == "1"
+
+
 async def submit(form, uid, *, telegram_chat_id=None):
     from app.routers import web_workspace_api as ww
 
     if telegram_chat_id is not None and (telegram_chat_id != uid or uid <= 0):
         raise HTTPException(403, "MAGI-2 доступен в личном чате.")
-    if (telegram_chat_id is None and not enabled()) or ww.supabase is None:
+    model = form.get("model")
+    is_25 = model == magi2.MODEL_25
+    if (is_25 and not magi25_enabled()) or (not is_25 and telegram_chat_id is None and not enabled()) or ww.supabase is None:
         raise HTTPException(503, "MAGI-2 пока недоступен.")
     request_id = ww._normalize_workspace_video_client_request_id(form.get("client_request_id"))
     if not request_id:
         raise HTTPException(422, "Для MAGI-2 требуется идентификатор запроса.")
     try:
-        if form.get("model") != magi2.MODEL:
+        if model not in (magi2.MODEL, magi2.MODEL_25):
             raise ValueError("Unsupported MAGI-2 model")
         request = {
             "prompt": str(form.get("prompt") or "").strip(),
@@ -44,15 +50,19 @@ async def submit(form, uid, *, telegram_chat_id=None):
         }
         magi2.validate_options(
             request["prompt"], request["mode"], request["duration"], request["aspect_ratio"],
+            model=model,
         )
         magi2.validate_export_resolution(request["resolution"])
+        if is_25 and request["resolution"] != "1080p":
+            raise ValueError("Для MAGI-2.5 выберите 1080p.")
         tokens = magi2.token_price(request["duration"])
         if int(str(form.get("max_tokens") or "0")) < tokens:
             raise ValueError(f"Стоимость MAGI-2 — {tokens} ток. Обновите цену перед запуском.")
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
 
-    generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:magi2:{uid}:{request_id}"))
+    family = "magi25" if is_25 else "magi2"
+    generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:{family}:{uid}:{request_id}"))
     existing = await read_magi2_generation(ww.get_workspace_generation_row, uid, generation_id)
     if existing:
         from queue_redis import reliable_job_was_enqueued
@@ -73,7 +83,8 @@ async def submit(form, uid, *, telegram_chat_id=None):
         if form.get("last_frame"):
             request["last_frame_url"] = await _upload_image(ww, uid, form.get("last_frame"), "magi2_last_frame")
     elif mode == "omni_reference":
-        for medium, limit in (("image", 10), ("video", 5), ("audio", 5)):
+        limits = (50, 10, 10) if is_25 else (10, 5, 5)
+        for medium, limit in zip(("image", "video", "audio"), limits):
             files = form.getlist(f"reference_{medium}s")
             if len(files) > limit:
                 raise HTTPException(422, f"MAGI-2: не более {limit} {medium} референсов.")
@@ -87,12 +98,12 @@ async def submit(form, uid, *, telegram_chat_id=None):
                     await _upload_media(ww, uid, file, medium) for file in files
                 ]
     try:
-        magi2.build_payload(request, f"nabex-magi2-{generation_id}")
+        magi2.build_payload(request, f"nabex-{family}-{generation_id}", model=model)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
 
     row = {
-        "id": generation_id, "user_id": str(uid), "provider": "magi2", "model": magi2.MODEL,
+        "id": generation_id, "user_id": str(uid), "provider": "magi2", "model": model,
         "mode": mode, "prompt": request["prompt"], "status": "queued",
         "origin": "telegram" if telegram_chat_id else "workspace",
         "aspect_ratio": request["aspect_ratio"], "resolution": request["resolution"],
@@ -115,6 +126,8 @@ async def submit(form, uid, *, telegram_chat_id=None):
     }
     if telegram_chat_id is not None:
         job["telegram_chat_id"] = telegram_chat_id
+    if is_25:
+        job["model"] = model
     try:
         await transport.enqueue(job, transport.WEB_QUEUE)
     except transport.ToAPIsPending as exc:
@@ -199,7 +212,10 @@ async def process(job):
         raise RuntimeError("MAGI-2 generation row not found")
     if row["status"] in {"completed", "failed", "cancelled"}:
         return
-    if not os.getenv(magi2.KEY_ENV, "").strip():
+    model = job.get("model", magi2.MODEL)
+    if model not in (magi2.MODEL, magi2.MODEL_25) or model != (row.get("model") or magi2.MODEL):
+        raise RuntimeError("MAGI generation model does not match the queued job")
+    if not os.getenv(transport.PROFILES[model].key_env, "").strip():
         raise transport.ToAPIsPending("MAGI-2 provider key is missing on the worker")
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise transport.ToAPIsPending("MAGI-2 video tools are missing on the worker")
@@ -223,7 +239,7 @@ async def process(job):
 
     try:
         url = await transport.run(
-            request, job_id=generation_id, on_task_id=persist_task, model=magi2.MODEL,
+            request, job_id=generation_id, on_task_id=persist_task, model=model,
         )
         await _archive_exact_video(
             ww, uid, generation_id, url, request["duration"], request.get("resolution", "1080p"),
