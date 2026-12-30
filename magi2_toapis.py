@@ -25,8 +25,17 @@ def token_price(duration: int, *, model: str = MODEL) -> int:
     return (duration * per_five + 4) // 5
 
 
-def queued_token_price(duration: int, quoted_tokens: int | None, *, model: str = MODEL) -> int:
-    current = token_price(duration, model=model)
+def magi25_price(duration: int, reference_ms: int = 0) -> int:
+    base = token_price(duration, model=MODEL_25)
+    if type(reference_ms) is not int or reference_ms < 0:
+        raise ValueError("Invalid video reference length")
+    # Preserve the margin of the rounded no-reference tariff at $0.072/$0.050 per second.
+    output_cost = 72 * duration * 1000
+    return base + (base * 50 * reference_ms + output_cost - 1) // output_cost
+
+
+def queued_token_price(duration: int, quoted_tokens: int | None, *, model: str = MODEL, reference_ms: int = 0) -> int:
+    current = magi25_price(duration, reference_ms) if model == MODEL_25 else token_price(duration, model=model)
     if model == MODEL_25:
         if type(quoted_tokens) is not int or quoted_tokens != current:
             raise ValueError("Invalid MAGI-2.5 price on queued job")
