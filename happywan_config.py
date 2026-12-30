@@ -49,7 +49,9 @@ def _has_worker_credentials(values) -> bool:
     )
 
 
-def _staging_queue_environment_allowed(values) -> bool:
+def happywan_staging_queue_redis_url_allowed(env=None) -> bool:
+    """Allow only the explicitly confirmed and isolated staging queue."""
+    values = os.environ if env is None else env
     if not _env_enabled(values.get("HAPPYWAN_STAGING_MODE")):
         return False
     if _env_enabled(values.get("HAPPYWAN_PRODUCTION_MODE")):
@@ -107,7 +109,7 @@ def _production_queue_environment_allowed(values) -> bool:
 
 def _staging_worker_environment_allowed(values) -> bool:
     return (
-        _staging_queue_environment_allowed(values)
+        happywan_staging_queue_redis_url_allowed(values)
         and _has_worker_credentials(values)
     )
 
@@ -123,7 +125,7 @@ def happywan_queue_redis_url_allowed(env=None) -> bool:
     """Allow producers only in explicitly confirmed staging or Production with exact host allowlists."""
     values = os.environ if env is None else env
     if _env_enabled(values.get("HAPPYWAN_STAGING_MODE")):
-        return _staging_queue_environment_allowed(values)
+        return happywan_staging_queue_redis_url_allowed(values)
     if _env_enabled(values.get("HAPPYWAN_PRODUCTION_MODE")):
         return _production_queue_environment_allowed(values)
     return False

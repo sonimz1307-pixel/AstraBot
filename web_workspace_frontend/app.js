@@ -596,7 +596,6 @@ function renderStudioIcon(iconKey) {
 
 
 const HAPPYWAN_NABEX_TOKENS_PER_SECOND = { '480P': 1, '720P': 2, '1080P': 4 };
-const HAPPYWAN_PREVIEW = true; // Hard lock until provider, queue, billing and refund safety checks pass.
 const SEEDANCE25_PREVIEW = SEEDANCE25_UI_PREVIEW || !['nabex.ru', 'www.nabex.ru'].includes(window.location.hostname); // Keep preview and non-production hosts locked.
 
 const VIDEO_REGISTRY = {
@@ -785,7 +784,9 @@ const VIDEO_REGISTRY = {
     },
   },
   happywan: {
-    name: 'HappyWan · Preview',
+    get name() {
+      return state.me?.happywan_workspace_text_to_video_enabled === true ? 'HappyWan' : 'HappyWan · Preview';
+    },
     models: {
       'happywan-standard': {
         name: 'HappyWan',
@@ -3286,6 +3287,10 @@ function getKling3NewElements() {
   })).slice(0, 3);
 }
 
+function happyWanTextToVideoAllowed() {
+  return state.me?.happywan_workspace_text_to_video_enabled === true && state.video.mode === 'text_to_video';
+}
+
 function getVideoRunCost() {
   syncVideoSelection();
   if (state.video.provider === 'kling45') {
@@ -3308,6 +3313,18 @@ function getVideoRunCost() {
   if (state.video.provider === 'happywan') {
     const resolution = String(state.video.resolution || '720P').toUpperCase();
     const rate = HAPPYWAN_NABEX_TOKENS_PER_SECOND[resolution] || HAPPYWAN_NABEX_TOKENS_PER_SECOND['720P'];
+    if (happyWanTextToVideoAllowed()) {
+      const parsedDuration = Number.parseInt(state.video.duration, 10);
+      const duration = Number.isNaN(parsedDuration) ? 5 : parsedDuration;
+      const seconds = duration === -1 ? 45 : Math.max(2, Math.min(45, duration));
+      const tokens = seconds * rate;
+      return {
+        known: true,
+        tokens,
+        label: `▶ Запуск • ${tokens} ${pluralizeTokens(tokens)}`,
+        helper: `${seconds} сек. × ${rate} ток./сек.`,
+      };
+    }
     const tariff = `480p — ${HAPPYWAN_NABEX_TOKENS_PER_SECOND['480P']}, 720p — ${HAPPYWAN_NABEX_TOKENS_PER_SECOND['720P']}, 1080p — ${HAPPYWAN_NABEX_TOKENS_PER_SECOND['1080P']} токена/сек`;
     return {
       known: false,
@@ -3450,12 +3467,12 @@ function getVideoRunCost() {
 
 function isVideoRunLocked() {
   const status = String(state.video.lastStatus || '').toLowerCase();
-  return !!state.video.isGenerating || (state.video.provider === 'kling45' && state.me?.kling45_pilot_enabled !== true) || (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) || (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
+  return !!state.video.isGenerating || (state.video.provider === 'kling45' && state.me?.kling45_pilot_enabled !== true) || (state.video.provider === 'happywan' && !happyWanTextToVideoAllowed()) || (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
 }
 
 function videoRunButtonLabel() {
   if (state.video.provider === 'kling45') return getVideoRunCost().label;
-  if (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) return getVideoRunCost().label;
+  if (state.video.provider === 'happywan' && !happyWanTextToVideoAllowed()) return getVideoRunCost().label;
   if (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) return getVideoRunCost().label;
   if (isVideoRunLocked()) return '⏳ Генерация...';
   const cost = getVideoRunCost();
@@ -8005,7 +8022,11 @@ function renderVideoInspector() {
   syncVideoSelection();
   const providerOptions = Object.entries(VIDEO_REGISTRY).map(([id, provider]) => `<option value="${escapeHtml(id)}" ${state.video.provider === id ? 'selected' : ''}>${escapeHtml(provider.name)}</option>`).join('');
   const modelOptions = Object.entries(videoProviderConfig().models).map(([id, model]) => `<option value="${escapeHtml(id)}" ${state.video.model === id ? 'selected' : ''}>${escapeHtml(model.name)}</option>`).join('');
-  const modeOptions = Object.entries(videoModelConfig().modes).map(([id, mode]) => `<option value="${escapeHtml(id)}" ${state.video.mode === id ? 'selected' : ''}>${escapeHtml(mode.name)}</option>`).join('');
+  const modeOptions = Object.entries(videoModelConfig().modes).map(([id, mode]) => {
+    const preview = state.video.provider === 'happywan' &&
+      state.me?.happywan_workspace_text_to_video_enabled === true && id !== 'text_to_video';
+    return `<option value="${escapeHtml(id)}" ${state.video.mode === id ? 'selected' : ''}>${escapeHtml(mode.name)}${preview ? ' · Preview' : ''}</option>`;
+  }).join('');
 
   if (state.video.panel === 'library') {
     const items = state.history.items || [];
@@ -8234,7 +8255,8 @@ function renderVideoModeFields(model) {
       aspectRatioField
     );
     parts.push(`<div class="inspector-card">${fieldTogglePanel('Generate audio', 'video_enableAudio', state.video.enableAudio, 'Управляет генерацией звука HappyWan.', state.video.enableAudio ? 'Аудио включено' : 'Аудио отключено')}</div>`);
-    parts.push('<div class="inspector-card"><div class="help-text">HappyWan Standard: 480p — 1, 720p — 2, 1080p — 4 токена/сек. Для Edit/Extend и видео-референсов учитывается длительность входного видео. Платные генерации заблокированы до завершения безопасной проверки.</div></div>');
+    const availability = happyWanTextToVideoAllowed() ? '' : ' Этот режим доступен только в Preview.';
+    parts.push(`<div class="inspector-card"><div class="help-text">HappyWan Standard: 480p — 1, 720p — 2, 1080p — 4 токена/сек. Для Edit/Extend и видео-референсов учитывается длительность входного видео.${availability}</div></div>`);
     return parts.join('');
   }
 
@@ -10152,8 +10174,8 @@ async function runVideo() {
   if (!requireAuth()) return;
   syncVideoSelection();
   if (state.video.isGenerating) return;
-  if (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) {
-    toast('info', 'Тариф HappyWan утверждён', '480p — 1, 720p — 2, 1080p — 4 токена/сек. Генерации останутся отключёнными до завершения безопасной проверки.');
+  if (state.video.provider === 'happywan' && !happyWanTextToVideoAllowed()) {
+    toast('info', 'HappyWan · Preview', 'Запуск в этом режиме пока недоступен.');
     return;
   }
   if (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) {
@@ -10184,7 +10206,7 @@ async function runVideo() {
     form.append('client_request_id', state.video.clientRequestId);
   }
   form.append('quality', String(state.video.quality || ''));
-  if (['seedance', 'seedance_kie', 'seedance25'].includes(state.video.provider)) {
+  if (['seedance', 'seedance_kie', 'seedance25', 'happywan'].includes(state.video.provider)) {
     const authorizedCost = getVideoRunCost();
     if (authorizedCost.known && Number.isSafeInteger(Number(authorizedCost.tokens)) && Number(authorizedCost.tokens) > 0) {
       // The server compares its measured charge against this user-visible authorization ceiling.

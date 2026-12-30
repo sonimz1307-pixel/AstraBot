@@ -108,7 +108,7 @@ from wan3_billing import (
 )
 from wan3_queue_guard import wan3_queue_conflicts
 import magi2_workspace
-from happywan_config import HAPPYWAN_QUEUE_NAME, happywan_queue_redis_url_allowed
+from happywan_config import HAPPYWAN_QUEUE_NAME, happywan_queue_redis_url_allowed, happywan_staging_queue_redis_url_allowed
 from happywan_queue_guard import happywan_queue_conflicts
 from happywan_billing import (
     HappyWanBillingUnconfirmed, HappyWanInsufficientBalance,
@@ -285,6 +285,7 @@ def _workspace_auth_payload(response: Response, *, account: Dict[str, Any]) -> D
         "user": {
             **token_user,
             **_workspace_kling45_capabilities(token_user.get("linked_telegram_user_id")),
+            "happywan_workspace_text_to_video_enabled": _workspace_happywan_text_to_video_enabled(),
             "magi2_workspace_enabled": magi2_workspace.enabled(),
         },
         "balance_tokens": int(get_balance(int(account["id"])) or 0),
@@ -1406,6 +1407,7 @@ def _workspace_user_payload(user: Dict[str, Any]) -> Dict[str, Any]:
         linked_tg = None
     return {
         **_workspace_kling45_capabilities(linked_tg),
+        "happywan_workspace_text_to_video_enabled": _workspace_happywan_text_to_video_enabled(),
         "magi2_workspace_enabled": magi2_workspace.enabled(),
         "workspace_user_id": account_id,
         "telegram_user_id": account_id,
@@ -6720,10 +6722,7 @@ def _workspace_video_charge_spec(
     return {"tokens": 0, "charge_reason": "", "refund_reason": "workspace_video_refund", "meta": {"origin": "workspace_video", "provider": provider, "model": model, "mode": mode}}
 
 
-def _workspace_seedance_price_limit(provider: str, raw_value: Any) -> Optional[int]:
-    """Require Seedance clients to authorize the total shown before launch."""
-    if provider not in {"seedance", "seedance_kie", "seedance25"}:
-        return None
+def _workspace_video_price_limit(raw_value: Any) -> int:
     value = str(raw_value or "").strip()
     if not value.isascii() or not value.isdigit() or len(value) > 9 or int(value) <= 0:
         raise HTTPException(
@@ -6731,6 +6730,21 @@ def _workspace_seedance_price_limit(provider: str, raw_value: Any) -> Optional[i
             detail="Обновите страницу перед запуском модели и проверьте стоимость. Токены не списаны.",
         )
     return int(value)
+
+
+def _workspace_seedance_price_limit(provider: str, raw_value: Any) -> Optional[int]:
+    """Require Seedance clients to authorize the total shown before launch."""
+    if provider not in {"seedance", "seedance_kie", "seedance25"}:
+        return None
+    return _workspace_video_price_limit(raw_value)
+
+
+def _workspace_happywan_text_to_video_enabled() -> bool:
+    return (
+        HAPPYWAN_GENERATION_ENABLED
+        and happywan_staging_queue_redis_url_allowed()
+        and not happywan_queue_conflicts(HAPPYWAN_QUEUE_NAME)
+    )
 
 
 @router.post("/video/run")
@@ -6785,6 +6799,7 @@ async def workspace_video_run(
     if provider not in supported:
         raise HTTPException(status_code=400, detail=f"Provider {provider} is not supported in /video/run yet")
     seedance_price_limit = _workspace_seedance_price_limit(provider, form.get("max_tokens"))
+    happywan_price_limit = None
     if provider == "happywan":
         if not HAPPYWAN_GENERATION_ENABLED:
             raise HTTPException(
@@ -6799,6 +6814,10 @@ async def workspace_video_run(
         queue_conflicts = happywan_queue_conflicts(HAPPYWAN_QUEUE_NAME)
         if queue_conflicts:
             raise HTTPException(status_code=503, detail="HappyWan queue misconfigured: " + ", ".join(queue_conflicts) + ". Tokens were not charged.")
+        if happywan_staging_queue_redis_url_allowed():
+            if mode != "text_to_video":
+                raise HTTPException(status_code=409, detail="На staging доступен только режим HappyWan «Текст → видео». Токены не списаны.")
+            happywan_price_limit = _workspace_video_price_limit(form.get("max_tokens"))
         try:
             happywan_tokens_for_seconds(resolution=resolution, duration=duration, input_video_seconds=0.0, tier="standard")
         except ValueError as exc:
@@ -7448,6 +7467,11 @@ async def workspace_video_run(
         kling3_kie_multi_shots=kling3_kie_multi_shots,
     )
     cost_tokens = int(charge.get("tokens") or 0)
+    if happywan_price_limit is not None and cost_tokens > happywan_price_limit:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Стоимость HappyWan изменилась: {cost_tokens} ток. Обновите страницу и проверьте цену. Токены не списаны.",
+        )
     if seedance_price_limit is not None and cost_tokens > seedance_price_limit:
         raise HTTPException(
             status_code=422,

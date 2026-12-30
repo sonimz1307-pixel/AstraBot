@@ -71,7 +71,7 @@
     scriptPromise = paymentsPromise
         .then(function () {
             if (hasExistingScript('app.js')) return true;
-            return loadClassicScript('./app.js?v=mobile-showcase-20261223-v1');
+            return loadClassicScript('./app.js?v=mobile-showcase-20261223-v1-happywan-text-staging');
         })
         .then(function () {
             loaded = true;
