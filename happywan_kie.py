@@ -10,7 +10,7 @@ from typing import Any, Callable, Dict, Optional, Sequence
 from urllib.parse import urlsplit
 
 
-from happywan_config import HAPPYWAN_QUEUE_NAME
+from happywan_config import HAPPYWAN_QUEUE_NAME, HAPPYWAN_STAGING_MOCK_QUEUE, happywan_staging_mock_allowed
 from happywan_transport import (
     HappyWanFailed, HappyWanPending, RedisHappyWanJournal, poll_happywan, rejected_happywan, submit_happywan,
 )
@@ -402,6 +402,17 @@ async def run_happywan_video(
     job_id = str(job_id or "").strip()
     if not job_id or not str(charge_ref_id or "").strip():
         raise HappyWanKieError("HappyWan job ID and charge reference are required")
+    mock_staging = HAPPYWAN_QUEUE_NAME == HAPPYWAN_STAGING_MOCK_QUEUE
+    if mock_staging and not happywan_staging_mock_allowed():
+        raise HappyWanKieError("HappyWan mock KIE requires the dedicated isolated staging queue")
+    if mock_staging and (
+        mode != "auto" or any((
+            first_frame, last_frame, first_frame_url, last_frame_url,
+            reference_images, reference_videos, reference_audios,
+            reference_image_urls, reference_video_urls, reference_audio_urls,
+        ))
+    ):
+        raise HappyWanKieError("HappyWan mock KIE only accepts text-to-video")
     if not HAPPYWAN_GENERATION_ENABLED and not task_id and initial_submission:
         raise HappyWanKieError("HappyWan generation is disabled pending safety verification")
     if not task_id:
@@ -415,11 +426,19 @@ async def run_happywan_video(
         raise HappyWanKieError("HappyWan generation is disabled pending safety verification")
     if tier != "standard":
         raise HappyWanKieError("HappyWan Prime is disabled until its separate input/output rates are verified")
-    if not KIE_API_TOKEN:
+    token = KIE_API_TOKEN
+    transport = None
+    if mock_staging:
+        from happywan_staging_kie import MOCK_TOKEN, staging_kie_transport
+
+        token = MOCK_TOKEN
+        transport = staging_kie_transport(job_id)
+    if not token:
         raise HappyWanKieError("KIE API token is not configured")
     import httpx
     timeout = httpx.Timeout(max(60.0, HAPPYWAN_TIMEOUT_SECONDS + 120.0), connect=60.0)
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+    client_options = {"transport": transport, "trust_env": False} if mock_staging else {}
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, **client_options) as client:
         if task_id:
             await _notify_task_id(on_task_id, task_id)
         else:
@@ -456,7 +475,7 @@ async def run_happywan_video(
             try:
                 task_id = await submit_happywan(
                     client=client, journal=journal, job_id=job_id,
-                    payload=request, token=KIE_API_TOKEN, initial_submission=bool(can_create),
+                    payload=request, token=token, initial_submission=bool(can_create),
                 )
             except HappyWanFailed as exc:
                 raise HappyWanTaskFailedError(str(exc)) from exc
@@ -468,7 +487,7 @@ async def run_happywan_video(
         last_error = ""
         while True:
             try:
-                result = await poll_happywan(client=client, task_id=task_id, token=KIE_API_TOKEN)
+                result = await poll_happywan(client=client, task_id=task_id, token=token)
                 if result:
                     urls = result.get("result_urls") or []
                     if urls:

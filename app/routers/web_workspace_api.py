@@ -25,7 +25,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 import httpx
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile, File, Form
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ai_chat import openai_chat_answer
@@ -108,7 +108,13 @@ from wan3_billing import (
 )
 from wan3_queue_guard import wan3_queue_conflicts
 import magi2_workspace
-from happywan_config import HAPPYWAN_QUEUE_NAME, happywan_queue_redis_url_allowed, happywan_staging_queue_redis_url_allowed
+from happywan_config import (
+    HAPPYWAN_QUEUE_NAME,
+    happywan_queue_redis_url_allowed,
+    happywan_staging_mock_allowed,
+    happywan_staging_queue_redis_url_allowed,
+)
+from happywan_staging_kie import FIXTURE_FILE as HAPPYWAN_STAGING_FIXTURE_FILE, FIXTURE_ROUTE as HAPPYWAN_STAGING_FIXTURE_ROUTE
 from happywan_queue_guard import happywan_queue_conflicts
 from happywan_billing import (
     HappyWanBillingUnconfirmed, HappyWanInsufficientBalance,
@@ -5368,6 +5374,13 @@ async def workspace_balance(user: Dict[str, Any] = Depends(get_current_workspace
     return {"ok": True, "balance_tokens": balance, "subscription": _workspace_subscription_payload(uid)}
 
 
+@router.get(HAPPYWAN_STAGING_FIXTURE_ROUTE, include_in_schema=False)
+async def workspace_happywan_staging_fixture() -> FileResponse:
+    if not happywan_staging_mock_allowed() or not HAPPYWAN_STAGING_FIXTURE_FILE.is_file():
+        raise HTTPException(status_code=404, detail="Not found")
+    return FileResponse(HAPPYWAN_STAGING_FIXTURE_FILE, media_type="video/mp4")
+
+
 @router.get("/balance/history")
 async def workspace_balance_history(limit: int = 30, user: Dict[str, Any] = Depends(get_current_workspace_user)) -> Dict[str, Any]:
     uid = int(user.get("workspace_user_id") or user["telegram_user_id"])
@@ -6743,6 +6756,7 @@ def _workspace_happywan_text_to_video_enabled() -> bool:
     return (
         HAPPYWAN_GENERATION_ENABLED
         and happywan_staging_queue_redis_url_allowed()
+        and happywan_queue_redis_url_allowed()
         and not happywan_queue_conflicts(HAPPYWAN_QUEUE_NAME)
     )
 

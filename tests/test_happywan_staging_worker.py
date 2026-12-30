@@ -1,5 +1,11 @@
 """Environment validation tests for the shared HappyWan staging entrypoint."""
 import unittest
+from unittest.mock import patch
+
+import httpx
+
+from happywan_config import HAPPYWAN_STAGING_MOCK_QUEUE, happywan_queue_redis_url_allowed, happywan_staging_mock_allowed
+from happywan_staging_kie import FIXTURE_ROUTE, MOCK_TOKEN, staging_kie_transport
 
 from happywan_staging_worker import (
     _STAGING_CONFIRMATION,
@@ -81,6 +87,43 @@ class HappyWanStagingEntrypointTests(unittest.TestCase):
     def test_malformed_supabase_url_is_rejected(self):
         with self.assertRaisesRegex(RuntimeError, "Invalid staging SUPABASE_URL"):
             validate_staging_environment(self._env(SUPABASE_URL="https://[broken"))
+
+    def test_mock_queue_requires_safe_staging_and_no_real_kie_key(self):
+        env = self._env(
+            HAPPYWAN_QUEUE_NAME=HAPPYWAN_STAGING_MOCK_QUEUE,
+            HAPPYWAN_STAGING_API_ORIGIN="https://nabex-backend-stage.onrender.com",
+            KIE_API_TOKEN="",
+        )
+        validate_staging_environment(env)
+        self.assertTrue(happywan_staging_mock_allowed(env))
+        self.assertTrue(happywan_queue_redis_url_allowed(env))
+        for overrides in (
+            {"HAPPYWAN_STAGING_API_ORIGIN": "https://nabex.ru"},
+            {"HAPPYWAN_PRODUCTION_MODE": "1"},
+            {"HAPPYWAN_PRODUCTION_SUPABASE_HOST": "nabex-supabase-stage.example.net"},
+        ):
+            with self.subTest(overrides=overrides):
+                rejected = {**env, **overrides}
+                self.assertFalse(happywan_staging_mock_allowed(rejected))
+                self.assertFalse(happywan_queue_redis_url_allowed(rejected))
+
+    def test_mock_transport_only_serves_the_current_task(self):
+        origin = "https://nabex-backend-stage.onrender.com"
+        env = self._env(
+            HAPPYWAN_QUEUE_NAME=HAPPYWAN_STAGING_MOCK_QUEUE,
+            HAPPYWAN_STAGING_API_ORIGIN=origin,
+        )
+        with patch.dict("os.environ", env, clear=True):
+            transport = staging_kie_transport("staging-test")
+        with httpx.Client(transport=transport, headers={"Authorization": f"Bearer {MOCK_TOKEN}"}) as client:
+            base = "https://api.kie.ai/api/v1/jobs"
+            task = client.post(base + "/createTask", json={
+                "model": "happywan/video", "input": {"reference_task_type": "auto"},
+            }).json()["data"]["taskId"]
+            details = client.get(base + "/recordInfo", params={"taskId": task}).json()["data"]
+            self.assertIn(origin + "/api/workspace" + FIXTURE_ROUTE, details["resultJson"])
+            with self.assertRaisesRegex(ValueError, "task ID mismatch"):
+                client.get(base + "/recordInfo", params={"taskId": "different-task"})
 
 
 if __name__ == "__main__":

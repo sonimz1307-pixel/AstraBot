@@ -8,6 +8,11 @@ HAPPYWAN_CONCURRENCY = max(1, int(os.getenv("HAPPYWAN_CONCURRENCY", "1") or "1")
 HAPPYWAN_RELIABLE_STALE_SEC = max(120, int(os.getenv("HAPPYWAN_RELIABLE_STALE_SEC", "300") or "300"))
 HAPPYWAN_RELIABLE_TOUCH_SEC = max(15, int(os.getenv("HAPPYWAN_RELIABLE_TOUCH_SEC", "60") or "60"))
 HAPPYWAN_ORPHAN_GRACE_SEC = max(300, int(os.getenv("HAPPYWAN_ORPHAN_GRACE_SEC", "900") or "900"))
+HAPPYWAN_STAGING_MOCK_QUEUE = "happywan-workspace-mock-staging"
+WORKSPACE_STAGING_API_ORIGINS = frozenset({
+    "https://nabex-backend-stage.onrender.com",
+    "https://nabex-gpt-image26-backend-staging-fqw8.onrender.com",
+})
 
 _STAGING_CONFIRMATION = "I_CONFIRM_HAPPYWAN_STAGING_ONLY"
 _PRODUCTION_CONFIRMATION = "I_CONFIRM_HAPPYWAN_PRODUCTION_ONLY"
@@ -36,16 +41,16 @@ def _is_known_production_redis_host(host: str) -> bool:
     return any(marker in normalized for marker in _PRODUCTION_REDIS_HOST_MARKERS)
 
 
-def _has_worker_credentials(values) -> bool:
+def _has_worker_credentials(values, *, require_kie: bool = True) -> bool:
     return bool(
         any(
             str(values.get(key) or "").strip()
             for key in ("SUPABASE_SERVICE_KEY", "SUPABASE_SERVICE_ROLE_KEY")
         )
-        and any(
+        and (not require_kie or any(
             str(values.get(key) or "").strip()
             for key in ("KIE_API_TOKEN", "KIE_API_KEY", "KIE_AI_API_KEY")
-        )
+        ))
     )
 
 
@@ -108,6 +113,8 @@ def _production_queue_environment_allowed(values) -> bool:
 
 
 def _staging_worker_environment_allowed(values) -> bool:
+    if _uses_staging_mock_queue(values):
+        return happywan_staging_mock_allowed(values) and _has_worker_credentials(values, require_kie=False)
     return (
         happywan_staging_queue_redis_url_allowed(values)
         and _has_worker_credentials(values)
@@ -121,9 +128,26 @@ def _production_worker_environment_allowed(values) -> bool:
     )
 
 
+def _uses_staging_mock_queue(values) -> bool:
+    return str(values.get("HAPPYWAN_QUEUE_NAME") or "").strip() == HAPPYWAN_STAGING_MOCK_QUEUE
+
+
+def happywan_staging_mock_allowed(env=None) -> bool:
+    values = os.environ if env is None else env
+    production_host = str(values.get("HAPPYWAN_PRODUCTION_SUPABASE_HOST") or "").strip().lower().rstrip(".")
+    return (
+        _uses_staging_mock_queue(values)
+        and happywan_staging_queue_redis_url_allowed(values)
+        and _url_host(values.get("SUPABASE_URL"), {"https"}) not in {"", production_host}
+        and str(values.get("HAPPYWAN_STAGING_API_ORIGIN") or "").strip() in WORKSPACE_STAGING_API_ORIGINS
+    )
+
+
 def happywan_queue_redis_url_allowed(env=None) -> bool:
     """Allow producers only in explicitly confirmed staging or Production with exact host allowlists."""
     values = os.environ if env is None else env
+    if _uses_staging_mock_queue(values):
+        return happywan_staging_mock_allowed(values)
     if _env_enabled(values.get("HAPPYWAN_STAGING_MODE")):
         return happywan_staging_queue_redis_url_allowed(values)
     if _env_enabled(values.get("HAPPYWAN_PRODUCTION_MODE")):
@@ -135,6 +159,8 @@ def happywan_worker_startup_allowed(env=None) -> bool:
     """Require worker opt-in, provider credentials, and exact environment allowlists."""
     values = os.environ if env is None else env
     if not _env_enabled(values.get("HAPPYWAN_WORKER_ENABLED")):
+        return False
+    if _uses_staging_mock_queue(values) and not happywan_staging_mock_allowed(values):
         return False
     if _env_enabled(values.get("HAPPYWAN_STAGING_MODE")):
         return _staging_worker_environment_allowed(values)

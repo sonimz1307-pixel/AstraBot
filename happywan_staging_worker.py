@@ -10,7 +10,7 @@ import asyncio
 import os
 from urllib.parse import urlsplit
 
-from happywan_config import happywan_worker_startup_allowed
+from happywan_config import happywan_staging_mock_allowed, happywan_worker_startup_allowed
 
 _STAGING_CONFIRMATION = "I_CONFIRM_HAPPYWAN_STAGING_ONLY"
 
@@ -40,7 +40,7 @@ def validate_staging_environment(env=None) -> None:
         )
     if not str(values.get("SUPABASE_SERVICE_KEY") or "").strip():
         raise RuntimeError("Staging SUPABASE_SERVICE_KEY is missing.")
-    if not any(
+    if not happywan_staging_mock_allowed(values) and not any(
         str(values.get(key) or "").strip()
         for key in ("KIE_API_TOKEN", "KIE_API_KEY", "KIE_AI_API_KEY")
     ):
@@ -59,7 +59,7 @@ async def main() -> None:
     # Keep this staging entrypoint non-billable. A real provider smoke test
     # requires a separate explicit decision and must not be enabled here.
     from happywan_kie import HAPPYWAN_GENERATION_ENABLED
-    if HAPPYWAN_GENERATION_ENABLED:
+    if HAPPYWAN_GENERATION_ENABLED and not happywan_staging_mock_allowed():
         raise RuntimeError("Staging entrypoint refuses to run while provider submissions are enabled.")
 
     # Deferred import: no HappyWan worker or Redis clients are loaded until

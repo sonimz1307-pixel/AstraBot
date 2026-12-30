@@ -106,7 +106,7 @@ class ModelSurfaceParityTests(unittest.TestCase):
     def test_happywan_staging_entrypoint_isolated_and_fail_closed(self):
         entrypoint = _read("happywan_staging_worker.py")
         validation_call = "    validate_staging_environment()"
-        provider_guard = "    if HAPPYWAN_GENERATION_ENABLED:"
+        provider_guard = "    if HAPPYWAN_GENERATION_ENABLED and not happywan_staging_mock_allowed():"
         worker_import = "    from happywan_worker import run_happywan_worker"
         self.assertIn("HAPPYWAN_STAGING_SUPABASE_HOST", entrypoint)
         self.assertIn("HAPPYWAN_STAGING_CONFIRMATION", entrypoint)
