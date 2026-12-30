@@ -189,6 +189,9 @@ def create_app():
 <label>Модель <select id="model"><option value="muse-video-2:5">Muse Video 2 · 720p · 5 сек. · 2 токена</option><option value="muse-video-2:10">Muse Video 2 · 720p · 10 сек. · 4 токена</option><option value="" selected>Выберите модель</option><option value="seedance-kie-480p">Seedance 2.0 Fast · 480p · 4 секунды</option><option value="seedance-kie-1080p">Seedance 2.0 Standard · 1080p · 4 s</option><option value="seedance25-480p">Seedance 2.5 · 480p · 4 s</option><option value="seedance25-720p">Seedance 2.5 · 720p · 4 s</option></select></label><button type="button" data-test="failure">Проверить возврат</button>
 <button type="button" data-test="video">Создать видео с роботом</button>
 <p><a href="/staging/happywan">HappyWan Standard · тестовое видео</a></p>
+<form id="magi25-price"><h2>MAGI 2.5 · 5 секунд</h2>
+<label>Видеореференс (необязательно) <input type="file" accept="video/mp4,video/quicktime" multiple></label>
+<button>Создать за 7 ток.</button> <output aria-live="polite"></output></form>
 <form id="magi-frame"><h2>MAGI-2</h2>
 <label>Первый кадр (PNG) <input type="file" name="start_frame" accept="image/png" required></label>
 <button>Отправить кадр в тестовую очередь</button><output></output></form>
@@ -249,6 +252,60 @@ document.querySelector('form').addEventListener('submit', async event => {
     showTests('Согласия сохранены в тестовой базе NABEX.');
   } catch (error) { status.textContent = error.message; button.disabled = false; }
 });
+const magiForm = document.querySelector('#magi25-price');
+const magiFiles = magiForm.querySelector('input');
+const magiButton = magiForm.querySelector('button');
+const magiStatus = magiForm.querySelector('output');
+let quoteSequence = 0, magiPrice = 7;
+function videoLengthMs(file) {
+  return new Promise((resolve,reject) => {
+    const url = URL.createObjectURL(file), video = document.createElement('video');
+    const timer = setTimeout(() => finish(NaN), 10000);
+    function finish(seconds) {
+      clearTimeout(timer);
+      video.onloadedmetadata = video.onerror = null;
+      URL.revokeObjectURL(url);
+      if (Number.isFinite(seconds) && seconds > 0) resolve(Math.ceil(seconds * 1000));
+      else reject(new Error('Не удалось определить длительность видео.'));
+    }
+    video.onloadedmetadata = () => finish(video.duration);
+    video.onerror = () => finish(NaN);
+    video.preload = 'metadata';
+    video.src = url;
+  });
+}
+magiFiles.onchange = async () => {
+  const sequence = ++quoteSequence;
+  magiPrice = null;
+  magiButton.disabled = true;
+  magiButton.textContent = 'Считаем стоимость…';
+  magiStatus.textContent = '';
+  try {
+    const lengths = await Promise.all(Array.from(magiFiles.files, videoLengthMs));
+    if (sequence !== quoteSequence) return;
+    magiPrice = 7 + Math.ceil(7 * 50 * lengths.reduce((a,b) => a+b,0) / 360000);
+    magiButton.textContent = 'Создать за ' + magiPrice + ' ток.';
+    magiButton.disabled = false;
+  } catch (error) { if (sequence === quoteSequence) magiStatus.textContent = error.message; }
+};
+magiForm.onsubmit = async event => {
+  event.preventDefault();
+  if (magiPrice === null || magiButton.disabled) return;
+  magiButton.disabled = magiFiles.disabled = true;
+  const fields = new FormData();
+  for (const file of magiFiles.files) fields.append('reference_videos',file);
+  for (const [key,value] of Object.entries({provider:'magi2', model:'magi-2.5', duration:'5',
+    resolution:'1080p', mode:magiFiles.files.length?'omni_reference':'text_to_video',
+    aspect_ratio:'9:16', prompt:'NABEX MAGI25 ROBOT', max_tokens:String(magiPrice),
+    client_request_id:crypto.randomUUID()})) fields.set(key,value);
+  try {
+    const response = await fetch('/api/workspace/video/run',{method:'POST',body:fields});
+    const data = await response.json();
+    if (!response.ok) throw Error(data.detail);
+    magiStatus.textContent = 'Заявка ' + data.generation_id + ' · ' + data.cost_tokens + ' ток.';
+  } catch (error) { magiStatus.textContent = error.message; }
+  finally { magiButton.disabled = magiFiles.disabled = false; }
+};
 document.querySelector('#magi-frame').addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -562,7 +619,7 @@ document.querySelector('#tests').addEventListener('click', async event => {
                     return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
             if form.get("provider") == "magi2" and form.get("model") == "magi-2.5":
                 if (request.headers.get("origin") != stage_origin or form.get("duration") != "5"
-                        or form.get("resolution") not in {"1080p", "720p", "4K"} or form.get("mode") != "text_to_video"
+                        or form.get("resolution") not in {"1080p", "720p", "4K"} or form.get("mode") not in {"text_to_video", "omni_reference"}
                         or form.get("prompt") not in {"NABEX MAGI25 ROBOT", "NABEX MAGI25 FAILURE"}):
                     return JSONResponse({"detail":"Unsupported MAGI-2.5 fixture"}, status_code=422)
                 from magi25_stage.magi2_workspace import submit

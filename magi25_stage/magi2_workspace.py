@@ -63,6 +63,15 @@ async def submit(form, uid, *, telegram_chat_id=None):
                                    request["aspect_ratio"], model=model)
             magi2.validate_export_resolution(request["resolution"])
             tokens = magi2.token_price(request["duration"])
+        if is_25 and request["mode"] == "omni_reference":
+            videos = form.getlist("reference_videos")
+            if len(videos) > 10:
+                raise ValueError("MAGI 2.5: максимум 10 видеореференсов.")
+            reference_ms = 0
+            for video in videos:
+                reference_ms += await _reference_duration_ms(video)
+            request["reference_ms"] = reference_ms
+            tokens = magi2.magi25_price(request["duration"], reference_ms)
         confirmed = int(str(form.get("max_tokens") or "0"))
         if confirmed < tokens or (is_muse and confirmed != tokens):
             raise ValueError(f"Стоимость — {tokens} ток. Обновите цену перед запуском.")
@@ -159,6 +168,27 @@ async def _upload_image(ww, uid, file, slot):
     return ww._upload_workspace_input_image(uid, raw, filename=file.filename, slot=slot)
 
 
+async def _reference_duration_ms(file):
+    import math
+    from app.services.trend_assets import validate_media, TrendAssetError
+
+    if not getattr(file, "filename", None):
+        raise ValueError("Выберите файл видеореференса.")
+    limit = 50 * 1024 * 1024
+    raw = await file.read(limit + 1)
+    await file.seek(0)
+    if len(raw) > limit:
+        raise ValueError("Размер видеореференса превышает 50 МБ.")
+    try:
+        _, _, _, metadata = await asyncio.to_thread(validate_media, raw, "video")
+        seconds = metadata["duration_seconds"]
+        if not math.isfinite(seconds) or seconds <= 0:
+            raise ValueError("Некорректная длительность видеореференса.")
+        return math.ceil(seconds * 1000)
+    except TrendAssetError as exc:
+        raise ValueError("Не удалось определить длительность видеореференса.") from exc
+
+
 async def _upload_media(ww, uid, file, medium):
     from app.services.workspace_worker_jobs import _workspace_upload_url
 
@@ -238,7 +268,8 @@ async def process(job):
         if type(job.get("cost_tokens")) is not int or job["cost_tokens"] != tokens:
             raise ValueError("Invalid Muse Video 2 queued price")
     else:
-        tokens = magi2.queued_token_price(request["duration"], job.get("cost_tokens"), model=model)
+        tokens = magi2.queued_token_price(request["duration"], job.get("cost_tokens"), model=model,
+                                         reference_ms=request.get("reference_ms", 0))
     refund_message = f" Возврат на баланс: {tokens} ток."
     fingerprint = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
     charge = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "charge")
