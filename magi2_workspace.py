@@ -76,7 +76,7 @@ async def submit(form, uid, *, telegram_chat_id=None):
             magi2.validate_export_resolution(request["resolution"])
             if is_25 and request["resolution"] != "1080p":
                 raise ValueError("Для MAGI-2.5 выберите 1080p.")
-            tokens = magi2.token_price(request["duration"])
+            tokens = magi2.token_price(request["duration"], model=model)
         confirmed = int(str(form.get("max_tokens") or "0"))
         if confirmed < tokens or (is_muse and confirmed != tokens):
             raise ValueError(f"Стоимость — {tokens} ток. Обновите цену перед запуском.")
