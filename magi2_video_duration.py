@@ -54,24 +54,24 @@ def _is_exact(container: dict, video: dict, duration: int) -> bool:
         return False
 
 
-def _export_size(video: dict, resolution: str) -> tuple[int, int] | None:
-    if resolution == "1080p":
+def _export_size(video: dict, resolution: str, *, upscale_1080p: bool = False) -> tuple[int, int] | None:
+    if resolution == "1080p" and not upscale_1080p:
         return None
     width, height = video.get("width", 0), video.get("height", 0)
     if width < 2 or height < 2:
         raise InvalidMagi2Video("MAGI-2 did not supply valid video dimensions")
-    long_side, short_side = {"720p": (1280, 720), "4K": (3840, 2160)}[resolution]
+    long_side, short_side = {"720p": (1280, 720), "1080p": (1920, 1080), "4K": (3840, 2160)}[resolution]
     max_width, max_height = (long_side, short_side) if width >= height else (short_side, long_side)
     factor = min(Fraction(max_width, width), Fraction(max_height, height))
     return max(2, int(width * factor / 2) * 2), max(2, int(height * factor / 2) * 2)
 
 
 async def fit_duration(source: Path, output: Path, duration: int, *, resolution: str = "1080p",
-                       require_audio: bool = False) -> Path:
+                       require_audio: bool = False, upscale_1080p: bool = False) -> Path:
     container, video, has_audio = await _probe(source)
     if require_audio and not has_audio:
         raise InvalidMagi2Video("Provider result has no audio stream")
-    size = _export_size(video, resolution)
+    size = _export_size(video, resolution, upscale_1080p=upscale_1080p)
     needs_scale = size is not None and size != (video.get("width"), video.get("height"))
     if not needs_scale and source.suffix.lower() == ".mp4" and _is_exact(container, video, duration):
         return source

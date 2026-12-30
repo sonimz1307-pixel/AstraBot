@@ -211,7 +211,7 @@ async def _archive_exact_video(ww, uid, generation_id, url, duration, resolution
             output = Path(directory) / "result.mp4"
             options = {"resolution": resolution}
             if require_audio:
-                options["require_audio"] = True
+                options.update(require_audio=True, upscale_1080p=True)
             path = await fit_duration(Path(source), output, duration, **options)
             uploaded = await asyncio.to_thread(
                 ww._upload_workspace_video_file,
@@ -275,7 +275,7 @@ async def process(job):
             request, job_id=generation_id, on_task_id=persist_task, model=model,
         )
         if model == muse.MODEL:
-            await _archive_exact_video(ww, uid, generation_id, url, request["duration"], muse.RESOLUTION, require_audio=True)
+            await _archive_exact_video(ww, uid, generation_id, url, request["duration"], request["resolution"], require_audio=True)
     except (transport.ToAPIsFailed, InvalidMagi2Video) as exc:
         refund = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "refund")
         if refund not in {"refunded", "already_refunded"}:

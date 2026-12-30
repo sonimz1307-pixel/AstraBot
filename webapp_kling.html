@@ -654,7 +654,7 @@
         <label for="provider_muse_video2" aria-label="Muse Video 2" style="display:none;">
           <div class="pimg" style="background:linear-gradient(135deg,#683ab7,#29397d);"></div>
           <div class="poverlay"></div>
-          <div class="ptxt"><div class="pname">Muse Video 2</div><div class="pnote">720p со звуком</div></div>
+          <div class="ptxt"><div class="pname">Muse Video 2</div><div class="pnote">720p, 1080p и 4K со звуком</div></div>
         </label>
         <input id="provider_magi2" type="radio" name="provider" value="magi2">
         <label for="provider_magi2" aria-label="MAGI-2">
@@ -1230,11 +1230,16 @@
     <div id="museVideo2Block" style="display:none;">
       <div class="card">
         <h3>Muse Video 2</h3>
-        <div class="hint">Видео 9:16, 720p со звуком. Отправьте текст или стартовый кадр с описанием в чате.</div>
+        <div class="hint">Видео 9:16 со звуком. 1080p и 4K доступны через апскейл. Отправьте текст или стартовый кадр с описанием в чате.</div>
         <div class="row" style="margin-top:12px;">
           <select id="muse_video2_duration" aria-label="Длительность Muse Video 2">
             <option value="5">5 сек.</option>
             <option value="10">10 сек.</option>
+          </select>
+          <select id="muse_video2_resolution" aria-label="Разрешение Muse Video 2">
+            <option value="720p">720p</option>
+            <option value="1080p">1080p · апскейл</option>
+            <option value="4K">4K · апскейл</option>
           </select>
         </div>
       </div>
@@ -3192,7 +3197,7 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
             enable_audio: !!qs('#wan3_audio')?.checked
           };
         } else if (provider === 'muse_video2' && museVideo2Enabled) {
-          payload = { action: 'open_muse_video2', duration: Number(qs('#muse_video2_duration').value) };
+          payload = { action: 'open_muse_video2', duration: Number(qs('#muse_video2_duration').value), resolution: qs('#muse_video2_resolution').value };
         } else if (provider === 'magi2'){
           payload = getMagi2Settings();
         } else if (provider === 'happywan'){
