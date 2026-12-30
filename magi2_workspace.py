@@ -207,7 +207,7 @@ async def _archive_exact_video(ww, uid, generation_id, url, duration, resolution
                 print(f"MAGI-2 4K encode started generation={generation_id}", flush=True)
             options = {"resolution": resolution}
             if require_audio:
-                options["require_audio"] = True
+                options.update(require_audio=True, upscale_1080p=True)
             path = await fit_duration(Path(source), output, duration, **options)
             if resolution == "4K":
                 print(f"MAGI-2 4K encode finished generation={generation_id} seconds={monotonic() - started:.3f}", flush=True)
@@ -301,7 +301,7 @@ async def process(job):
         if resolution == "4K" and export_queue_enabled():
             export_job = {
                 "kind": "magi2_4k_export", "job_id": generation_id,
-                "generation_id": generation_id, "user_id": uid,
+                "generation_id": generation_id, "user_id": uid, "model": model,
                 "cost_tokens": tokens, "billing_fingerprint": fingerprint,
             }
             if job.get("telegram_chat_id") is not None:
@@ -321,15 +321,18 @@ async def process_export(job):
     uid = int(job["user_id"])
     generation_id = job["generation_id"]
     row = ww.get_workspace_generation_row(uid, generation_id)
-    if not row or row.get("model") != magi2.MODEL or row.get("resolution") != "4K":
+    model = job.get("model") or magi2.MODEL
+    if (not row or model not in (magi2.MODEL, muse.MODEL)
+            or row.get("model") != model or row.get("resolution") != "4K"):
         raise RuntimeError("MAGI-2 export generation does not match the job")
     if row["status"] in {"completed", "failed", "cancelled"}:
         return row["status"] != "cancelled"
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise transport.ToAPIsPending("MAGI-2 video tools are missing on the export worker")
     try:
-        url = await transport.resume(row["task_id"], model=magi2.MODEL)
-        await _archive_exact_video(ww, uid, generation_id, url, int(row["duration_sec"]), "4K")
+        url = await transport.resume(row["task_id"], model=model)
+        options = {"require_audio": True} if model == muse.MODEL else {}
+        await _archive_exact_video(ww, uid, generation_id, url, int(row["duration_sec"]), "4K", **options)
     except (transport.ToAPIsFailed, InvalidMagi2Video) as exc:
         await _refund(ww, uid, generation_id, int(job["cost_tokens"]), job["billing_fingerprint"], exc)
     return True

@@ -9,6 +9,7 @@ KEY_ENV = "TOAPIS_MUSE_VIDEO2_KEY"
 LABEL = "Muse Video 2"
 PRICES = {5: 2, 10: 4}
 RESOLUTION = "720p"
+EXPORT_RESOLUTIONS = (RESOLUTION, "1080p", "4K")
 RATIOS = ("9:16", "16:9")
 MODES = ("text_to_video", "image_to_video")
 
@@ -25,8 +26,8 @@ def token_price(duration):
 
 def validate_options(prompt, mode, duration, aspect_ratio, resolution):
     token_price(duration)
-    if mode not in MODES or aspect_ratio not in RATIOS or resolution != RESOLUTION:
-        raise ValueError("Muse Video 2: текст или стартовый кадр, 720p, формат 9:16 или 16:9.")
+    if mode not in MODES or aspect_ratio not in RATIOS or resolution not in EXPORT_RESOLUTIONS:
+        raise ValueError("Muse Video 2: текст или стартовый кадр, экспорт 720p, 1080p или 4K, формат 9:16 или 16:9.")
     if not prompt.strip() or len(prompt.strip()) > 8000:
         raise ValueError("Введите описание ролика длиной до 8000 символов.")
 
