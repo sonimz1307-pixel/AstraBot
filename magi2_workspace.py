@@ -205,7 +205,7 @@ async def _archive_exact_video(ww, uid, generation_id, url, duration, resolution
                 print(f"MAGI-2 4K encode started generation={generation_id}", flush=True)
             options = {"resolution": resolution}
             if require_audio:
-                options["require_audio"] = True
+                options.update(require_audio=True, upscale_1080p=True)
             path = await fit_duration(Path(source), output, duration, **options)
             if resolution == "4K":
                 print(f"MAGI-2 4K encode finished generation={generation_id} seconds={monotonic() - started:.3f}", flush=True)
@@ -319,8 +319,9 @@ async def process_export(job):
     uid = int(job["user_id"])
     generation_id = job["generation_id"]
     row = ww.get_workspace_generation_row(uid, generation_id)
-    model = job.get("model", magi2.MODEL)
-    if model not in (magi2.MODEL, magi2.MODEL_25) or not row or row.get("model") != model or row.get("resolution") != "4K":
+    model = job.get("model") or magi2.MODEL
+    if (not row or model not in (magi2.MODEL, magi2.MODEL_25, muse.MODEL)
+            or row.get("model") != model or row.get("resolution") != "4K"):
         raise RuntimeError("MAGI-2 export generation does not match the job")
     if row["status"] in {"completed", "failed", "cancelled"}:
         return row["status"] != "cancelled"
@@ -328,7 +329,8 @@ async def process_export(job):
         raise transport.ToAPIsPending("MAGI-2 video tools are missing on the export worker")
     try:
         url = await transport.resume(row["task_id"], model=model)
-        await _archive_exact_video(ww, uid, generation_id, url, int(row["duration_sec"]), "4K")
+        options = {"require_audio": True} if model == muse.MODEL else {}
+        await _archive_exact_video(ww, uid, generation_id, url, int(row["duration_sec"]), "4K", **options)
     except (transport.ToAPIsFailed, InvalidMagi2Video) as exc:
         await _refund(ww, uid, generation_id, int(job["cost_tokens"]), job["billing_fingerprint"], exc)
     return True
