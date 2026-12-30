@@ -167,10 +167,6 @@
     const src = type === 'video' && !detail ? cover : previewUrl(item);
     if (!src) return '<div class="tw-media-empty">Результат появится после тестовой генерации</div>';
     const renderer = window.NabexTrendMedia;
-    if (type === 'video' && detail) {
-      if (typeof renderer?.video === 'function') return renderer.video(src, cover);
-      return `<video controls playsinline preload="metadata" src="${attr(src)}"${cover ? ` poster="${attr(cover)}"` : ''}></video>`;
-    }
     if (typeof renderer?.image !== 'function') return `<img src="${attr(src)}" alt="${attr(item.title || '')}">`;
     return renderer.image(src, {alt:item.title || 'Результат генерации', variant:detail ? 'preview' : 'thumb', lazy:!detail});
   }
@@ -182,10 +178,13 @@
   function catalogMedia(item) {
     const src=previewUrl(item);
     if (item.type!=='video' || !src) return `<a class="tw-card-media" href="${trendUrl(item)}">${media(item)}<span class="tw-badge">${item.type==='video' ? 'Видео' : 'Фото'}</span></a>`;
-    return `<div class="tw-card-media tw-catalog-preview" data-catalog-src="${attr(src)}" data-catalog-title="${attr(item.title || 'Видеотренд')}">
+    return publishedVideo(item,src);
+  }
+  function publishedVideo(item,src,{detail=false}={}) {
+    return `<div class="tw-card-media tw-catalog-preview" data-catalog-src="${attr(src)}" data-catalog-title="${attr(item.title || 'Видеотренд')}"${detail ? ' data-detail-preview' : ''}>
       <span class="tw-catalog-poster">${media(item)}</span>
       <button type="button" class="tw-catalog-play" data-catalog-play aria-label="Смотреть видео: ${attr(item.title || 'Видеотренд')}"><span class="tw-catalog-play-icon" aria-hidden="true">${editorIcon('play')}</span></button>
-      <span class="tw-badge">Видео</span>
+      ${detail ? '' : '<span class="tw-badge">Видео</span>'}
       <p class="tw-catalog-video-status" role="status" hidden></p>
       <button type="button" class="tw-catalog-retry" data-catalog-play hidden>Повторить загрузку</button>
     </div>`;
@@ -419,11 +418,8 @@
     target.innerHTML=files.map((file,i)=>`<div class="tw-buyer-file">${previews[i]?.url ? `<img src="${attr(previews[i].url)}" alt="${attr(file.name || 'Выбранное фото')}">` : `<span class="tw-buyer-file-symbol" aria-hidden="true">${editorIcon('file')}</span>`}<span class="tw-buyer-file-info"><span>${esc(file.name || `Файл ${i+1}`)}</span><small>Загружено</small></span><button type="button" class="tw-buyer-remove" data-action="remove-buyer-file" data-slot-id="${attr(slotId)}" data-index="${i}" aria-label="Убрать ${attr(file.name || `файл ${i+1}`)}">${editorIcon('close')}</button></div>`).join('');
   }
   function detailMedia(item) {
-    if (item.slug === 'ya-lechu' && previewUrl(item)) {
-      const cover = publicPreviewUrl(item, item.cover_url);
-      const poster = cover && (window.NabexTrendMedia?.displayUrl(cover,'thumb') || cover);
-      return `<video controls playsinline preload="metadata" aria-label="Превью тренда" src="${attr(previewUrl(item))}"${poster ? ` poster="${attr(poster)}"` : ''}></video>`;
-    }
+    const src = (item.type || item.trend_type) === 'video' && previewUrl(item);
+    if (src) return publishedVideo(item,src,{detail:true});
     return media(item,true).replace('>Открыть оригинал</a>',` aria-label="Открыть оригинал в полном размере">${editorIcon('expand')}</a>`);
   }
   function detailSlug() {
@@ -1404,7 +1400,7 @@
     const needsAccount = ['create', 'edit', 'studio'].some(key => params.has(key));
     if (!needsAccount && !params.has('creator')) {
       // The catalog endpoint enforces the marketplace gate. Config supplies only optional controls here.
-      void publicRead(`${API}/config`).then(config => {
+      void account.then(() => publicRead(`${API}/config`)).then(config => {
         state.config = config;
         const create = $('#tw-catalog-create');
         if (create) create.hidden = !(config.marketplace_enabled && config.creation_enabled);
@@ -1412,9 +1408,10 @@
       await route();
       return;
     }
+    // On production, creation_enabled is scoped to the authenticated account.
+    if (needsAccount) await account;
     state.config = await publicRead(`${API}/config`, 8000, 3);
     if (!state.config.marketplace_enabled) { workshopClosed(); return; }
-    if (needsAccount) await account;
     await route();
   }
   boot().catch(bootError);
