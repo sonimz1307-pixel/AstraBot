@@ -712,6 +712,20 @@ const VIDEO_REGISTRY = {
       },
     },
   },
+  magi2: {
+    name: 'MAGI-2',
+    models: {
+      'magi-2': {
+        name: 'MAGI-2 · 1080p',
+        backend: 'live',
+        modes: {
+          text_to_video: { name: 'Text → Video', fields: ['prompt'] },
+          image_to_video: { name: 'Image → Video', fields: ['startFrame', 'lastFrame', 'prompt'] },
+          omni_reference: { name: 'Omni Reference', fields: ['referenceImages', 'referenceVideos', 'referenceAudios', 'prompt'] },
+        },
+      },
+    },
+  },
   seedance25: {
     name: SEEDANCE25_PREVIEW ? 'Seedance 2.5 · Preview' : 'Seedance 2.5',
     models: {
@@ -1987,8 +2001,9 @@ async function apiFetch(path, options = {}) {
       // keep default detail
     }
 
-    const error = new Error(detail || `HTTP ${res.status}`);
+    const error = new Error(detail?.message || detail || `HTTP ${res.status}`);
     error.status = res.status;
+    error.code = detail?.code;
     throw error;
   }
 
@@ -2292,7 +2307,7 @@ function renderChatAttachmentCard(item, index) {
 }
 
 function getCurrentVideoModel() {
-  const provider = VIDEO_REGISTRY[state.video.provider];
+  const provider = videoProviderConfig();
   return provider?.models?.[state.video.model] || null;
 }
 
@@ -2324,7 +2339,7 @@ function currentMeta() {
     case 'chat':
       return { studio: 'AI Chat', provider: state.chat.model === GPT_CHAT_MODEL ? 'Kie.ai' : (String(state.chat.model || '').startsWith('claude-') ? 'KIE Claude' : 'Chat GPT'), model: state.chat.model, mode: state.chat.mode === 'prompt_builder' ? 'Prompt Builder' : 'Chat' };
     case 'video': {
-      const provider = VIDEO_REGISTRY[state.video.provider];
+      const provider = videoProviderConfig();
       const model = provider?.models?.[state.video.model];
       const mode = model?.modes?.[state.video.mode];
       return { studio: 'Video', provider: provider?.name || '—', model: model?.name || '—', mode: mode?.name || '—' };
@@ -2352,6 +2367,12 @@ function currentMeta() {
 
 
 function videoProviderConfig() {
+  if (state.video.provider === 'magi2' && state.me?.magi25_workspace_enabled === true) {
+    const family = VIDEO_REGISTRY.magi2;
+    const models = state.me?.magi2_workspace_enabled === true ? { ...family.models } : {};
+    models['magi-2.5'] = { ...family.models['magi-2'], name: 'MAGI-2.5 · 1080p' };
+    return { ...family, models };
+  }
   return VIDEO_REGISTRY[state.video.provider] || VIDEO_REGISTRY.kling;
 }
 
@@ -2402,7 +2423,8 @@ function syncImageSelection() {
   if (!modeIds.includes(state.image.mode)) state.image.mode = modeIds[0];
 
   if (state.image.provider === 'nano_banana_2' || state.image.provider === 'nano_banana_pro_new') {
-    if (!['2K', '4K'].includes(String(state.image.resolution || '2K'))) state.image.resolution = '2K';
+    const resolution = String(state.image.resolution || '2K');
+    if (!kieNanoBananaResolutionOptions().some(([option]) => option === resolution)) state.image.resolution = '2K';
     const allowedAspect = state.image.mode === 'image_to_image'
       ? ['match_input_image', '16:9', '9:16', '1:1', '4:5']
       : ['16:9', '9:16', '1:1', '4:5'];
@@ -2694,14 +2716,25 @@ async function loadNbpNewTariffs() {
     const res = await apiFetch('/api/workspace/image/nano-banana-pro-new/tariffs', { cache: 'no-store' });
     const data = res.ok ? await res.json() : null;
     nbpNewTariffs = data?.enabled === true ? data : null;
-    if (nbpNewTariffs && new URLSearchParams(location.search).get('nbp-pack') === '1') {
+    if (nbpNewTariffs && BOOT_QUERY.get('nbp-pack') === '1') {
       state.view = 'workspace';
       state.studio = 'image';
-      Object.assign(state.image, { provider: 'nano_banana_pro_new', resolution: '1K', panel: 'params' });
+      Object.assign(state.image, { provider: 'nano_banana_pro_new', mode: 'text_to_image', resolution: '1K', panel: 'params' });
     }
   } catch {
     nbpNewTariffs = null;
   }
+}
+
+function kieNanoBananaResolutionOptions() {
+  if (state.image.provider === 'nano_banana_pro_new' && nbpNewTariffs) {
+    return [
+      ['1K', '1K • пакет'],
+      ['2K', `2K • ${nbpNewTariffs.tokens_2k.toLocaleString('ru-RU')} ток.`],
+      ['4K', `4K • ${nbpNewTariffs.tokens_4k.toLocaleString('ru-RU')} ток.`],
+    ];
+  }
+  return [['2K','2K • 1 ток.'],['4K','4K • 2 ток.']];
 }
 
 function usingNbp1kPack() {
@@ -2781,7 +2814,7 @@ function syncVideoSelection() {
   const provider = VIDEO_REGISTRY[state.video.provider] ? state.video.provider : 'kling';
   state.video.provider = provider;
   if (provider === 'kling45' && state.me?.kling45_pilot_enabled === true) { state.video.duration = '5'; state.video.resolution = state.me.kling45_1080p_enabled === true && state.video.resolution === '1080p' ? '1080p' : '480p'; }
-  const providerConfig = VIDEO_REGISTRY[provider];
+  const providerConfig = videoProviderConfig();
   if (!providerConfig.models[state.video.model]) {
     state.video.model = Object.keys(providerConfig.models)[0];
   }
@@ -2815,6 +2848,13 @@ function syncVideoSelection() {
     if (state.video.mode === 'multi_shot') {
       state.video.kling3NewShots = getKling3NewShots();
     }
+  }
+  if (provider === 'magi2') {
+    if (state.video.model === 'magi-2.5' && state.video.mode === 'image_to_video' && state.video.aspectRatio === '21:9') state.video.aspectRatio = '16:9';
+    const seconds = Number(state.video.duration);
+    state.video.duration = Number.isInteger(seconds) && seconds >= 4 && seconds <= 30 ? String(seconds) : '5';
+    if (!magi2ExportOptions().some(([value]) => value === state.video.resolution)) state.video.resolution = '1080p';
+    if (!['21:9','16:9','4:3','1:1','3:4','9:16'].includes(state.video.aspectRatio)) state.video.aspectRatio = '9:16';
   }
   if (provider === 'seedance25') {
     const allowedDurations = Array.from({ length: 27 }, (_, index) => String(index + 4));
@@ -3295,7 +3335,22 @@ function happyWanTextToVideoAllowed() {
   return state.me?.happywan_workspace_text_to_video_enabled === true && state.video.mode === 'text_to_video';
 }
 
+function magi2ExportOptions() {
+  if (state.video.model === 'magi-2.5') return [['1080p', '1080p']];
+  const available = state.me?.magi2_export_resolutions;
+  const options = [['720p', '720p'], ['1080p', '1080p'], ['4K', '4K · апскейл']];
+  return Array.isArray(available) ? options.filter(([value]) => available.includes(value)) : [['1080p', '1080p']];
+}
+
 function getVideoRunCost() {
+  if (state.video.provider === 'magi2') {
+    const seconds = Number(state.video.duration);
+    const isMagi25 = state.video.model === 'magi-2.5';
+    const perFive = isMagi25 ? state.me?.magi25_tokens_per_five_seconds : (state.me?.magi2_tokens_per_five_seconds ?? 15);
+    if (isMagi25 && !(Number.isInteger(perFive) && perFive > 0)) return { known: false, label: 'Цена недоступна', helper: 'Обновите тариф перед запуском.' };
+    const tokens = Math.ceil(seconds * perFive / 5);
+    return { known: true, tokens, label: `${tokens} ток.`, helper: `${isMagi25 ? 'MAGI-2.5' : 'MAGI-2'} · экспорт ${state.video.resolution || '1080p'} · ${perFive} ток. за 5 сек. Звук входит в цену.` };
+  }
   syncVideoSelection();
   if (state.video.provider === 'kling45') {
     if (state.me?.kling45_pilot_enabled === true) { const resolution = state.video.resolution; const tokens = resolution === '1080p' ? 20 : 5; return { known: true, tokens, label: tokens + ' ток.', helper: resolution + ', 5 секунд.' }; }
@@ -5025,6 +5080,7 @@ async function loadMe() {
     saveState();
     return true;
   } catch (e) {
+    if (e.status === 428 && e.code === 'LEGAL_CONSENT_REQUIRED' && state.me) return false;
     state.authToken = '';
     state.me = null;
     resetPartnerSession();
@@ -5757,6 +5813,264 @@ function buildVideoEditorLaunchUrl() {
   return `${baseUrl}/workspace/video-editor-v2?${params.toString()}`;
 }
 
+const VIDEO_DUBBING_API = '/api/workspace/video/dubbing';
+
+function renderVideoDubbingDownloads(result, job, notice) {
+  result.replaceChildren();
+  const video = document.createElement('a');
+  video.className = 'btn outline';
+  video.href = job.video_url;
+  video.target = '_blank';
+  video.rel = 'noopener noreferrer';
+  video.textContent = 'Открыть MP4';
+  const downloadVideo = document.createElement('button');
+  downloadVideo.type = 'button';
+  downloadVideo.className = 'btn outline';
+  downloadVideo.textContent = 'Скачать MP4';
+  downloadVideo.addEventListener('click', async () => {
+    downloadVideo.disabled = true;
+    try {
+      await forceDownloadFile(job.video_url, 'translated-video.mp4');
+    } finally {
+      downloadVideo.disabled = false;
+    }
+  });
+  const subtitles = document.createElement('button');
+  subtitles.type = 'button';
+  subtitles.className = 'btn outline';
+  subtitles.textContent = 'Скачать SRT';
+  subtitles.addEventListener('click', async () => {
+    subtitles.disabled = true;
+    try {
+      const file = await apiFetch(`${VIDEO_DUBBING_API}/${encodeURIComponent(job.id)}/subtitles`);
+      const url = URL.createObjectURL(await file.blob());
+      const download = document.createElement('a');
+      download.href = url;
+      download.download = 'subtitles.srt';
+      download.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      notice.textContent = error.message;
+    } finally {
+      subtitles.disabled = false;
+    }
+  });
+  result.append(video, downloadVideo, subtitles);
+}
+
+async function openVideoDubbing() {
+  if (!requireAuth()) return;
+  const current = document.getElementById('videoDubbingDialog');
+  if (current) return;
+  const base = VIDEO_DUBBING_API;
+  let options;
+  try {
+    options = await (await apiFetch(`${base}/options`)).json();
+  } catch (error) {
+    toast('error', 'Перевод видео недоступен', error.message);
+    return;
+  }
+  if (!options.enabled) {
+    toast('error', 'Перевод видео пока недоступен');
+    return;
+  }
+  if (document.getElementById('videoDubbingDialog')) return;
+  const dialog = document.createElement('dialog');
+  dialog.id = 'videoDubbingDialog';
+  dialog.className = 'result-card';
+  dialog.setAttribute('aria-labelledby', 'videoDubbingHeading');
+  dialog.style.cssText = 'width:min(480px, calc(100% - 28px)); max-height:85vh; padding:20px; color:inherit';
+  dialog.innerHTML = `
+    <form>
+      <h2 id="videoDubbingHeading">Перевести видео</h2>
+      <label class="field">Видео MP4 или MOV до 20 МБ<input type="file" name="file" accept=".mp4,.mov" required></label>
+      <label class="field">Язык озвучки<select name="target_language">${Object.entries(options.languages).map(([code, label]) =>
+        `<option value="${escapeHtml(code)}">${escapeHtml(label)}</option>`).join('')}</select></label>
+      <p>Тариф — 1 токен за каждые начатые ${Number(options.seconds_per_token)} секунд.</p>
+      <p data-dubbing-status role="status" aria-live="polite"></p>
+      <div class="actions compact-gap">
+        <button class="btn primary" type="submit">Рассчитать цену</button>
+        <button class="btn outline" type="button" data-dubbing-close>Закрыть</button>
+      </div>
+      <div class="actions compact-gap" data-dubbing-result></div>
+    </form>`;
+  document.body.append(dialog);
+  dialog.showModal();
+  const form = dialog.querySelector('form');
+  const action = form.querySelector('[type="submit"]');
+  const notice = form.querySelector('[data-dubbing-status]');
+  const result = form.querySelector('[data-dubbing-result]');
+  const activeKey = 'nabex:videoDubbingJob';
+  let quote = null;
+  let pollTimer;
+  let lastStatus;
+
+  function show(job) {
+    notice.textContent = job.status === 'completed' ? 'Перевод готов.' : job.status === 'failed'
+      ? (job.refunded_tokens ? `Перевод не удался. Возвращено ${job.refunded_tokens} ток.` : job.error_message || 'Перевод не удался.')
+      : 'Перевожу видео…';
+    if (job.status !== lastStatus && ['processing', 'completed', 'failed'].includes(job.status)) {
+      loadBalance().catch(() => {});
+    }
+    lastStatus = job.status;
+    if (job.status === 'completed') {
+      renderVideoDubbingDownloads(result, job, notice);
+    }
+    if (['completed', 'failed'].includes(job.status)) {
+      action.disabled = false;
+      action.textContent = 'Рассчитать цену';
+      form.file.disabled = form.target_language.disabled = false;
+      quote = null;
+      return true;
+    }
+    return false;
+  }
+
+  async function poll(id) {
+    if (!dialog.open) return;
+    try {
+      if (show(await (await apiFetch(`${base}/${encodeURIComponent(id)}`)).json())) return;
+    } catch (error) {
+      if ([401, 403, 404].includes(error.status)) {
+        sessionStorage.removeItem(activeKey);
+        action.disabled = form.file.disabled = form.target_language.disabled = false;
+        notice.textContent = error.message;
+        return;
+      }
+      notice.textContent = `Не удалось обновить статус. Повторяю проверку. ${error.message}`;
+    }
+    if (dialog.open) pollTimer = setTimeout(() => poll(id), 4000);
+  }
+
+  function watch(id) {
+    sessionStorage.setItem(activeKey, id);
+    action.disabled = form.file.disabled = form.target_language.disabled = true;
+    notice.textContent = 'Перевожу видео…';
+    void poll(id);
+  }
+
+  form.addEventListener('change', () => {
+    quote = null;
+    action.textContent = 'Рассчитать цену';
+    notice.textContent = '';
+    result.replaceChildren();
+  });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    action.disabled = true;
+    result.replaceChildren();
+    let watching = false;
+    try {
+      if (quote) {
+        form.file.disabled = form.target_language.disabled = true;
+        await apiFetch(`${base}/run`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ quote_id: quote.id, cost_tokens: quote.cost_tokens }),
+        });
+        watch(quote.id);
+        watching = true;
+      } else {
+        sessionStorage.removeItem(activeKey);
+        const submitted = new FormData(form);
+        notice.textContent = 'Проверяю длительность видео…';
+        form.file.disabled = form.target_language.disabled = true;
+        quote = await (await apiFetch(`${base}/quote`, { method: 'POST', body: submitted })).json();
+        notice.textContent = `Длительность — ${quote.duration_sec} сек. Стоимость — ${quote.cost_tokens} ток.`;
+        action.textContent = `Перевести · ${quote.cost_tokens} ток.`;
+      }
+    } catch (error) {
+      notice.textContent = error.message;
+    } finally {
+      if (!watching) action.disabled = form.file.disabled = form.target_language.disabled = false;
+    }
+  });
+  form.querySelector('[data-dubbing-close]').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => { clearTimeout(pollTimer); dialog.remove(); });
+  const activeId = sessionStorage.getItem(activeKey);
+  if (activeId) watch(activeId);
+}
+
+async function openVideoDubbingHistory() {
+  if (!requireAuth() || document.getElementById('videoDubbingHistoryDialog')) return;
+  const dialog = document.createElement('dialog');
+  dialog.id = 'videoDubbingHistoryDialog';
+  dialog.className = 'result-card';
+  dialog.setAttribute('aria-labelledby', 'videoDubbingHistoryHeading');
+  dialog.style.cssText = 'width:min(480px, calc(100% - 28px)); max-height:85vh; padding:20px; color:inherit';
+  dialog.innerHTML = `
+    <h2 id="videoDubbingHistoryHeading">История переводов</h2>
+    <p role="status" data-history-status></p>
+    <div class="mini-list" data-history-items></div>
+    <div class="actions compact-gap">
+      <button class="btn outline" type="button" data-history-more>Загрузить ещё</button>
+      <button class="btn outline" type="button" data-history-close>Закрыть</button>
+    </div>`;
+  const list = dialog.querySelector('[data-history-items]');
+  const status = dialog.querySelector('[data-history-status]');
+  const more = dialog.querySelector('[data-history-more]');
+  const languageNames = new Intl.DisplayNames(['ru'], {type:'language'});
+  let offset = 0;
+
+  function addResult(item) {
+    const row = document.createElement('article');
+    row.className = 'history-item compact';
+    const label = document.createElement('strong');
+    const language = languageNames.of(item.target_language);
+    label.textContent = `${language.charAt(0).toUpperCase()}${language.slice(1)} · ${item.duration_sec} сек.`;
+    const date = document.createElement('small');
+    date.textContent = formatDate(item.created_at);
+    const action = document.createElement('div');
+    action.className = 'actions compact-gap';
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'btn outline small';
+    open.textContent = 'Открыть перевод';
+    open.addEventListener('click', async () => {
+      open.disabled = true;
+      status.textContent = '';
+      try {
+        const path = `${VIDEO_DUBBING_API}/${encodeURIComponent(item.id)}`;
+        const job = await (await apiFetch(path)).json();
+        if (job.status !== 'completed') throw new Error('Файлы перевода пока недоступны.');
+        if (dialog.open) renderVideoDubbingDownloads(action, job, status);
+      } catch (error) {
+        status.textContent = error.message;
+        open.disabled = false;
+      }
+    });
+    action.append(open);
+    row.append(label, date, action);
+    list.append(row);
+  }
+
+  async function loadPage() {
+    more.disabled = true;
+    status.textContent = 'Загружаю переводы…';
+    try {
+      const page = await (await apiFetch(`${VIDEO_DUBBING_API}/history?offset=${offset}`)).json();
+      if (!dialog.open) return;
+      page.items.forEach(addResult);
+      offset += page.items.length;
+      more.hidden = !page.has_more;
+      status.textContent = offset ? '' : 'Пока нет готовых переводов.';
+    } catch (error) {
+      status.textContent = error.message;
+      more.textContent = 'Повторить';
+      return;
+    } finally {
+      more.disabled = false;
+    }
+    more.textContent = 'Загрузить ещё';
+  }
+
+  more.addEventListener('click', loadPage);
+  dialog.querySelector('[data-history-close]').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+  await loadPage();
+}
+
 function renderVideoWorkspace() {
   const activeItem = historySelectedItem();
   const showHistoryVideo = state.video.panel === 'library' && activeItem && historyVideoUrl(activeItem);
@@ -5850,6 +6164,7 @@ function renderVideoWorkspace() {
   return `
     <div class="workspace-grid single video-workspace-grid">
       <div class="workspace-main scroll video-workspace-main">
+        <div class="actions compact-gap"><button class="btn outline" type="button" data-action="open-video-dubbing">Перевести видео</button></div>
         <div class="result-card video-stage-card video-stage-card-plain">
           <div class="placeholder-stage video video-stage-clean">
             ${stageInner}
@@ -7676,6 +7991,19 @@ function renderPartnerWorkspace() {
     `;
   }
 
+  if (state.partner.consentRequired) {
+    const busy = state.partner.consentSaving;
+    return `<div class="workspace-grid single"><div class="workspace-main scroll">
+      <div class="profile-card" id="partner-consent">
+        <h3>Подтверди актуальные документы</h3>
+        <p>После подтверждения откроется партнёрский кабинет.</p>
+        <p><a href="https://nabex.ru/terms.html" target="_blank" rel="noopener">Условия использования</a> · <a href="https://nabex.ru/privacy.html" target="_blank" rel="noopener">Политика конфиденциальности</a> · <a href="https://nabex.ru/consent-personal-data.html" target="_blank" rel="noopener">Согласие на обработку персональных данных</a></p>
+        <p><label><input type="checkbox" name="terms" ${busy ? 'checked disabled' : ''}> Принимаю условия использования</label></p>
+        <p><label><input type="checkbox" name="personal" ${busy ? 'checked disabled' : ''}> Даю согласие на обработку персональных данных</label></p>
+        <p role="status">${escapeHtml(state.partner.lastError || '')}</p>
+        <button class="btn primary" data-action="partner-accept-consent" ${busy ? 'disabled' : ''}>${busy ? 'Сохраняю…' : 'Подтвердить и открыть кабинет'}</button>
+      </div></div></div>`;
+  }
   const data = partnerDashboard();
   if (state.partner.loading && !data) {
     return `<div class="placeholder-stage"><div class="empty-copy"><strong>Загружаю партнёрский кабинет…</strong><div>Данные подтягиваются из backend.</div></div></div>`;
@@ -7966,7 +8294,7 @@ function renderChatInspector() {
 
 function renderVideoInspector() {
   syncVideoSelection();
-  const providerOptions = Object.entries(VIDEO_REGISTRY).map(([id, provider]) => `<option value="${escapeHtml(id)}" ${state.video.provider === id ? 'selected' : ''}>${escapeHtml(provider.name)}</option>`).join('');
+  const providerOptions = Object.entries(VIDEO_REGISTRY).filter(([id]) => id !== 'magi2' || state.me?.magi25_workspace_enabled === true || state.me?.magi2_workspace_enabled === true || state.video.provider === id).map(([id, provider]) => `<option value="${escapeHtml(id)}" ${state.video.provider === id ? 'selected' : ''}>${escapeHtml(provider.name)}</option>`).join('');
   const modelOptions = Object.entries(videoProviderConfig().models).map(([id, model]) => `<option value="${escapeHtml(id)}" ${state.video.model === id ? 'selected' : ''}>${escapeHtml(model.name)}</option>`).join('');
   const modeOptions = Object.entries(videoModelConfig().modes).map(([id, mode]) => {
     const preview = state.video.provider === 'happywan' &&
@@ -7979,7 +8307,7 @@ function renderVideoInspector() {
     return `
       <div class="inspector-card">
         <div class="field-head" style="margin-bottom:12px;"><div class="section-title" style="margin:0;">Библиотека видео</div><button class="btn ghost small" data-action="show-video-params">Параметры</button></div>
-        <div class="help-text">При нажатии на историю параметры скрываются, а справа открывается библиотека видео.</div>
+        <div class="actions compact-gap"><button class="btn outline" type="button" data-action="open-video-dubbing-history">История переводов</button></div>
         <div class="mini-list" style="margin-top:14px;">
           ${items.length ? items.map((item) => `
             <div class="history-item compact ${state.history.selectedId === item.id ? 'active' : ''}">
@@ -8008,7 +8336,7 @@ function renderVideoInspector() {
           <label class="label">Семейство</label>
           <select id="video_provider">${providerOptions}</select>
         </div>
-        ${Object.keys(VIDEO_REGISTRY[state.video.provider]?.models || {}).length > 1 ? `
+        ${Object.keys(videoProviderConfig().models).length > 1 ? `
         <div class="input-group">
           <label class="label">Модель</label>
           <select id="video_model">${modelOptions}</select>
@@ -8134,6 +8462,28 @@ function renderVideoModeFields(model) {
     addUpload('Motion video', 'video_motionVideo', 'Референс-видео с движением.', false, 'video/*');
     addPrompt();
     addFields(`${fieldSelect('Quality', 'video_quality', state.video.quality, [['standard','Standard'],['pro','Pro']])}`);
+    return parts.join('');
+  }
+
+  if (state.video.provider === 'magi2') {
+    if (mode === 'image_to_video') {
+      addUpload('Стартовый кадр', 'video_startFrame', 'Обязательное изображение до 10 МБ.');
+      addUpload('Последний кадр', 'video_lastFrame', 'Необязательное изображение до 10 МБ.');
+    }
+    if (mode === 'omni_reference') {
+      addUpload('Изображения', 'video_referenceImages', `До ${state.video.model === 'magi-2.5' ? 50 : 10} изображений, каждое до 10 МБ.`, true);
+      addUpload('Видео', 'video_referenceVideos', `До ${state.video.model === 'magi-2.5' ? 10 : 5} файлов MP4 или MOV.`, true, 'video/mp4,video/quicktime');
+      addUpload('Аудио', 'video_referenceAudios', `До ${state.video.model === 'magi-2.5' ? 10 : 5} файлов MP3 или WAV.`, true, 'audio/mpeg,audio/wav,audio/x-wav');
+    }
+    const durations = Array.from({ length: 27 }, (_, index) => String(index + 4)).map((value) => [value, `${value} сек.`]);
+    const ratios = ['21:9','16:9','4:3','1:1','3:4','9:16']
+      .filter(value => !(state.video.model === 'magi-2.5' && mode === 'image_to_video' && value === '21:9'))
+      .map(value => [value, value]);
+    const exportOptions = magi2ExportOptions();
+    addFields(fieldSelect('Длительность', 'video_duration', state.video.duration, durations)
+      + fieldSelect('Формат', 'video_aspectRatio', state.video.aspectRatio, ratios)
+      + (exportOptions.length > 1 ? fieldSelect('Разрешение экспорта', 'video_resolution', state.video.resolution, exportOptions) : ''));
+    parts.push(`<div class="inspector-card">${fieldTogglePanel('Звук', 'video_enableAudio', state.video.enableAudio, 'Звук входит в цену генерации.', state.video.enableAudio ? 'Со звуком' : 'Без звука')}</div>`);
     return parts.join('');
   }
 
@@ -8465,7 +8815,7 @@ function renderImageModeFields() {
   const isKieNanoBanana = isNanoBanana2 || isNanoBananaProNew;
   const isSeedream = state.image.provider === 'seedream';
   const resolutionOptions = isKieNanoBanana
-    ? [['2K','2K • 1 ток.'],['4K','4K • 2 ток.']]
+    ? kieNanoBananaResolutionOptions()
     : [['1K','1K'],['2K','2K']];
   const aspectOptions = isKieNanoBanana
     ? (state.image.mode === 'image_to_image'
@@ -8502,6 +8852,7 @@ function balanceHistoryBaseReasonLabel(reason) {
   const labels = {
     yookassa_topup: 'Пополнение через ЮKassa',
     stars_topup: 'Пополнение через Telegram Stars',
+    trend_author_token_reward: 'Вознаграждение автора тренда',
     kling_hold: 'Генерация Kling',
     kling3_create: 'Генерация Kling 3',
     grok_video: 'Генерация Grok',
@@ -9154,19 +9505,54 @@ async function loadPartnerDashboard(options = {}) {
     if (!res.ok || data?.ok !== true) throw new Error('Не удалось проверить партнёрский баланс');
     state.partner.dashboard = data;
     state.partner.loaded = true;
+    state.partner.consentRequired = false;
 
-    if (state.studio === 'partner') render();
     return true;
   } catch (e) {
     if (!current()) return false;
     state.partner.dashboard = null;
-    state.partner.lastError = String(e.message || e);
+    state.partner.consentRequired = e.status === 428 && e.code === 'LEGAL_CONSENT_REQUIRED';
+    state.partner.lastError = state.partner.consentRequired ? '' : String(e.message || e);
     state.partner.loaded = false;
-    if (!silent) toast('error', 'Партнёрка недоступна', state.partner.lastError);
-    if (state.studio === 'partner') render();
+    if (!silent && !state.partner.consentRequired) toast('error', 'Партнёрка недоступна', state.partner.lastError);
     return false;
   } finally {
     session.loading = false;
+    if (current() && state.studio === 'partner') render();
+  }
+}
+
+async function acceptPartnerConsent() {
+  const session = state.partner;
+  const token = state.authToken;
+  if (!token || !session.consentRequired || session.consentSaving) return;
+  const form = document.getElementById('partner-consent');
+  if (!form?.querySelector('[name="terms"]')?.checked || !form.querySelector('[name="personal"]')?.checked) {
+    toast('error', 'Подтверди оба пункта', 'Для продолжения нужны оба подтверждения.');
+    return;
+  }
+  session.consentSaving = true;
+  session.lastError = '';
+  render();
+  try {
+    const response = await apiFetch('/api/workspace/legal/accept-current', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ terms_accepted: true, personal_data_accepted: true }),
+    });
+    const data = await response.json();
+    if (state.partner !== session || state.authToken !== token) return;
+    if (!data?.legal_status?.complete || !data.access_token || !data.user) {
+      throw new Error('Не удалось подтвердить документы. Попробуй ещё раз.');
+    }
+    setSession(data);
+  } catch (error) {
+    if (state.partner === session && state.authToken === token) {
+      session.lastError = error.message;
+    }
+  } finally {
+    session.consentSaving = false;
+    if (state.partner === session && state.authToken === token && state.studio === 'partner') render();
   }
 }
 
@@ -9991,6 +10377,11 @@ async function runVideo() {
     return;
   }
   const form = new FormData();
+  if (state.video.provider === 'magi2') {
+    if (state.video.model === 'magi-2.5') {
+      if (state.me?.magi25_workspace_enabled !== true || !getVideoRunCost().known) return;
+    } else if (state.me?.magi2_workspace_enabled !== true) return;
+  }
   form.append('provider', state.video.provider);
   form.append('model', state.video.model);
   form.append('mode', state.video.mode);
@@ -9999,7 +10390,7 @@ async function runVideo() {
   form.append('resolution', String(state.video.resolution || ''));
   form.append('aspect_ratio', String(state.video.aspectRatio || ''));
   form.append('enable_audio', state.video.enableAudio ? '1' : '0');
-  if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) {
+  if (['happywan', 'seedance25', 'kling45', 'magi2'].includes(state.video.provider)) {
     state.video.clientRequestId = state.video.clientRequestId || (window.crypto?.randomUUID ? window.crypto.randomUUID() : ('workspace-video-' + Date.now() + '-' + Math.random().toString(16).slice(2)));
     form.append('client_request_id', state.video.clientRequestId);
   }
@@ -10011,7 +10402,7 @@ async function runVideo() {
       form.append('max_tokens', String(authorizedCost.tokens));
     }
   }
-  if (state.video.provider === 'kling45') form.append('max_tokens', String(getVideoRunCost().tokens));
+  if (['kling45', 'magi2'].includes(state.video.provider)) form.append('max_tokens', String(getVideoRunCost().tokens));
   if (state.video.provider === 'grok') form.append('provider_mode', String(state.video.providerMode || 'normal'));
 
   if (state.video.model === 'kling-3.0-new') {
@@ -10213,6 +10604,11 @@ async function runVideo() {
     }
   }
   if (videoModeUsesField('referenceImages') && Array.isArray(refs)) refs.forEach((item) => item?.file && form.append('reference_images', item.file, item.name || item.file.name || 'ref.jpg'));
+  if (state.video.provider === 'magi2' && state.video.mode === 'omni_reference') {
+    for (const [field, items] of [['reference_videos', videoRefs], ['reference_audios', audioRefs]]) {
+      for (const item of items || []) if (item?.file) form.append(field, item.file, item.name || item.file.name);
+    }
+  }
   if ((state.video.provider === 'seedance_kie' && ['image_to_video', 'omni_reference'].includes(state.video.mode)) || (state.video.provider === 'happywan' && ['omni_reference', 'video_edit', 'video_extend'].includes(state.video.mode)) || (state.video.provider === 'seedance25' && state.video.mode === 'omni_reference')) {
     if (Array.isArray(audioRefs)) audioRefs.forEach((item) => item?.file && form.append('reference_audios', item.file, item.name || item.file.name || 'ref_audio'));
   }
@@ -10251,7 +10647,7 @@ async function runVideo() {
     }
     // The accepted request is now durable server-side. Rotate the key so a
     // deliberate later run with identical settings creates a new generation.
-    if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) state.video.clientRequestId = '';
+    if (['happywan', 'seedance25', 'kling45', 'magi2'].includes(state.video.provider)) state.video.clientRequestId = '';
     state.video.statusText = data.status_text || 'Генерация началась.';
     if (data.source_video_upload_id) state.video.switchxSourceUploadId = data.source_video_upload_id;
     if (state.video.provider === 'switchx' && hasManualRef) {
@@ -11761,14 +12157,14 @@ function handleInputChange(target, eventType = 'change') {
       state.video.provider = value;
       state.video.clientRequestId = '';
       if (value === 'happywan') { state.video.duration = '5'; state.video.resolution = '720P'; state.video.aspectRatio = 'adaptive'; state.video.enableAudio = true; }
-      state.video.model = Object.keys(VIDEO_REGISTRY[value].models)[0];
-      state.video.mode = Object.keys(VIDEO_REGISTRY[value].models[state.video.model].modes)[0];
+      state.video.model = Object.keys(videoProviderConfig().models)[0];
+      state.video.mode = Object.keys(videoModelConfig().modes)[0];
       state.video.panel = 'params';
       resetVideoTransientState({ keepPrompt: false, keepFiles: false });
       break;
     case 'video_model':
       state.video.model = value;
-      state.video.mode = Object.keys(VIDEO_REGISTRY[state.video.provider].models[value].modes)[0];
+      state.video.mode = Object.keys(videoModelConfig().modes)[0];
       state.video.panel = 'params';
       resetVideoTransientState({ keepPrompt: false, keepFiles: false });
       break;
@@ -12231,19 +12627,21 @@ function handleAction(action, dataset = {}) {
       break;
     case 'set-video-provider':
       state.video.provider = dataset.provider || 'kling';
-      state.video.model = Object.keys(VIDEO_REGISTRY[state.video.provider].models)[0];
-      state.video.mode = Object.keys(VIDEO_REGISTRY[state.video.provider].models[state.video.model].modes)[0];
+      state.video.model = Object.keys(videoProviderConfig().models)[0];
+      state.video.mode = Object.keys(videoModelConfig().modes)[0];
       state.video.panel = 'params';
       saveState();
       render();
       break;
     case 'set-video-model':
       state.video.model = dataset.model || state.video.model;
-      state.video.mode = Object.keys(VIDEO_REGISTRY[state.video.provider].models[state.video.model].modes)[0];
+      state.video.mode = Object.keys(videoModelConfig().modes)[0];
       state.video.panel = 'params';
       saveState();
       render();
       break;
+    case 'open-video-dubbing': void openVideoDubbing(); break;
+    case 'open-video-dubbing-history': void openVideoDubbingHistory(); break;
     case 'clear-video-run': clearVideoRunState({ keepPrompt: true }); render(); break;
     case 'refresh-site-projects':
       loadSiteBuilderProjects({ silent: false, keepSelection: true });
@@ -12653,6 +13051,9 @@ function handleAction(action, dataset = {}) {
       break;
     case 'partner-refresh':
       loadPartnerDashboard({ silent: false, force: true, renderNow: true }).catch(() => {});
+      break;
+    case 'partner-accept-consent':
+      acceptPartnerConsent();
       break;
     case 'partner-copy-link':
     case 'partner-copy-site-link': {

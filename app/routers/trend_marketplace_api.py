@@ -121,6 +121,7 @@ def require_workshop_admission(user: dict | None = Depends(get_optional_workspac
 
 _SEEDANCE_PILOT_ENV = "TREND_SEEDANCE_PILOT"
 _WAN3_PILOT_ENV = "TREND_WAN3_PILOT"
+_PHOTO_BUYER_RELEASE_ENV = "TREND_PHOTO_BUYER_RELEASE_ENABLED"
 _PILOT_FLAGS = {_SEEDANCE_PILOT_ENV: "seedance25", _WAN3_PILOT_ENV: "wan3"}
 _WAN3_SIGNED_IN_VERSIONS = {
     "2f5f2c11-6f38-4ae1-ba77-28a040833b8e": "5205fe43-4aec-49ec-aae4-a81d0f9eee00",
@@ -145,6 +146,13 @@ def require_workshop_generation():
 
 
 def workshop_pilot(trend_id: str, user: dict) -> tuple[str, str] | None:
+    if trend_id in svc.PHOTO_BUYER_RELEASE:
+        if os.getenv(_PHOTO_BUYER_RELEASE_ENV) != "1":
+            raise HTTPException(403, "Запуск фототренда пока закрыт.")
+        if not re.fullmatch(r"[1-9][0-9]*", str(user.get("workspace_user_id") or "")):
+            raise HTTPException(403, "Войдите в Nabex, чтобы создать фото.")
+        pinned_version, _ = svc.PHOTO_BUYER_RELEASE[trend_id]
+        return pinned_version, svc.PHOTO_BUYER_MODEL
     configured = _PILOT_FLAGS.keys() & os.environ.keys()
     if not configured:
         return None
@@ -196,11 +204,17 @@ def model_registry(user: dict = Depends(get_current_workspace_user)):
 
 
 @router.get("/api/trends", dependencies=[Depends(require_workshop_admission)])
-def catalog(type: str = "", sort: str = "trending", q: str = "", category: str = "", offset: int = 0, cursor: int | None = None, limit: int = 24):
+def catalog(
+    type: str = "", sort: str = "trending", q: str = "", category: str = "",
+    offset: int = 0, cursor: int | None = None, limit: int = 24,
+    collection: str = "", launchable: bool = False,
+):
     sorts = {"all": "trending", "newest": "new", "most_liked": "loved", "favorites": "loved", "nabex": "featured"}
     return svc.public_read("catalog", lambda: svc.list_public(
         media_type=type, sort=sorts.get(sort, sort), q=q, category="",
         offset=cursor if cursor is not None else offset, limit=limit,
+        photo_collection=collection, launchable_photos=launchable,
+        photo_launch_enabled=workshop_generation_enabled() and os.getenv(_PHOTO_BUYER_RELEASE_ENV) == "1",
     ))
 
 
@@ -211,12 +225,20 @@ async def upload_asset(file: UploadFile = File(...), trend_id: str = Form(...), 
             raise svc.TrendError("Загрузка демонстрационного результата запрещена.")
         if result_type not in {"image", "video", "audio"}:
             raise svc.TrendError("Неподдерживаемый тип файла.")
-        if kind == "input" and _WAN3_PILOT_ENV in os.environ:
-            require_workshop_generation()
-            pinned_version, _ = workshop_pilot(svc.entity_id(trend_id), user)
-            if trend_version_id and svc.entity_id(trend_version_id) != pinned_version:
-                raise svc.TrendError("Эта версия тренда недоступна в пилоте Мастерской.", 403)
-            trend_version_id = pinned_version
+        if kind == "input":
+            card_id = svc.entity_id(trend_id)
+            if _WAN3_PILOT_ENV in os.environ or card_id in svc.PHOTO_BUYER_RELEASE:
+                require_workshop_generation()
+                pinned_version, model = workshop_pilot(card_id, user)
+                if trend_version_id and svc.entity_id(trend_version_id) != pinned_version:
+                    raise svc.TrendError("Эта версия тренда недоступна в пилоте Мастерской.", 403)
+                if card_id in svc.PHOTO_BUYER_RELEASE:
+                    trend = await asyncio.to_thread(svc.get_trend, card_id)
+                    version = await asyncio.to_thread(svc.version_for, trend)
+                    svc.require_pilot_recipe(version, pinned_version, model)
+                    if version.get("launch_review_required"):
+                        raise svc.TrendError("Запуск ожидает решения модератора.", 403)
+                trend_version_id = pinned_version
         await asyncio.to_thread(svc.config, required=True)
         if kind != "input":
             await asyncio.to_thread(svc.require_creation)
@@ -332,14 +354,23 @@ def public_detail(slug: str, response: Response, user: dict | None = Depends(get
         return result, version
 
     result, version = svc.public_read("detail", read)
-    paused = not workshop_generation_enabled()
-    if _WAN3_PILOT_ENV in os.environ and not paused:
+    photo_buyer_release = result.get("id") in svc.PHOTO_BUYER_RELEASE
+    paused = (
+        not workshop_generation_enabled()
+        or (photo_buyer_release and (
+            bool(version.get("launch_review_required")) or os.getenv(_PHOTO_BUYER_RELEASE_ENV) != "1"
+        ))
+    )
+    if not paused and (_WAN3_PILOT_ENV in os.environ or photo_buyer_release):
         allowed = False
         if user and result.get("available"):
             try:
                 pilot = workshop_pilot(result["id"], user)
                 if pilot is not None:
-                    svc.require_pilot_recipe(version, *pilot)
+                    if photo_buyer_release:
+                        svc.require_photo_buyer_terms(result["id"], version, result["slots"], result["price_tokens"])
+                    else:
+                        svc.require_pilot_recipe(version, *pilot)
                     allowed = True
             except (HTTPException, svc.TrendError):
                 # Admission is private. Denial must not hide the public preview.
@@ -365,7 +396,7 @@ def quote(trend_id: str, payload: dict, user: dict = Depends(get_current_workspa
     payload_object(payload)
     trend_id = svc.entity_id(trend_id)
     is_test = payload.get("test") is True
-    if not is_test and _WAN3_PILOT_ENV in os.environ:
+    if not is_test and (_WAN3_PILOT_ENV in os.environ or trend_id in svc.PHOTO_BUYER_RELEASE):
         require_workshop_generation()
         pilot = workshop_pilot(trend_id, user)
         return svc.create_quote(trend_id, svc.uid(user), pilot=pilot)
