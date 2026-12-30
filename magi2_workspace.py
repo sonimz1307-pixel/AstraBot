@@ -219,7 +219,7 @@ async def process(job):
         raise transport.ToAPIsPending("MAGI-2 provider key is missing on the worker")
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise transport.ToAPIsPending("MAGI-2 video tools are missing on the worker")
-    tokens = magi2.queued_token_price(request["duration"], job.get("cost_tokens"))
+    tokens = magi2.queued_token_price(request["duration"], job.get("cost_tokens"), model=model)
     refund_message = f" Возврат на баланс: {tokens} ток."
     fingerprint = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
     charge = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "charge")

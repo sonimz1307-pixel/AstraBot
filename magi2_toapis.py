@@ -22,8 +22,12 @@ def token_price(duration: int) -> int:
     return (duration * TOKENS_PER_FIVE_SECONDS + 4) // 5
 
 
-def queued_token_price(duration: int, quoted_tokens: int | None) -> int:
+def queued_token_price(duration: int, quoted_tokens: int | None, *, model: str = MODEL) -> int:
     current = token_price(duration)
+    if model == MODEL_25:
+        if type(quoted_tokens) is not int or quoted_tokens != current:
+            raise ValueError("Invalid MAGI-2.5 price on queued job")
+        return quoted_tokens
     legacy = 3 * duration
     if quoted_tokens is None:
         # Jobs already queued before this tariff did not carry a price.
