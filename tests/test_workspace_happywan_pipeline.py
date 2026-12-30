@@ -13,12 +13,23 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 import happywan_billing
+import happywan_config
 import happywan_kie
 import happywan_worker
 import queue_redis
 from happywan_transport import RedisHappyWanJournal
 from app.routers import web_workspace_api as workspace_api
 from app.services import workspace_worker_jobs
+
+
+_WORKSPACE_PRODUCTION_ENV = {
+    "HAPPYWAN_PRODUCTION_MODE": "true",
+    "HAPPYWAN_PRODUCTION_CONFIRMATION": "I_CONFIRM_HAPPYWAN_PRODUCTION_ONLY",
+    "REDIS_URL": "rediss://workspace-release-redis.example.test:6379/0",
+    "HAPPYWAN_PRODUCTION_REDIS_HOST": "workspace-release-redis.example.test",
+    "SUPABASE_URL": "https://workspace-release-db.example.test",
+    "HAPPYWAN_PRODUCTION_SUPABASE_HOST": "workspace-release-db.example.test",
+}
 
 
 class _FakeResponse:
@@ -96,6 +107,41 @@ class WorkspaceArchiveRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 generation_id="generation-test", user_id=42, provider_video_url=video_url,
             )
         defer.assert_awaited_once_with("generation-test", 42, video_url, "archive_error")
+
+
+class HappyWanWorkspaceReleaseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_production_workspace_requires_its_own_opt_in_before_charging(self):
+        request = _Request({
+            "provider": "happywan", "model": "happywan/video", "mode": "text_to_video",
+            "prompt": "Release policy fixture", "max_tokens": "10",
+        })
+        with (
+            patch.dict(os.environ, _WORKSPACE_PRODUCTION_ENV, clear=True),
+            patch.object(workspace_api, "HAPPYWAN_GENERATION_ENABLED", True),
+            patch.object(workspace_api, "HAPPYWAN_WORKSPACE_PRODUCTION_ENABLED", False),
+            patch.object(workspace_api, "charge_happywan_once") as charge,
+            patch.object(workspace_api, "enqueue_reliable_job") as enqueue,
+        ):
+            self.assertTrue(happywan_config.happywan_queue_redis_url_allowed())
+            self.assertFalse(workspace_api._workspace_happywan_text_to_video_enabled())
+            with self.assertRaises(workspace_api.HTTPException) as raised:
+                await workspace_api.workspace_video_run(request, {"telegram_user_id": 6262})
+        self.assertEqual(raised.exception.status_code, 503)
+        charge.assert_not_called()
+        enqueue.assert_not_called()
+
+    def test_production_workspace_opt_in_respects_environment_and_queue_guards(self):
+        with (
+            patch.dict(os.environ, _WORKSPACE_PRODUCTION_ENV, clear=True),
+            patch.object(workspace_api, "HAPPYWAN_GENERATION_ENABLED", True),
+            patch.object(workspace_api, "HAPPYWAN_WORKSPACE_PRODUCTION_ENABLED", True),
+            patch.object(workspace_api, "happywan_queue_conflicts", return_value=[]),
+        ):
+            self.assertTrue(workspace_api._workspace_happywan_text_to_video_enabled())
+            with patch.object(workspace_api, "happywan_queue_conflicts", return_value=["WAN3_QUEUE_NAME"]):
+                self.assertFalse(workspace_api._workspace_happywan_text_to_video_enabled())
+            with patch.dict(os.environ, {"REDIS_URL": "redis://127.0.0.1:6379/15"}):
+                self.assertFalse(workspace_api._workspace_happywan_text_to_video_enabled())
 
 
 class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
@@ -198,6 +244,12 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
         stack.enter_context(patch.object(httpx, "AsyncClient", _FakeKieAsyncClient))
 
     async def test_workspace_api_to_real_redis_worker_and_fake_kie(self):
+        await self._verify_workspace_pipeline(production=False)
+
+    async def test_workspace_production_release_uses_real_redis_and_fake_kie(self):
+        await self._verify_workspace_pipeline(production=True)
+
+    async def _verify_workspace_pipeline(self, *, production: bool):
         user_id = 4242
         client_request_id = str(uuid4())
         generation_id = str(uuid5(
@@ -239,6 +291,14 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
             stack.enter_context(patch.object(workspace_api, "HAPPYWAN_GENERATION_ENABLED", True))
             stack.enter_context(patch.object(workspace_api, "HAPPYWAN_QUEUE_NAME", queue_name))
             stack.enter_context(patch.object(workspace_api, "happywan_queue_conflicts", return_value=[]))
+            if production:
+                # Test the API against a production-shaped policy while the worker still uses CI Redis.
+                stack.enter_context(patch.object(workspace_api, "HAPPYWAN_WORKSPACE_PRODUCTION_ENABLED", True))
+                stack.enter_context(patch.object(
+                    workspace_api, "happywan_queue_redis_url_allowed",
+                    side_effect=lambda: happywan_config.happywan_queue_redis_url_allowed(_WORKSPACE_PRODUCTION_ENV),
+                ))
+                stack.enter_context(patch.object(workspace_api, "happywan_staging_queue_redis_url_allowed", return_value=False))
             stack.enter_context(patch.object(workspace_api, "ensure_user_row", return_value=None))
             stack.enter_context(patch.object(workspace_api, "get_balance", return_value=100))
             stack.enter_context(patch.object(
@@ -262,11 +322,30 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
             stack.enter_context(patch.object(
                 workspace_worker_jobs.ww, "_update_workspace_generation", return_value=None
             ))
-            stack.enter_context(patch.object(
+            archive = stack.enter_context(patch.object(
                 workspace_worker_jobs.ww, "_finalize_workspace_generation_from_url",
                 new=AsyncMock(return_value=None),
             ))
             self._worker_patches(stack, queue_name)
+
+            self.assertTrue(workspace_api._workspace_happywan_text_to_video_enabled())
+            if production:
+                for restrictions, status_code in (
+                    ({"mode": "image_to_video"}, 409),
+                    ({"mode": "omni_reference"}, 409),
+                    ({"mode": "video_edit"}, 409),
+                    ({"mode": "video_extend"}, 409),
+                    ({"max_tokens": ""}, 422),
+                    ({"max_tokens": "9"}, 422),
+                ):
+                    with self.subTest(restrictions=restrictions), self.assertRaises(workspace_api.HTTPException) as raised:
+                        await workspace_api.workspace_video_run(
+                            _Request({**request.values, **restrictions}), {"telegram_user_id": user_id}
+                        )
+                    self.assertEqual(raised.exception.status_code, status_code)
+                charge_mock.assert_not_called()
+                self.assertEqual(stored_generations, {})
+                self.assertFalse(await queue_redis.reliable_job_was_enqueued(queue_name=queue_name, job_id=job_id))
 
             result = await workspace_api.workspace_video_run(
                 request, {"telegram_user_id": user_id}
@@ -285,10 +364,15 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertTrue(replay.get("idempotent_replay"))
             self.assertEqual(replay["generation_id"], generation_id)
+            self.assertEqual(replay["cost_tokens"], 0)
             charge_mock.assert_called_once()
 
             state = await self._run_worker_until_terminal(queue_name, job_id)
             self.assertEqual(state.get("task_id"), _FakeKieAsyncClient.task_id)
+            archive.assert_awaited_once_with(
+                generation_id=generation_id, user_id=user_id,
+                provider_video_url=_FakeKieAsyncClient.result_url,
+            )
             journal_task_id = await RedisHappyWanJournal(self.redis).get_task_id(job_id)
             self.assertEqual(journal_task_id, _FakeKieAsyncClient.task_id)
 

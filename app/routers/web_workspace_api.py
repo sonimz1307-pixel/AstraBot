@@ -575,6 +575,7 @@ SEEDANCE25_WORKSPACE_TARIFF_APPROVED = True
 
 # Workspace preview only: Kling 4.5 has no Workspace queue/settlement path yet.
 KLING45_WORKSPACE_GENERATION_ENABLED = os.getenv("KLING45_WORKSPACE_GENERATION_ENABLED", "0") == "1"
+HAPPYWAN_WORKSPACE_PRODUCTION_ENABLED = os.getenv("HAPPYWAN_WORKSPACE_PRODUCTION_ENABLED", "0").strip() == "1"
 # Explicit production opt-in. All staging and unconfigured services stay locked.
 def _seedance25_workspace_generation_enabled() -> bool:
     return os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0").strip() == "1"
@@ -6739,12 +6740,21 @@ def _workspace_seedance_price_limit(provider: str, raw_value: Any) -> Optional[i
     return _workspace_video_price_limit(raw_value)
 
 
+def _workspace_happywan_launch_blocker() -> Optional[str]:
+    if not HAPPYWAN_GENERATION_ENABLED:
+        return "Генерация HappyWan отключена. Токены не списаны."
+    if not happywan_queue_redis_url_allowed():
+        return "Очередь HappyWan не прошла проверку окружения. Токены не списаны."
+    if not HAPPYWAN_WORKSPACE_PRODUCTION_ENABLED and not happywan_staging_queue_redis_url_allowed():
+        return "Запуск HappyWan в Workspace пока недоступен. Токены не списаны."
+    queue_conflicts = happywan_queue_conflicts(HAPPYWAN_QUEUE_NAME)
+    if queue_conflicts:
+        return "Конфликт очередей HappyWan: " + ", ".join(queue_conflicts) + ". Токены не списаны."
+    return None
+
+
 def _workspace_happywan_text_to_video_enabled() -> bool:
-    return (
-        HAPPYWAN_GENERATION_ENABLED
-        and happywan_staging_queue_redis_url_allowed()
-        and not happywan_queue_conflicts(HAPPYWAN_QUEUE_NAME)
-    )
+    return _workspace_happywan_launch_blocker() is None
 
 
 @router.post("/video/run")
@@ -6801,23 +6811,12 @@ async def workspace_video_run(
     seedance_price_limit = _workspace_seedance_price_limit(provider, form.get("max_tokens"))
     happywan_price_limit = None
     if provider == "happywan":
-        if not HAPPYWAN_GENERATION_ENABLED:
-            raise HTTPException(
-                status_code=503,
-                detail="HappyWan Standard tariff is approved, but generation is disabled pending safety verification. Tokens were not charged.",
-            )
-        if not happywan_queue_redis_url_allowed():
-            raise HTTPException(
-                status_code=503,
-                detail="HappyWan staging Redis failed its isolation check. Tokens were not charged.",
-            )
-        queue_conflicts = happywan_queue_conflicts(HAPPYWAN_QUEUE_NAME)
-        if queue_conflicts:
-            raise HTTPException(status_code=503, detail="HappyWan queue misconfigured: " + ", ".join(queue_conflicts) + ". Tokens were not charged.")
-        if happywan_staging_queue_redis_url_allowed():
-            if mode != "text_to_video":
-                raise HTTPException(status_code=409, detail="На staging доступен только режим HappyWan «Текст → видео». Токены не списаны.")
-            happywan_price_limit = _workspace_video_price_limit(form.get("max_tokens"))
+        blocker = _workspace_happywan_launch_blocker()
+        if blocker:
+            raise HTTPException(status_code=503, detail=blocker)
+        if mode != "text_to_video":
+            raise HTTPException(status_code=409, detail="В Workspace доступен только режим HappyWan «Текст → видео». Токены не списаны.")
+        happywan_price_limit = _workspace_video_price_limit(form.get("max_tokens"))
         try:
             happywan_tokens_for_seconds(resolution=resolution, duration=duration, input_video_seconds=0.0, tier="standard")
         except ValueError as exc:
