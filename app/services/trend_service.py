@@ -13,6 +13,7 @@ import logging
 import os
 import re
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from typing import Any, TypeVar
@@ -28,6 +29,7 @@ from app.services.trend_read_connection import fresh_workshop_connection, worksh
 
 
 LOG = logging.getLogger(__name__)
+_CATALOG_READS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="workshop-catalog")
 
 PHOTO_BUYER_MODEL = "gpt_image_2_kie"
 # Published version ID and required number of buyer photos by trend ID.
@@ -451,32 +453,54 @@ def list_public(
                    offset=safe_offset, limit=safe_limit) or []
         if isinstance(rows, dict):
             rows = [rows]
+    if not rows:
+        return {"items": [], "next_cursor": None}
     cache = {"settings": settings, "versions": {}, "models": {}, "assets": {}, "creators": {}}
 
-    def batch(table, column, values):
-        values = list({v for v in values if v is not None})
-        if not values:
-            return []
-        return db().table(table).select("*").in_(column, values).execute().data or []
+    def read_batches(*lookups):
+        client = db()
+        queries = {}
+        for index, (table, column, values) in enumerate(lookups):
+            ids = list({value for value in values if value is not None})
+            if ids:
+                # Bind each query to this attempt's session before dispatching it.
+                queries[index] = client.table(table).select("*").in_(column, ids)
+        pending = {index: _CATALOG_READS.submit(query.execute) for index, query in queries.items()}
+        # Drain every read before public_read can close the isolated retry session.
+        wait(pending.values())
+        return [(pending[index].result().data or []) if index in pending else [] for index in range(len(lookups))]
 
     version_ids = [row.get("current_version_id") for row in rows]
-    cache["versions"] = {str(v["id"]): v for v in batch("trend_versions", "id", version_ids)}
+    creator_ids = [int(row["creator_id"]) for row in rows]
+    version_rows, creator_rows = read_batches(
+        ("trend_versions", "id", version_ids),
+        ("trend_creators", "user_id", creator_ids),
+    )
+    cache["versions"] = {str(v["id"]): v for v in version_rows}
     # Cache missing rows too, to avoid a hidden N+1 fallback for invalid data.
     for value in version_ids:
         cache["versions"].setdefault(str(value or ""), {})
-    versions = [v for v in cache["versions"].values() if v]
-    model_keys = [v["model_key"] for v in versions]
-    cache["models"] = {m["model_key"]: m for m in batch("trend_enabled_models", "model_key", model_keys)}
+    model_keys = [version["model_key"] for version in version_rows]
+    asset_ids = [version.get("preview_asset_id") for version in version_rows]
+    asset_ids.extend(row.get("video_cover_asset_id") for row in rows if row.get("type") == "video")
+    photo_version_ids = [
+        row.get("current_version_id") for row in rows
+        if row.get("type") == "photo" and row["id"] in PHOTO_BUYER_RELEASE
+    ]
+    model_rows, asset_rows, slot_rows = read_batches(
+        ("trend_enabled_models", "model_key", model_keys),
+        ("trend_assets", "id", asset_ids),
+        ("trend_input_slots", "trend_version_id", photo_version_ids),
+    )
+    cache["models"] = {model["model_key"]: model for model in model_rows}
     for value in model_keys:
         cache["models"].setdefault(value, {})
-    asset_ids = [v.get("preview_asset_id") for v in versions] + [r.get("video_cover_asset_id") for r in rows if r.get("type") == "video"]
-    cache["assets"] = {a["id"]: a for a in batch("trend_assets", "id", asset_ids)}
+    cache["assets"] = {asset["id"]: asset for asset in asset_rows}
     for value in asset_ids:
         if value:
             cache["assets"].setdefault(value, None)
-    creator_ids = [int(r["creator_id"]) for r in rows]
     active_creators = set()
-    for creator in batch("trend_creators", "user_id", creator_ids):
+    for creator in creator_rows:
         creator_id = int(creator["user_id"])
         if creator.get("status") == "active":
             active_creators.add(creator_id)
@@ -487,7 +511,7 @@ def list_public(
     items = [public_trend(row, cache=cache) for row in rows]
     photo_items = [item for item in items if item.get("type") == "photo" and item["id"] in PHOTO_BUYER_RELEASE]
     slots_by_version: dict[str, list] = {}
-    for slot in batch("trend_input_slots", "trend_version_id", [item["current_version_id"] for item in photo_items]):
+    for slot in slot_rows:
         slots_by_version.setdefault(slot["trend_version_id"], []).append(slot)
     for item in photo_items:
         version_id = item["current_version_id"]
