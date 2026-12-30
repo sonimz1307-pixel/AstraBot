@@ -57,12 +57,15 @@ async def handle_message(message, send):
                     await send(user_id, "Muse Video 2 пока недоступна.")
                     return True
                 seconds = settings.get("duration")
+                resolution = settings.get("resolution") or muse.RESOLUTION
                 try:
                     price = muse.token_price(seconds)
+                    if resolution not in muse.EXPORT_RESOLUTIONS:
+                        raise ValueError("Выберите экспорт 720p, 1080p или 4K.")
                 except ValueError as exc:
                     await send(user_id, str(exc))
                 else:
-                    await send(user_id, f"{_MUSE_PROMPT_PREFIX}{seconds} сек. · 720p\n"
+                    await send(user_id, f"{_MUSE_PROMPT_PREFIX}{seconds} сек. · {resolution}\n"
                                         f"Стоимость: {price} ток.\n"
                                         "Ответьте описанием или фото с описанием.",
                                reply_markup={"force_reply": True})
@@ -92,7 +95,7 @@ async def handle_message(message, send):
         re.escape(_PROMPT_PREFIX) + r"(\d+) сек\.(?: · (720p|1080p|4K))?", reply_text,
     )
     muse_reply = (reply.get("from") or {}).get("is_bot") and re.match(
-        re.escape(_MUSE_PROMPT_PREFIX) + r"(5|10) сек\.", reply_text,
+        re.escape(_MUSE_PROMPT_PREFIX) + r"(5|10) сек\.(?: · (720p|1080p|4K))?", reply_text,
     )
     is_muse = command_name == "/muse2" or bool(muse_reply) or parts == ["/start", "muse2"]
     if is_muse:
@@ -108,7 +111,7 @@ async def handle_message(message, send):
         await send(user_id, "Muse Video 2 пока недоступна.")
         return True
     if is_muse and (parts == ["/start", "muse2"] or (command and len(parts) == 1)):
-        await send(user_id, "Muse Video 2 · 720p со звуком. Отправьте /muse2 5 и описание или /muse2 10 и описание. "
+        await send(user_id, "Muse Video 2 со звуком. Пример: /muse2 5 1080p и описание. Экспорт: 720p, 1080p или 4K. "
                             "5 секунд — 2 токена, 10 секунд — 4 токена. Можно приложить фото.")
         return True
     if model == magi.MODEL_25 and not workspace.magi25_enabled():
@@ -122,7 +125,8 @@ async def handle_message(message, send):
         await send(user_id, _INSTRUCTIONS, reply_markup=_choice_keyboard())
         return True
     try:
-        resolution = "1080p"
+        default_resolution = muse.RESOLUTION if is_muse else "1080p"
+        resolution = default_resolution
         if command:
             arguments = parts[1].split(maxsplit=2)
             seconds = int(arguments[0])
@@ -132,7 +136,7 @@ async def handle_message(message, send):
                 prompt = parts[1].partition(" ")[2].strip()
         else:
             seconds = int(reply_prompt[1])
-            resolution = muse.RESOLUTION if is_muse else reply_prompt[2] or "1080p"
+            resolution = reply_prompt[2] or default_resolution
             prompt = text
         photo = (message.get("photo") or [None])[-1]
         mode = "image_to_video" if photo else "text_to_video"
@@ -140,7 +144,6 @@ async def handle_message(message, send):
             await send(user_id, "MAGI‑2.5 поддерживает 1080p.")
             return True
         if is_muse:
-            resolution = muse.RESOLUTION
             muse.validate_options(prompt, mode, seconds, "9:16", resolution)
         else:
             magi.validate_options(prompt, mode, seconds, "9:16", model=model)
