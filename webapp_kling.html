@@ -1244,7 +1244,7 @@
         </div>
       </div>
     </div>
-    <div id="magi2Block" data-tokens-per-five="__MAGI2_TOKENS_PER_FIVE__" style="display:none;">
+    <div id="magi2Block" data-tokens-per-five="__MAGI2_TOKENS_PER_FIVE__" data-magi25-tokens-per-five="__MAGI25_TOKENS_PER_FIVE__" style="display:none;">
       <div class="card">
         <h3>Версия MAGI</h3>
         <div class="seg" role="radiogroup" aria-label="Версия MAGI">
@@ -2909,8 +2909,10 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
         return { known: Number.isInteger(tokens), tokens };
       }
       if (provider === 'magi2'){
-        const perFive = Number(qs('#magi2Block').dataset.tokensPerFive);
-        return {known: true, tokens: Math.ceil(getMagi2Settings().duration * perFive / 5)};
+        const settings = getMagi2Settings();
+        const prices = qs('#magi2Block').dataset;
+        const perFive = Number(settings.model === 'magi-2.5' ? prices.magi25TokensPerFive : prices.tokensPerFive);
+        return {known: Number.isInteger(perFive) && perFive > 0, tokens: Math.ceil(settings.duration * perFive / 5)};
       }
 
       if (provider === 'seedance'){
