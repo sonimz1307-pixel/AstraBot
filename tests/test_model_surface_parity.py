@@ -313,12 +313,16 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertNotIn("Фото и аудио references не поддерживаются", main)
 
     def test_happywan_generation_gates_run_before_any_charge_or_provider_submission(self):
-        api = _read("app/routers/web_workspace_api.py").split('@router.post("/video/run")', 1)[1]
+        workspace = _read("app/routers/web_workspace_api.py")
+        guard, api = workspace.split('@router.post("/video/run")', 1)
+        guard = guard.split("def _workspace_happywan_launch_blocker()", 1)[1]
         telegram = _read("main.py").split("async def _seedance_start_generation_from_prompt", 1)[1]
         provider = _read("happywan_kie.py").split("async def run_happywan_video", 1)[1]
-        self.assertLess(api.index("if not HAPPYWAN_GENERATION_ENABLED:"), api.index("prepare_happywan_charge("))
+        self.assertIn("if not HAPPYWAN_GENERATION_ENABLED:", guard)
+        self.assertIn("if not happywan_queue_redis_url_allowed():", guard)
+        self.assertIn("if not HAPPYWAN_WORKSPACE_PRODUCTION_ENABLED and not happywan_staging_queue_redis_url_allowed():", guard)
+        self.assertLess(api.index("blocker = _workspace_happywan_launch_blocker()"), api.index("prepare_happywan_charge("))
         self.assertLess(telegram.index("if not HAPPYWAN_GENERATION_ENABLED:"), telegram.index("charge_happywan_once"))
-        self.assertLess(api.index("if not happywan_queue_redis_url_allowed():"), api.index("prepare_happywan_charge("))
         self.assertLess(telegram.index("if not happywan_queue_redis_url_allowed():"), telegram.index("charge_happywan_once"))
         self.assertLess(provider.index("if not HAPPYWAN_GENERATION_ENABLED and not task_id:"), provider.index("submit_happywan("))
 
