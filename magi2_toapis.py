@@ -6,7 +6,9 @@ from urllib.parse import urlsplit
 MODEL = "magi-2"
 MODEL_25 = "magi-2.5"
 KEY_ENV = "TOAPIS_MAGI2_KEY"
-TOKENS_PER_FIVE_SECONDS = 7
+TOKENS_PER_FIVE_SECONDS = 8
+MAGI25_TOKENS_PER_FIVE_SECONDS = 7
+PREVIOUS_TOKENS_PER_FIVE_SECONDS = 7
 EXPORT_RESOLUTIONS = ("720p", "1080p", "4K")
 ASPECT_RATIOS = frozenset({"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"})
 MODES = {
@@ -16,14 +18,15 @@ MODES = {
 }
 
 
-def token_price(duration: int) -> int:
+def token_price(duration: int, *, model: str = MODEL) -> int:
     if type(duration) is not int or not 4 <= duration <= 30:
         raise ValueError("MAGI-2 duration must be an integer from 4 to 30 seconds")
-    return (duration * TOKENS_PER_FIVE_SECONDS + 4) // 5
+    per_five = MAGI25_TOKENS_PER_FIVE_SECONDS if model == MODEL_25 else TOKENS_PER_FIVE_SECONDS
+    return (duration * per_five + 4) // 5
 
 
 def queued_token_price(duration: int, quoted_tokens: int | None, *, model: str = MODEL) -> int:
-    current = token_price(duration)
+    current = token_price(duration, model=model)
     if model == MODEL_25:
         if type(quoted_tokens) is not int or quoted_tokens != current:
             raise ValueError("Invalid MAGI-2.5 price on queued job")
@@ -32,7 +35,8 @@ def queued_token_price(duration: int, quoted_tokens: int | None, *, model: str =
     if quoted_tokens is None:
         # Jobs already queued before this tariff did not carry a price.
         return legacy
-    if type(quoted_tokens) is not int or quoted_tokens not in (current, legacy):
+    previous = (duration * PREVIOUS_TOKENS_PER_FIVE_SECONDS + 4) // 5
+    if type(quoted_tokens) is not int or quoted_tokens not in (current, previous, legacy):
         raise ValueError("Invalid MAGI-2 price on queued job")
     return quoted_tokens
 
