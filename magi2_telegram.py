@@ -34,6 +34,23 @@ def _choice_keyboard():
     ]]}
 
 
+def _muse_duration_keyboard():
+    return {"inline_keyboard": [[
+        {
+            "text": f"{seconds} сек. · {muse.token_price(seconds)} токена",
+            "callback_data": f"magi2:muse_duration:{seconds}",
+        }
+        for seconds in (5, 10)
+    ]]}
+
+
+async def _ask_for_muse_prompt(send, user_id, seconds, resolution):
+    await send(user_id, f"{_MUSE_PROMPT_PREFIX}{seconds} сек. · {resolution}\n"
+                        f"Стоимость: {muse.token_price(seconds)} ток.\n"
+                        "Ответьте описанием видео или пришлите стартовый кадр с описанием.",
+               reply_markup={"force_reply": True})
+
+
 def _draft_key(user_id, nonce):
     return f"nabex:magi2:telegram:{user_id}:{nonce}"
 
@@ -60,16 +77,13 @@ async def handle_message(message, send):
                 seconds = settings.get("duration")
                 resolution = settings.get("resolution") or muse.RESOLUTION
                 try:
-                    price = muse.token_price(seconds)
+                    muse.token_price(seconds)
                     if resolution not in muse.EXPORT_RESOLUTIONS:
                         raise ValueError("Выберите экспорт 720p, 1080p или 4K.")
                 except ValueError as exc:
                     await send(user_id, str(exc))
                 else:
-                    await send(user_id, f"{_MUSE_PROMPT_PREFIX}{seconds} сек. · {resolution}\n"
-                                        f"Стоимость: {price} ток.\n"
-                                        "Ответьте описанием или фото с описанием.",
-                               reply_markup={"force_reply": True})
+                    await _ask_for_muse_prompt(send, user_id, seconds, resolution)
             return True
         if isinstance(settings, dict) and settings.get("action") == "open_magi2":
             user_id = _private_ids(message, message.get("from") or {})
@@ -123,8 +137,8 @@ async def handle_message(message, send):
         await send(user_id, "Muse Video 2 пока недоступна.")
         return True
     if is_muse and (parts == ["/start", "muse2"] or (command and len(parts) == 1)):
-        await send(user_id, "Muse Video 2 со звуком. Пример: /muse2 5 1080p и описание. Экспорт: 720p, 1080p или 4K. "
-                            "5 секунд — 2 токена, 10 секунд — 4 токена. Можно приложить фото.")
+        await send(user_id, "Muse Video 2 со звуком. Выберите длительность ролика.",
+                   reply_markup=_muse_duration_keyboard())
         return True
     if model == magi.MODEL_25 and not workspace.magi25_enabled():
         await send(user_id, "MAGI‑2.5 пока недоступен.")
@@ -200,6 +214,13 @@ async def handle_callback(callback, send, download_photo):
         return False
     user_id = _private_ids(callback.get("message") or {}, callback.get("from") or {})
     if user_id is None:
+        return True
+    if data in {"magi2:muse_duration:5", "magi2:muse_duration:10"}:
+        if not muse.enabled():
+            await send(user_id, "Muse Video 2 пока недоступна.")
+            return True
+        seconds = int(data.rsplit(":", 1)[1])
+        await _ask_for_muse_prompt(send, user_id, seconds, muse.RESOLUTION)
         return True
     if data in {"magi2:duration:5", "magi2:duration:10", "magi2:duration:15"}:
         seconds = int(data.rsplit(":", 1)[1])
