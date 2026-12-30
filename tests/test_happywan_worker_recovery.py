@@ -1,6 +1,8 @@
 import asyncio
+import sys
 import unittest
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import happywan_worker
@@ -28,6 +30,52 @@ def _row(now=None, *, age_seconds=3600, queue_name="happywan"):
 
 
 class HappyWanRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_worker_retries_definitive_rejection_for_refund_without_new_submission(self):
+        job = {"job_id": "job-rejected", "charge_ref_id": "charge-rejected", "kind": "tg_happywan_video_run"}
+        handler = AsyncMock(return_value=False)
+        acked = asyncio.Event()
+
+        async def ack(**_):
+            acked.set()
+            return True
+
+        async def dequeue(**_):
+            if not acked.is_set():
+                return job
+            await asyncio.Event().wait()
+
+        journal = SimpleNamespace(
+            get_task_id=AsyncMock(return_value=""),
+            get_rejection_code=AsyncMock(side_effect=[ConnectionError("temporary Redis error"), "401"]),
+        )
+        services = SimpleNamespace(process_tg_happywan_video_job=handler,
+                                   process_workspace_video_job=AsyncMock())
+        with (
+            patch.dict(sys.modules, {"app.services.workspace_worker_jobs": services}),
+            patch.object(happywan_worker, "dequeue_reliable_job", side_effect=dequeue),
+            patch.object(happywan_worker, "get_reliable_job_state",
+                         new=AsyncMock(return_value={"phase": "provider_submission_started"})),
+            patch.object(happywan_worker, "load_happywan_task_id", return_value=""),
+            patch.object(happywan_worker, "get_redis", new=AsyncMock()),
+            patch.object(happywan_worker, "RedisHappyWanJournal", return_value=journal),
+            patch.object(happywan_worker, "is_happywan_provider_submission_started", return_value=True),
+            patch.object(happywan_worker, "_happywan_quarantine_unknown_submission", new=AsyncMock()) as quarantine,
+            patch.object(happywan_worker, "set_reliable_job_state", new=AsyncMock()) as set_state,
+            patch.object(happywan_worker, "wan3_release_enqueue_marker", new=AsyncMock()),
+            patch.object(happywan_worker, "ack_reliable_job", side_effect=ack),
+        ):
+            worker = asyncio.create_task(happywan_worker._happywan_worker_slot(1))
+            try:
+                await asyncio.wait_for(acked.wait(), timeout=4)
+                handler.assert_awaited_once()
+                self.assertEqual(journal.get_rejection_code.await_count, 2)
+                self.assertFalse(handler.await_args.args[0]["initial_submission"])
+                self.assertEqual(set_state.await_args.kwargs["updates"]["terminal"], "failed")
+                quarantine.assert_not_awaited()
+            finally:
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
+
     async def test_supervisor_validates_queue_and_starts_slots_and_recovery(self):
         slot_started = asyncio.Event()
         recovery_started = asyncio.Event()

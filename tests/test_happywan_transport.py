@@ -1,16 +1,25 @@
 import asyncio
 import unittest
+from unittest.mock import AsyncMock, patch
 
+import httpx
+
+import happywan_kie
 from happywan_transport import HappyWanFailed, HappyWanPending, poll_happywan, submit_happywan
 
 
 class Journal:
     def __init__(self):
         self.data = {}
+        self.rejections = {}
     async def begin(self, job_id, fingerprint, allow_create):
         old = self.data.get(job_id)
         if old:
-            return ("existing", old[1]) if old[0] == fingerprint else ("conflict", "")
+            if old[0] != fingerprint:
+                return "conflict", ""
+            if job_id in self.rejections:
+                return "rejected", self.rejections[job_id]
+            return "existing", old[1]
         if not allow_create:
             return "unknown", ""
         self.data[job_id] = (fingerprint, "")
@@ -22,8 +31,19 @@ class Journal:
         self.data[job_id] = (fingerprint, task_id)
         return True
 
+    async def get_rejection_code(self, job_id):
+        return self.rejections.get(job_id, "")
+
+    async def save_rejection(self, job_id, fingerprint, code):
+        if self.data.get(job_id) != (fingerprint, "") or self.rejections.get(job_id, code) != code:
+            return False
+        self.rejections[job_id] = code
+        return True
+
 
 class Response:
+    status_code = 200
+
     def __init__(self, body):
         self.body = body
     def raise_for_status(self):
@@ -77,6 +97,58 @@ class HappyWanTransportTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HappyWanPending):
                 await submit_happywan(**self.args, initial_submission=True)
         self.assertEqual(self.client.posts, 1)
+
+    async def test_http_and_application_rejections_reach_terminal_failure_after_restart(self):
+        for status, body in ((401, {}), (402, {}), (200, {"code": 401}), (200, {"code": 402})):
+            with self.subTest(status=status, body=body):
+                journal = Journal()
+                calls = []
+                code = body.get("code", status)
+
+                def fake_kie(request):
+                    calls.append(request.method)
+                    return httpx.Response(status, json=body)
+
+                real_client = httpx.AsyncClient
+
+                def client(**kwargs):
+                    return real_client(**kwargs, transport=httpx.MockTransport(fake_kie))
+
+                args = dict(user_id=42, job_id="job-rejected", charge_ref_id="charge-rejected", prompt="test")
+                with (
+                    patch.object(happywan_kie, "HAPPYWAN_GENERATION_ENABLED", True),
+                    patch.object(happywan_kie, "KIE_API_TOKEN", "fixture"),
+                    patch.object(happywan_kie, "RedisHappyWanJournal", return_value=journal),
+                    patch("queue_redis.get_redis", new=AsyncMock()),
+                    patch("happywan_billing.mark_happywan_submission_started", return_value=True),
+                    patch.object(httpx, "AsyncClient", side_effect=client),
+                ):
+                    with self.assertRaisesRegex(happywan_kie.HappyWanTaskFailedError, str(code)):
+                        await happywan_kie.run_happywan_video(**args, initial_submission=True)
+                    with self.assertRaisesRegex(happywan_kie.HappyWanTaskFailedError, str(code)):
+                        await happywan_kie.run_happywan_video(**args, initial_submission=False)
+                self.assertEqual(calls, ["POST"])
+                self.assertEqual(await journal.get_rejection_code(args["job_id"]), str(code))
+
+    async def test_redirect_and_conflicting_reply_stay_ambiguous_without_second_post(self):
+        for status, headers, body in (
+            (307, {"Location": "https://example.test/redirect"}, {}),
+            (200, {}, {"code": 402, "data": {"taskId": "possibly-accepted"}}),
+            (402, {}, {"code": 200, "data": {"taskId": "possibly-accepted"}}),
+        ):
+            with self.subTest(status=status):
+                calls = []
+
+                def fake_kie(request):
+                    calls.append(request.method)
+                    return httpx.Response(status, headers=headers, json=body)
+
+                async with httpx.AsyncClient(transport=httpx.MockTransport(fake_kie), follow_redirects=True) as client:
+                    args = {**self.args, "client": client, "journal": Journal()}
+                    for _ in range(2):
+                        with self.assertRaises(HappyWanPending):
+                            await submit_happywan(**args, initial_submission=True)
+                self.assertEqual(calls, ["POST"])
 
     async def test_recovery_without_journal_never_posts(self):
         with self.assertRaises(HappyWanPending):
