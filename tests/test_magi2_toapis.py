@@ -19,7 +19,9 @@ class Magi2TransportContract(unittest.TestCase):
         return toapis._payload(self.source | changes, "nabex-magi2-test", magi2.MODEL)
 
     def test_price_and_text_payload(self):
-        self.assertEqual([magi2.token_price(n) for n in (4, 5, 6, 30)], [6, 7, 9, 42])
+        self.assertEqual([magi2.token_price(n) for n in (4, 5, 6, 10, 30)], [7, 8, 10, 16, 48])
+        self.assertEqual([magi2.token_price(n, model=magi2.MODEL_25) for n in (5, 10)], [7, 14])
+        self.assertEqual([magi2.queued_token_price(5, fee) for fee in (7, 8, 15)], [7, 8, 15])
         self.assertEqual(self.payload(), {
             "model": "magi-2",
             "video_generation_mode": "text_to_video",
