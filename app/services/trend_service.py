@@ -13,16 +13,18 @@ import logging
 import os
 import re
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from typing import Any, TypeVar
 from uuid import UUID, uuid4
 
 from random import uniform
 from time import sleep
-from httpx import LocalProtocolError, ReadError, TransportError
+from httpx import LocalProtocolError, ReadError, ReadTimeout, RemoteProtocolError, TransportError
 
 from db_supabase import supabase
 from billing_db import resolve_billing_user_id
+from app.services.trend_read_connection import fresh_workshop_connection, workshop_client
 
 
 LOG = logging.getLogger(__name__)
@@ -37,7 +39,7 @@ class TrendError(ValueError):
 def db():
     if supabase is None:
         raise TrendError("Мастерская временно недоступна.", 503)
-    return supabase
+    return workshop_client(supabase)
 
 
 def rpc(name: str, **kwargs):
@@ -107,35 +109,43 @@ def config(*, required: bool = False) -> dict:
 _ReadResult = TypeVar("_ReadResult")
 
 
+def _transport_failure(error: BaseException | None) -> TransportError | None:
+    # The Storage SDK can mask a failed request while handling its exception.
+    seen = set()
+    while error is not None and id(error) not in seen:
+        if isinstance(error, TransportError):
+            return error
+        seen.add(id(error))
+        error = error.__cause__ or error.__context__
+    return None
+
+
 def public_read(operation: str, read: Callable[[], _ReadResult]) -> _ReadResult:
     """Retry transient public reads with a longer budget for concurrent thumbnails."""
     staggered = operation in {"catalog", "detail", "thumbnail"}
     max_attempts = 4 if operation == "thumbnail" else 3
-    previous_read_error = False
     for attempt in range(1, max_attempts + 1):
         try:
-            return read()
+            connection = fresh_workshop_connection(supabase) if attempt > 1 else nullcontext()
+            with connection:
+                return read()
         except Exception as exc:
-            cause = exc.__cause__ if isinstance(exc, TrendError) and exc.__cause__ else exc
-            read_error = isinstance(cause, ReadError)
-            read_error_retry = (staggered or operation == "media") and read_error
-            # A protocol error on the catalog retry can use the remaining read attempt.
-            catalog_protocol_retry = (
-                operation == "catalog" and previous_read_error and isinstance(cause, LocalProtocolError)
+            if isinstance(exc, TrendError) and exc.status < 500:
+                raise
+            transport_error = _transport_failure(exc)
+            cause = transport_error or exc.__cause__ or exc
+            retry = attempt < max_attempts and (
+                isinstance(cause, (ReadError, ReadTimeout, LocalProtocolError, RemoteProtocolError))
+                or (attempt == 1 and transport_error is not None)
             )
-            retry = (isinstance(cause, TransportError) and attempt == 1) or (
-                attempt < max_attempts and (read_error_retry or catalog_protocol_retry)
+            code = str(getattr(cause, "code", "") or "")
+            code = code if re.fullmatch(r"PGRST[0-9]{3}|[A-Z0-9]{5}", code) else "-"
+            LOG.warning(
+                "Workshop public read failed operation=%s error_type=%s error_code=%s attempt=%d retry=%s transport=%s",
+                operation, type(cause).__name__, code, attempt, retry, "shared" if attempt == 1 else "fresh",
             )
-            if not isinstance(exc, TrendError) or exc.status >= 500:
-                code = str(getattr(cause, "code", "") or "")
-                code = code if re.fullmatch(r"PGRST[0-9]{3}|[A-Z0-9]{5}", code) else "-"
-                LOG.warning(
-                    "Workshop public read failed operation=%s error_type=%s error_code=%s attempt=%d retry=%s",
-                    operation, type(cause).__name__, code, attempt, retry,
-                )
             if not retry:
                 raise
-            previous_read_error = read_error
             if staggered:
                 sleep(0.25 * attempt + uniform(0, 0.2))
             else:
@@ -155,8 +165,8 @@ def draft_access(settings: dict, user: dict | None) -> bool:
 def public_config(user: dict | None = None) -> dict:
     try:
         settings = public_read("config", config)
-    except Exception:
-        return {"marketplace_enabled": False, "creation_enabled": False, "payouts_enabled": False}
+    except Exception as exc:
+        raise TrendError("Не удалось загрузить настройки Мастерской.", 503) from exc
     return {key: settings.get(key, False) for key in
             ("marketplace_enabled", "creation_enabled", "payouts_enabled", "rewards_enabled",
              "author_token_rewards_enabled")} | {
