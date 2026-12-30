@@ -2023,7 +2023,7 @@ async def _handle_toapis_job(job: Dict[str, Any], queue_name: str) -> None:
         if (os.getenv("NABEX_STAGE_TOAPIS_STANDARD") == "1"
                 and os.getenv("RENDER_SERVICE_ID") == "srv-d8md6pjtqb8s73bugts0"
                 and job.get("model", "magi-2") == "magi-2" and job.get("cost_tokens") == 21
-                and request.get("prompt") == "NABEX MAGI2 OFFLINE 4K"
+                and request.get("prompt") in {"NABEX MAGI2 OFFLINE 4K", "NABEX MAGI2 OFFLINE 4K FAILURE"}
                 and request.get("duration") == 15 and request.get("resolution") == "4K"
                 and request.get("mode") == "text_to_video" and request.get("aspect_ratio") == "9:16"
                 and str(job.get("user_id")) == str(job.get("telegram_chat_id")) == os.getenv("KLING45_PILOT_TELEGRAM_ID")):

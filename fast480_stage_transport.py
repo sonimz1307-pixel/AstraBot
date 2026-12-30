@@ -31,6 +31,7 @@ async def fixture(request):
                 ("1080p", 5, "9:16", "MAGI-2 STAGING LEDGER FAILURE"),
                 ("1080p", 5, "9:16", "MAGI-2 STAGING FIRST FRAME"),
                 ("1080p", 15, "9:16", "NABEX MAGI2 OFFLINE 4K"),
+                ("1080p", 15, "9:16", "NABEX MAGI2 OFFLINE 4K FAILURE"),
             }:
                 return httpx.Response(422)
             if prompt == "MAGI-2 STAGING FIRST FRAME":
@@ -87,7 +88,7 @@ async def fixture(request):
     prompt = row.pop("prompt")
     if row.get("model") == "seedance-2-5" and await redis.exists(prefix + "hold:" + row["client_business_id"]):
         row["status"] = "processing"
-    elif prompt in {FAILURE_PROMPT, "MAGI-2 STAGING LEDGER FAILURE", "NABEX MAGI25 FAILURE"}:
+    elif prompt in {FAILURE_PROMPT, "MAGI-2 STAGING LEDGER FAILURE", "NABEX MAGI25 FAILURE", "NABEX MAGI2 OFFLINE 4K FAILURE"}:
         row["status"] = "failed"
     elif row.get("model") == "seedance-2-5":
         url = f"https://nabex-backend-stage.onrender.com/staging/fixtures/robot-stage25-{row['resolution']}.mp4"
