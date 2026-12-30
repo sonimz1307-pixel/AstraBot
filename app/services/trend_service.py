@@ -38,6 +38,16 @@ PHOTO_BUYER_RELEASE = {
     "55672357-7b36-4e34-99ab-3104aca123fc": ("efcd6812-b938-4436-9083-779be1570aa0", 1),  # Зимний глянец
 }
 
+PHOTO_COLLECTIONS = {
+    "for-two": ("7920b1d0-8352-4795-a735-ea38582b41fb",),
+    "portraits": (
+        "b2061fd6-f963-419b-9013-ed2cca3204cb",
+        "26bd3834-268a-4cb9-a5c8-6945f42cf6ee",
+        "55672357-7b36-4e34-99ab-3104aca123fc",
+    ),
+    "winter": ("55672357-7b36-4e34-99ab-3104aca123fc",),
+}
+
 
 class TrendError(ValueError):
     def __init__(self, message: str, status: int = 400):
@@ -387,16 +397,60 @@ def public_trend(trend: dict, *, viewer_id: int | None = None, detailed: bool = 
     return result
 
 
-def list_public(*, media_type: str = "", sort: str = "trending", q: str = "", category: str = "", offset: int = 0, limit: int = 24) -> dict:
+def _photo_catalog_rows(ids: tuple[str, ...], sort: str, q: str, settings: dict) -> list[dict]:
+    rows = (db().table("trends").select("*").in_("id", ids).eq("type", "photo")
+            .eq("status", "published").is_("deleted_at", "null")
+            .not_.is_("current_version_id", "null").execute().data or [])
+    query = q[:120].casefold()
+    rows = [
+        row for row in rows
+        if (sort != "featured" or row.get("featured"))
+        and any(query in (row.get(key) or "").casefold() for key in ("title", "description"))
+    ]
+    now = datetime.now(timezone.utc)
+    weights = settings.get("ranking_coefficients") or {}
+
+    def rank(row: dict) -> float:
+        if sort == "popular":
+            return row["successful_runs"]
+        if sort == "loved":
+            return row["likes_count"]
+        published = datetime.fromisoformat(row.get("published_at") or row["created_at"])
+        if sort == "new":
+            return published.timestamp()
+        hours = max(0, (now - published).total_seconds() / 3600)
+        half_life = max(1, float(weights.get("half_life_hours", 72)))
+        score = (float(weights.get("uses", weights.get("successful_runs", 20))) * row["successful_runs"]
+                 + float(weights.get("likes", 1)) * row["likes_count"]
+                 + float(weights.get("freshness", 10)))
+        return score / (1 + hours / half_life) ** 1.25
+
+    return sorted(rows, key=lambda row: (-rank(row), row["id"]))
+
+
+def list_public(
+    *, media_type: str = "", sort: str = "trending", q: str = "", category: str = "",
+    offset: int = 0, limit: int = 24, photo_collection: str = "",
+    launchable_photos: bool = False, photo_launch_enabled: bool = False,
+) -> dict:
     settings = config(required=True)
     if media_type not in {"", "photo", "video"}:
         raise TrendError("Неизвестный тип тренда.")
     safe_offset = max(0, min(offset, 10000))
     safe_limit = max(1, min(limit, 48))
-    rows = rpc("catalog", media_type=media_type, sort=sort, query=q[:120], category=category[:80],
-               offset=safe_offset, limit=safe_limit) or []
-    if isinstance(rows, dict):
-        rows = [rows]
+    photo_filter = bool(photo_collection or launchable_photos)
+    if photo_filter:
+        if photo_collection and photo_collection not in PHOTO_COLLECTIONS:
+            raise TrendError("Подборка фототрендов не найдена.", 404)
+        if media_type == "video" or (launchable_photos and not photo_launch_enabled):
+            return {"items": [], "next_cursor": None}
+        ids = PHOTO_COLLECTIONS.get(photo_collection, tuple(PHOTO_BUYER_RELEASE))
+        rows = _photo_catalog_rows(ids, sort, q, settings)
+    else:
+        rows = rpc("catalog", media_type=media_type, sort=sort, query=q[:120], category=category[:80],
+                   offset=safe_offset, limit=safe_limit) or []
+        if isinstance(rows, dict):
+            rows = [rows]
     cache = {"settings": settings, "versions": {}, "models": {}, "assets": {}, "creators": {}}
 
     def batch(table, column, values):
@@ -421,13 +475,40 @@ def list_public(*, media_type: str = "", sort: str = "trending", q: str = "", ca
         if value:
             cache["assets"].setdefault(value, None)
     creator_ids = [int(r["creator_id"]) for r in rows]
+    active_creators = set()
     for creator in batch("trend_creators", "user_id", creator_ids):
         creator_id = int(creator["user_id"])
+        if creator.get("status") == "active":
+            active_creators.add(creator_id)
         cache["creators"][creator_id] = {"id": creator_id, "display_name": creator.get("display_name") or "Автор Nabex",
             "username": creator.get("username") or "", "avatar_url": creator.get("avatar_url") or ""}
     for value in creator_ids:
         cache["creators"].setdefault(value, {"id": value, "display_name": "Автор Nabex", "username": "", "avatar_url": ""})
     items = [public_trend(row, cache=cache) for row in rows]
+    photo_items = [item for item in items if item.get("type") == "photo" and item["id"] in PHOTO_BUYER_RELEASE]
+    slots_by_version: dict[str, list] = {}
+    for slot in batch("trend_input_slots", "trend_version_id", [item["current_version_id"] for item in photo_items]):
+        slots_by_version.setdefault(slot["trend_version_id"], []).append(slot)
+    for item in photo_items:
+        version_id = item["current_version_id"]
+        slots = sorted(slots_by_version.get(version_id, []), key=lambda slot: slot["position"])
+        item["required_photo_count"] = sum(
+            slot["min_files"] for slot in slots if slot["input_type"] == "image" and slot["required"]
+        )
+        item["photo_launch_open"] = False
+        version = cache["versions"][version_id]
+        if (photo_launch_enabled and item["available"] and version.get("status") == "published"
+                and item["creator"]["id"] in active_creators):
+            try:
+                require_photo_buyer_terms(item["id"], version, slots, item["price_tokens"])
+            except TrendError:
+                continue
+            item["photo_launch_open"] = True
+    if photo_filter:
+        if launchable_photos:
+            items = [item for item in items if item.get("photo_launch_open") is True]
+        end = safe_offset + safe_limit
+        return {"items": items[safe_offset:end], "next_cursor": end if end < len(items) else None}
     return {"items": items, "next_cursor": safe_offset + len(items) if len(items) == safe_limit else None}
 
 

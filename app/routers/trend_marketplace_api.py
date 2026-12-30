@@ -249,11 +249,17 @@ def model_registry(user: dict = Depends(get_current_workspace_user)):
 
 
 @router.get("/api/trends", dependencies=[Depends(require_workshop_admission)])
-def catalog(type: str = "", sort: str = "trending", q: str = "", category: str = "", offset: int = 0, cursor: int | None = None, limit: int = 24):
+def catalog(
+    type: str = "", sort: str = "trending", q: str = "", category: str = "",
+    offset: int = 0, cursor: int | None = None, limit: int = 24,
+    collection: str = "", launchable: bool = False,
+):
     sorts = {"all": "trending", "newest": "new", "most_liked": "loved", "favorites": "loved", "nabex": "featured"}
     return svc.public_read("catalog", lambda: svc.list_public(
         media_type=type, sort=sorts.get(sort, sort), q=q, category="",
         offset=cursor if cursor is not None else offset, limit=limit,
+        photo_collection=collection, launchable_photos=launchable,
+        photo_launch_enabled=workshop_generation_enabled() and os.getenv(_PHOTO_BUYER_RELEASE_ENV) == "1",
     ))
 
 
