@@ -451,7 +451,7 @@ document.querySelector('#tests').addEventListener('click', async event => {
                         client = await get_redis()
                         value = await client.get(magi_chat._draft_key(actor["id"], confirmation[1]))
                         draft = json.loads(value) if value else {}
-                        fixture = (draft.get("model"), draft.get("duration"), draft.get("resolution"), draft.get("prompt"))
+                        fixture = (draft.get("model", "magi-2"), draft.get("duration"), draft.get("resolution"), draft.get("prompt"))
                         if not draft.get("photo") and fixture in {
                             ("magi-2.5", 5, "1080p", "NABEX MAGI25 ROBOT"),
                             ("magi-2.5", 5, "1080p", "NABEX MAGI25 FAILURE"),
