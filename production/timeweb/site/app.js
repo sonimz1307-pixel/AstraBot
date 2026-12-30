@@ -2370,7 +2370,7 @@ function videoProviderConfig() {
   if (state.video.provider === 'magi2' && state.me?.magi25_workspace_enabled === true) {
     const family = VIDEO_REGISTRY.magi2;
     const models = state.me?.magi2_workspace_enabled === true ? { ...family.models } : {};
-    models['magi-2.5'] = { ...family.models['magi-2'], name: 'MAGI-2.5 · 1080p' };
+    models['magi-2.5'] = { ...family.models['magi-2'], name: 'MAGI-2.5' };
     return { ...family, models };
   }
   return VIDEO_REGISTRY[state.video.provider] || VIDEO_REGISTRY.kling;
@@ -2816,7 +2816,7 @@ function syncVideoSelection() {
   if (provider === 'kling45' && state.me?.kling45_pilot_enabled === true) { state.video.duration = '5'; state.video.resolution = state.me.kling45_1080p_enabled === true && state.video.resolution === '1080p' ? '1080p' : '480p'; }
   const providerConfig = videoProviderConfig();
   if (!providerConfig.models[state.video.model]) {
-    state.video.model = Object.keys(providerConfig.models)[0];
+    selectVideoModel(Object.keys(providerConfig.models)[0]);
   }
   const modelConfig = providerConfig.models[state.video.model];
   if (!modelConfig.modes[state.video.mode]) {
@@ -3335,10 +3335,15 @@ function happyWanTextToVideoAllowed() {
   return state.me?.happywan_workspace_text_to_video_enabled === true && state.video.mode === 'text_to_video';
 }
 
+function selectVideoModel(model) {
+  if (model === 'magi-2.5' && state.video.model !== model) state.video.resolution = '1080p';
+  state.video.model = model;
+}
+
 function magi2ExportOptions() {
-  if (state.video.model === 'magi-2.5') return [['1080p', '1080p']];
   const available = state.me?.magi2_export_resolutions;
   const options = [['720p', '720p'], ['1080p', '1080p'], ['4K', '4K · апскейл']];
+  if (state.video.model === 'magi-2.5') return options;
   return Array.isArray(available) ? options.filter(([value]) => available.includes(value)) : [['1080p', '1080p']];
 }
 
@@ -12157,13 +12162,13 @@ function handleInputChange(target, eventType = 'change') {
       state.video.provider = value;
       state.video.clientRequestId = '';
       if (value === 'happywan') { state.video.duration = '5'; state.video.resolution = '720P'; state.video.aspectRatio = 'adaptive'; state.video.enableAudio = true; }
-      state.video.model = Object.keys(videoProviderConfig().models)[0];
+      selectVideoModel(Object.keys(videoProviderConfig().models)[0]);
       state.video.mode = Object.keys(videoModelConfig().modes)[0];
       state.video.panel = 'params';
       resetVideoTransientState({ keepPrompt: false, keepFiles: false });
       break;
     case 'video_model':
-      state.video.model = value;
+      selectVideoModel(value);
       state.video.mode = Object.keys(videoModelConfig().modes)[0];
       state.video.panel = 'params';
       resetVideoTransientState({ keepPrompt: false, keepFiles: false });
@@ -12627,14 +12632,14 @@ function handleAction(action, dataset = {}) {
       break;
     case 'set-video-provider':
       state.video.provider = dataset.provider || 'kling';
-      state.video.model = Object.keys(videoProviderConfig().models)[0];
+      selectVideoModel(Object.keys(videoProviderConfig().models)[0]);
       state.video.mode = Object.keys(videoModelConfig().modes)[0];
       state.video.panel = 'params';
       saveState();
       render();
       break;
     case 'set-video-model':
-      state.video.model = dataset.model || state.video.model;
+      selectVideoModel(dataset.model || state.video.model);
       state.video.mode = Object.keys(videoModelConfig().modes)[0];
       state.video.panel = 'params';
       saveState();
