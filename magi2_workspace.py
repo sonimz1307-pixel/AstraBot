@@ -54,6 +54,15 @@ async def submit(form, uid, *, telegram_chat_id=None):
         )
         magi2.validate_export_resolution(request["resolution"])
         tokens = magi2.token_price(request["duration"])
+        if is_25 and telegram_chat_id is None and request["mode"] == "omni_reference":
+            videos = form.getlist("reference_videos")
+            if len(videos) > 10:
+                raise ValueError("MAGI 2.5: максимум 10 видеореференсов.")
+            reference_ms = 0
+            for video in videos:
+                reference_ms += await _reference_duration_ms(video)
+            request["reference_ms"] = reference_ms
+            tokens = magi2.magi25_price(request["duration"], reference_ms)
         if int(str(form.get("max_tokens") or "0")) < tokens:
             raise ValueError(f"Стоимость MAGI-2 — {tokens} ток. Обновите цену перед запуском.")
     except ValueError as exc:
@@ -107,6 +116,10 @@ async def submit(form, uid, *, telegram_chat_id=None):
         "aspect_ratio": request["aspect_ratio"], "resolution": request["resolution"],
         "duration_sec": request["duration"], "enable_audio": request["generate_audio"],
     }
+    if request.get("reference_ms"):
+        row["magi25_reference_quote_tokens"] = tokens
+    if existing and existing.get("magi25_reference_quote_tokens") != row.get("magi25_reference_quote_tokens"):
+        raise HTTPException(409, "Стоимость заявки с этим идентификатором уже зафиксирована.")
     if not existing:
         try:
             ww._insert_workspace_generation(row)
@@ -144,6 +157,27 @@ async def _upload_image(ww, uid, file, slot):
     if not 0 < len(raw) <= 10 * 1024 * 1024:
         raise HTTPException(422, "Размер изображения MAGI-2 должен быть до 10 МБ.")
     return ww._upload_workspace_input_image(uid, raw, filename=file.filename, slot=slot)
+
+
+async def _reference_duration_ms(file):
+    import math
+    from app.services.trend_assets import validate_media, TrendAssetError
+
+    if not getattr(file, "filename", None):
+        raise ValueError("Выберите файл видеореференса.")
+    limit = 50 * 1024 * 1024
+    raw = await file.read(limit + 1)
+    await file.seek(0)
+    if len(raw) > limit:
+        raise ValueError("Размер видеореференса превышает 50 МБ.")
+    try:
+        _, _, _, metadata = await asyncio.to_thread(validate_media, raw, "video")
+        seconds = metadata["duration_seconds"]
+        if not math.isfinite(seconds) or seconds <= 0:
+            raise ValueError("Некорректная длительность видеореференса.")
+        return math.ceil(seconds * 1000)
+    except TrendAssetError as exc:
+        raise ValueError("Не удалось определить длительность видеореференса.") from exc
 
 
 async def _upload_media(ww, uid, file, medium):
@@ -217,7 +251,8 @@ async def process(job):
         raise transport.ToAPIsPending("MAGI-2 provider key is missing on the worker")
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise transport.ToAPIsPending("MAGI-2 video tools are missing on the worker")
-    tokens = magi2.queued_token_price(request["duration"], job.get("cost_tokens"), model=model)
+    tokens = magi2.queued_token_price(request["duration"], job.get("cost_tokens"), model=model,
+                                     reference_ms=request.get("reference_ms", 0))
     refund_message = f" Возврат на баланс: {tokens} ток."
     fingerprint = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
     charge = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "charge")

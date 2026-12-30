@@ -36,6 +36,8 @@ jobs:
             -f sql/magi2_workspace_price_v2.sql \
             -f sql/magi25_workspace_ledger_model.sql \
             -f sql/magi25_workspace_ledger_model.sql \
+            -f sql/magi25_reference_price.sql \
+            -f sql/magi25_reference_price.sql \
             -f tests/sql/magi25_settlement.sql
   offline:
     runs-on: ubuntu-latest
@@ -44,6 +46,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: pip install -r requirements.txt
       - run: python -m compileall -q main.py worker_gen.py app/routers/web_workspace_api.py
       - run: python -m unittest discover -s tests -p 'test_magi2*.py' -v
