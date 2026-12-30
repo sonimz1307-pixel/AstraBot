@@ -441,6 +441,7 @@ document.querySelector('#tests').addEventListener('click', async event => {
                     if message.get("text") in {
                         "/magi25", "/magi25 5 NABEX MAGI25 ROBOT", "/magi25 5 NABEX MAGI25 FAILURE",
                         "/magi2 15 4K NABEX MAGI2 OFFLINE 4K",
+                        "/magi2 15 4K NABEX MAGI2 OFFLINE 4K FAILURE",
                     } and not message.get("photo"):
                         await magi_chat.handle_message(message, tg_send_message)
                         return JSONResponse({"ok": True})
@@ -456,6 +457,7 @@ document.querySelector('#tests').addEventListener('click', async event => {
                             ("magi-2.5", 5, "1080p", "NABEX MAGI25 ROBOT"),
                             ("magi-2.5", 5, "1080p", "NABEX MAGI25 FAILURE"),
                             ("magi-2", 15, "4K", "NABEX MAGI2 OFFLINE 4K"),
+                            ("magi-2", 15, "4K", "NABEX MAGI2 OFFLINE 4K FAILURE"),
                         }:
                             await magi_chat.handle_callback(callback, tg_send_message, None)
                             return JSONResponse({"ok": True})
