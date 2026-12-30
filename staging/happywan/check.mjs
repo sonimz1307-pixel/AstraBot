@@ -152,8 +152,9 @@ try {
   assert.equal(info.ledger, 'disposable');
   const unauthenticated = await fetch(origin + '/fixture/status', {signal:AbortSignal.timeout(10000)});
   assert.equal(unauthenticated.status, 401);
-  const browserChannel = process.platform === 'win32' ? {channel:'msedge'} : {};
-  browser = await chromium.launch({...browserChannel, headless:true, args:['--mute-audio']});
+  const executablePath = process.env.HW_TEST_BROWSER_EXECUTABLE;
+  const browserOptions = executablePath ? {executablePath} : process.platform === 'win32' ? {channel:'msedge'} : {};
+  browser = await chromium.launch({...browserOptions, headless:true, args:['--mute-audio']});
   for (const build of ['timeweb', 'workspace']) await verifyBuild(build);
 } catch (error) {
   console.error(String(error.stack ?? error).replaceAll(token, '[redacted]'));

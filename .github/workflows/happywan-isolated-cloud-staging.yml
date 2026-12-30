@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   staging:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       SOURCE_COMMIT: 9a5b5be97120808c55ae2b5a4e23751f0d59b85d
@@ -50,7 +50,11 @@ jobs:
       - name: Install the test browser
         run: |
           npm install --prefix "$RUNNER_TEMP/happywan-browser" --no-audit --no-fund --save-exact playwright@1.56.1
-          "$RUNNER_TEMP/happywan-browser/node_modules/.bin/playwright" install --with-deps chromium
+          if chrome="$(command -v google-chrome || command -v google-chrome-stable)"; then
+            printf 'HW_TEST_BROWSER_EXECUTABLE=%s\n' "$chrome" >> "$GITHUB_ENV"
+          else
+            "$RUNNER_TEMP/happywan-browser/node_modules/.bin/playwright" install --with-deps chromium
+          fi
       - name: Verify both Workspace builds with mock KIE
         env:
           NODE_PATH: ${{ runner.temp }}/happywan-browser/node_modules
