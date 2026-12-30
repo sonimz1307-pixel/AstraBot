@@ -69,8 +69,6 @@ async def submit(form, uid, *, telegram_chat_id=None):
             magi2.validate_options(request["prompt"], request["mode"], request["duration"],
                                    request["aspect_ratio"], model=model)
             magi2.validate_export_resolution(request["resolution"])
-            if is_25 and request["resolution"] != "1080p":
-                raise ValueError("Для MAGI-2.5 выберите 1080p.")
             tokens = magi2.token_price(request["duration"])
         confirmed = int(str(form.get("max_tokens") or "0"))
         if confirmed < tokens or (is_muse and confirmed != tokens):
@@ -300,7 +298,7 @@ async def process(job):
         )
         if resolution == "4K" and export_queue_enabled():
             export_job = {
-                "kind": "magi2_4k_export", "job_id": generation_id,
+                "kind": "magi2_4k_export", "job_id": generation_id, "model": model,
                 "generation_id": generation_id, "user_id": uid,
                 "cost_tokens": tokens, "billing_fingerprint": fingerprint,
             }
@@ -321,14 +319,15 @@ async def process_export(job):
     uid = int(job["user_id"])
     generation_id = job["generation_id"]
     row = ww.get_workspace_generation_row(uid, generation_id)
-    if not row or row.get("model") != magi2.MODEL or row.get("resolution") != "4K":
+    model = job.get("model", magi2.MODEL)
+    if model not in (magi2.MODEL, magi2.MODEL_25) or not row or row.get("model") != model or row.get("resolution") != "4K":
         raise RuntimeError("MAGI-2 export generation does not match the job")
     if row["status"] in {"completed", "failed", "cancelled"}:
         return row["status"] != "cancelled"
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise transport.ToAPIsPending("MAGI-2 video tools are missing on the export worker")
     try:
-        url = await transport.resume(row["task_id"], model=magi2.MODEL)
+        url = await transport.resume(row["task_id"], model=model)
         await _archive_exact_video(ww, uid, generation_id, url, int(row["duration_sec"]), "4K")
     except (transport.ToAPIsFailed, InvalidMagi2Video) as exc:
         await _refund(ww, uid, generation_id, int(job["cost_tokens"]), job["billing_fingerprint"], exc)

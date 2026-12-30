@@ -124,6 +124,19 @@ class Magi2WorkspaceSettlementTest(IsolatedAsyncioTestCase):
         self.settle.assert_not_called()
         self.archive.assert_awaited_once_with(self.api, 42, self.job["generation_id"], self.run_provider.return_value, 5, "4K")
 
+    async def test_magi25_export_reuses_original_task_and_charge(self):
+        self.job["model"] = "magi-2.5"
+        self.api.get_workspace_generation_row.return_value = {
+            "status": "processing", "task_id": "original-id", "model": "magi-2.5",
+            "resolution": "4K", "duration_sec": 5,
+        }
+        with patch.object(transport, "resume", new_callable=AsyncMock, return_value=self.run_provider.return_value) as resume:
+            self.assertTrue(await workspace.process_export(self.job))
+        resume.assert_awaited_once_with("original-id", model="magi-2.5")
+        self.archive.assert_awaited_once()
+        self.run_provider.assert_not_awaited()
+        self.settle.assert_not_called()
+
     async def test_export_error_only_refunds_existing_debit(self):
         self.api.get_workspace_generation_row.return_value = {
             "status": "processing", "task_id": "provider-id", "model": "magi-2",
