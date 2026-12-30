@@ -1,0 +1,69 @@
+name: HappyWan isolated cloud staging
+
+on:
+  push:
+    branches: [staging/happywan-workspace-isolated-9a5b5be]
+    paths:
+      - staging/happywan/**
+      - .github/workflows/happywan-isolated-cloud-staging.yml
+
+permissions:
+  contents: read
+
+jobs:
+  staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SOURCE_COMMIT: 9a5b5be97120808c55ae2b5a4e23751f0d59b85d
+      HW_CONTAINER: happywan-staging-${{ github.run_id }}-${{ github.run_attempt }}
+      HW_TEST_ORIGIN: http://127.0.0.1:4179
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify exact HappyWan and Workspace source
+        run: |
+          git merge-base --is-ancestor "$SOURCE_COMMIT" HEAD
+          git diff --exit-code "$SOURCE_COMMIT" HEAD -- . ':(exclude)staging/happywan/**' ':(exclude).github/workflows/happywan-isolated-cloud-staging.yml'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build and launch disposable staging
+        run: |
+          set -euo pipefail
+          docker build --file staging/happywan/Dockerfile --tag "$HW_CONTAINER" .
+          token_file="$RUNNER_TEMP/happywan-staging.token"
+          umask 077
+          python -c 'import secrets,sys; sys.stdout.write(secrets.token_urlsafe(48))' > "$token_file"
+          digest="$(sha256sum "$token_file" | cut -d ' ' -f 1)"
+          printf 'HW_TEST_TOKEN_FILE=%s\n' "$token_file" >> "$GITHUB_ENV"
+          docker run --detach --name "$HW_CONTAINER" --network host \
+            --env PORT=4179 --env "HW_STAGING_TOKEN_SHA256=$digest" "$HW_CONTAINER"
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent --max-time 2 "$HW_TEST_ORIGIN/healthz"; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+      - name: Install the test browser
+        run: |
+          npm install --prefix "$RUNNER_TEMP/happywan-browser" --no-audit --no-fund --save-exact playwright@1.56.1
+          "$RUNNER_TEMP/happywan-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Verify both Workspace builds with mock KIE
+        env:
+          NODE_PATH: ${{ runner.temp }}/happywan-browser/node_modules
+        run: |
+          set -euo pipefail
+          node staging/happywan/check.mjs | tee "$RUNNER_TEMP/happywan-results.jsonl"
+          {
+            echo '### HappyWan isolated staging'
+            jq -r '"- " + .build + ": " + (.priceBeforeRun | tostring) + " tokens before launch, " + (.mp4Files | tostring) + " MP4, " + (.debits | tostring) + " debit, same generation on retry"' "$RUNNER_TEMP/happywan-results.jsonl"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Show staging logs on failure
+        if: failure()
+        run: docker logs "$HW_CONTAINER" || true
+      - name: Stop disposable staging
+        if: always()
+        run: docker rm -f "$HW_CONTAINER" || true
