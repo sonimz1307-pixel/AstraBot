@@ -59,8 +59,6 @@ def build_payload(source: dict, business_id: str, *, model: str = MODEL) -> dict
     ratio = source["aspect_ratio"]
     validate_options(prompt, mode, duration, ratio, model=model)
     validate_export_resolution(source.get("resolution"))
-    if model == MODEL_25 and source["resolution"] != "1080p":
-        raise ValueError("MAGI-2.5 requires 1080p")
 
     payload = {
         "model": model,
