@@ -2018,6 +2018,13 @@ async def _handle_dubbing_job(job: Dict[str, Any], queue_name: str) -> None:
 
 
 async def _handle_toapis_job(job: Dict[str, Any], queue_name: str) -> None:
+    if queue_name == seedance_standard_toapis.WEB_QUEUE and job.get("kind") == "workspace_magi2_video_run" and job.get("model") == "magi-2.5":
+        from magi25_stage.magi2_workspace import process
+        from magi25_stage.delivery import _deliver_magi2_telegram
+        await process(job)
+        if job.get("telegram_chat_id") is not None:
+            await _deliver_magi2_telegram(job)
+        return
     if queue_name == seedance_standard_toapis.WEB_QUEUE and job.get("kind") == "workspace_magi2_video_run":
         from magi2_workspace import process
         await process(job)
