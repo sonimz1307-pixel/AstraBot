@@ -44,6 +44,16 @@ def _muse_duration_keyboard():
     ]]}
 
 
+def _muse_resolution_keyboard(seconds):
+    return {"inline_keyboard": [[
+        {
+            "text": resolution,
+            "callback_data": f"magi2:muse_resolution:{seconds}:{resolution}",
+        }
+        for resolution in muse.EXPORT_RESOLUTIONS
+    ]]}
+
+
 async def _ask_for_muse_prompt(send, user_id, seconds, resolution):
     await send(user_id, f"{_MUSE_PROMPT_PREFIX}{seconds} сек. · {resolution}\n"
                         f"Стоимость: {muse.token_price(seconds)} ток.\n"
@@ -215,12 +225,22 @@ async def handle_callback(callback, send, download_photo):
     user_id = _private_ids(callback.get("message") or {}, callback.get("from") or {})
     if user_id is None:
         return True
-    if data in {"magi2:muse_duration:5", "magi2:muse_duration:10"}:
+    if data.startswith(("magi2:muse_duration:", "magi2:muse_resolution:")):
         if not muse.enabled():
             await send(user_id, "Muse Video 2 пока недоступна.")
             return True
-        seconds = int(data.rsplit(":", 1)[1])
-        await _ask_for_muse_prompt(send, user_id, seconds, muse.RESOLUTION)
+        _, action, selection = data.split(":", 2)
+        duration, separator, resolution = selection.partition(":")
+        if duration not in {"5", "10"}:
+            return True
+        seconds = int(duration)
+        if action == "muse_duration" and not separator:
+            await send(user_id, f"Muse Video 2 · {seconds} сек.\n"
+                                f"Стоимость: {muse.token_price(seconds)} ток.\n"
+                                "Выберите качество экспорта.",
+                       reply_markup=_muse_resolution_keyboard(seconds))
+        elif action == "muse_resolution" and resolution in muse.EXPORT_RESOLUTIONS:
+            await _ask_for_muse_prompt(send, user_id, seconds, resolution)
         return True
     if data in {"magi2:duration:5", "magi2:duration:10", "magi2:duration:15"}:
         seconds = int(data.rsplit(":", 1)[1])
