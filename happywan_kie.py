@@ -10,7 +10,10 @@ from typing import Any, Callable, Dict, Optional, Sequence
 from urllib.parse import urlsplit
 
 
-from happywan_transport import HappyWanFailed, HappyWanPending, RedisHappyWanJournal, poll_happywan, submit_happywan
+from happywan_config import HAPPYWAN_QUEUE_NAME
+from happywan_transport import (
+    HappyWanFailed, HappyWanPending, RedisHappyWanJournal, poll_happywan, rejected_happywan, submit_happywan,
+)
 
 MODELS = {"standard": "happywan/video", "prime": "happywan/video-prime"}
 STANDARD_CREDITS_PER_SECOND = {"480P": 10, "720P": 20, "1080P": 40}
@@ -396,15 +399,24 @@ async def run_happywan_video(
     # Turning off generation must stop new provider submissions, but an already
     # accepted KIE task still needs polling so we do not refund a live provider job.
     task_id = str(resume_task_id or "").strip()
+    job_id = str(job_id or "").strip()
+    if not job_id or not str(charge_ref_id or "").strip():
+        raise HappyWanKieError("HappyWan job ID and charge reference are required")
+    if not HAPPYWAN_GENERATION_ENABLED and not task_id and initial_submission:
+        raise HappyWanKieError("HappyWan generation is disabled pending safety verification")
+    if not task_id:
+        from queue_redis import get_redis
+
+        journal = RedisHappyWanJournal(await get_redis(HAPPYWAN_QUEUE_NAME))
+        rejection = await journal.get_rejection_code(job_id)
+        if rejection:
+            raise HappyWanTaskFailedError(str(rejected_happywan(rejection)))
     if not HAPPYWAN_GENERATION_ENABLED and not task_id:
         raise HappyWanKieError("HappyWan generation is disabled pending safety verification")
     if tier != "standard":
         raise HappyWanKieError("HappyWan Prime is disabled until its separate input/output rates are verified")
     if not KIE_API_TOKEN:
         raise HappyWanKieError("KIE API token is not configured")
-    if not str(job_id or "").strip() or not str(charge_ref_id or "").strip():
-        raise HappyWanKieError("HappyWan job ID and charge reference are required")
-
     import httpx
     timeout = httpx.Timeout(max(60.0, HAPPYWAN_TIMEOUT_SECONDS + 120.0), connect=60.0)
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
@@ -441,12 +453,15 @@ async def run_happywan_video(
             can_create = await asyncio.to_thread(
                 mark_happywan_submission_started, charge_ref_id, job_id=str(job_id)
             ) if initial_submission else False
-            from queue_redis import get_redis
-            journal = RedisHappyWanJournal(await get_redis())
-            task_id = await submit_happywan(
-                client=client, journal=journal, job_id=str(job_id),
-                payload=request, token=KIE_API_TOKEN, initial_submission=bool(can_create),
-            )
+            try:
+                task_id = await submit_happywan(
+                    client=client, journal=journal, job_id=job_id,
+                    payload=request, token=KIE_API_TOKEN, initial_submission=bool(can_create),
+                )
+            except HappyWanFailed as exc:
+                raise HappyWanTaskFailedError(str(exc)) from exc
+            except HappyWanPending as exc:
+                raise HappyWanTaskPendingError(str(exc)) from exc
             await _notify_task_id(on_task_id, task_id)
 
         started = time.monotonic()

@@ -22,6 +22,8 @@ from app.services import workspace_worker_jobs
 
 
 class _FakeResponse:
+    status_code = 200
+
     def __init__(self, payload):
         self.payload = payload
 
@@ -166,6 +168,7 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
 
     def _worker_patches(self, stack, queue_name):
         stack.enter_context(patch.object(happywan_worker, "HAPPYWAN_QUEUE_NAME", queue_name))
+        stack.enter_context(patch.object(happywan_kie, "HAPPYWAN_QUEUE_NAME", queue_name))
         stack.enter_context(patch.object(happywan_worker, "load_happywan_task_id", return_value=""))
         stack.enter_context(patch.object(happywan_worker, "is_happywan_provider_submission_started", return_value=False))
         stack.enter_context(patch.object(happywan_worker, "persist_happywan_task_id", return_value=True))

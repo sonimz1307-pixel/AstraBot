@@ -17,6 +17,13 @@ class HappyWanFailed(RuntimeError):
     """KIE explicitly reported a terminal provider failure."""
 
 
+_REJECTION_CODES = {"401", "402"}
+
+
+def rejected_happywan(code):
+    return HappyWanFailed(f"KIE rejected HappyWan before creating a task (code {code})")
+
+
 def _fingerprint(payload):
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
@@ -45,6 +52,8 @@ class RedisHappyWanJournal:
 local f = redis.call('HGET', KEYS[1], 'fingerprint')
 if f then
     if f ~= ARGV[1] then return {'conflict', ''} end
+    local rejected = redis.call('HGET', KEYS[1], 'rejection_code')
+    if rejected then return {'rejected', rejected} end
     return {'existing', redis.call('HGET', KEYS[1], 'task_id') or ''}
 end
 if ARGV[2] ~= '1' then return {'unknown', ''} end
@@ -68,9 +77,26 @@ return {'new', ''}
             return raw.decode().strip()
         return str(raw or "").strip()
 
+    async def get_rejection_code(self, job_id):
+        raw = await self.redis.hget(self._key(job_id), "rejection_code")
+        code = raw.decode() if isinstance(raw, bytes) else str(raw or "")
+        return code if code in _REJECTION_CODES else ""
+
+    async def save_rejection(self, job_id, fingerprint, code):
+        script = """
+if redis.call('HGET', KEYS[1], 'fingerprint') ~= ARGV[1] then return 0 end
+if redis.call('HEXISTS', KEYS[1], 'task_id') == 1 then return 0 end
+local old = redis.call('HGET', KEYS[1], 'rejection_code')
+if old and old ~= ARGV[2] then return 0 end
+redis.call('HSET', KEYS[1], 'rejection_code', ARGV[2], 'status', 'rejected')
+return 1
+"""
+        return bool(await self.redis.eval(script, 1, self._key(job_id), fingerprint, code))
+
     async def save_task_id(self, job_id, fingerprint, task_id):
         script = """
 if redis.call('HGET', KEYS[1], 'fingerprint') ~= ARGV[1] then return 0 end
+if redis.call('HEXISTS', KEYS[1], 'rejection_code') == 1 then return 0 end
 local old = redis.call('HGET', KEYS[1], 'task_id')
 if old and old ~= ARGV[2] then return 0 end
 redis.call('HSET', KEYS[1], 'task_id', ARGV[2], 'status', 'accepted')
@@ -94,22 +120,45 @@ async def submit_happywan(*, client, journal, job_id, payload, token, initial_su
         raise HappyWanPending("Provider reservation not confirmed; no POST made") from exc
     if decision == "existing" and existing_id:
         return existing_id
+    if decision == "rejected" and existing_id in _REJECTION_CODES:
+        raise rejected_happywan(existing_id)
     if decision != "new":
         raise HappyWanPending("Submission already started or unresolved; do not recreate")
+    rejected = ""
     try:
         response = await client.post(
             "https://api.kie.ai/api/v1/jobs/createTask",
             headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
             json=payload,
+            follow_redirects=False,
         )
-        response.raise_for_status()
-        result = response.json()
+        status = str(response.status_code)
+        if status not in _REJECTION_CODES:
+            response.raise_for_status()
+        try:
+            result = response.json()
+        except ValueError:
+            if status not in _REJECTION_CODES:
+                raise
+            result = None
         data = result.get("data") if isinstance(result, dict) else None
         task_id = data.get("taskId") if isinstance(data, dict) else None
-        if not isinstance(result, dict) or result.get("code") != 200 or not isinstance(task_id, str) or not task_id.strip():
+        code = result.get("code") if isinstance(result, dict) else None
+        rejection_code = status if status in _REJECTION_CODES else str(code)
+        if rejection_code in _REJECTION_CODES and not task_id:
+            rejected = rejection_code
+        elif rejection_code in _REJECTION_CODES or code != 200 or not isinstance(task_id, str) or not task_id.strip():
             raise ValueError("KIE did not confirm a taskId")
     except Exception as exc:
         raise HappyWanPending("createTask outcome unknown; do not refund or submit again") from exc
+    if rejected:
+        try:
+            recorded = await journal.save_rejection(job_id, fingerprint, rejected)
+        except Exception as exc:
+            raise HappyWanPending("KIE rejection could not be recorded; do not submit again") from exc
+        if not recorded:
+            raise HappyWanPending("KIE rejection conflicts with the journal; do not submit again")
+        raise rejected_happywan(rejected)
     try:
         saved = await journal.save_task_id(job_id, fingerprint, task_id.strip())
     except Exception as exc:

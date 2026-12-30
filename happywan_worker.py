@@ -352,14 +352,14 @@ async def _happywan_worker_slot(slot: int) -> None:
                 continue
 
             resume_task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+            provider_rejection = ""
             if not resume_task_id and charge_ref:
                 resume_task_id = await asyncio.to_thread(load_happywan_task_id, charge_ref)
             if not resume_task_id and job_id:
-                try:
-                    journal = RedisHappyWanJournal(await get_redis(HAPPYWAN_QUEUE_NAME))
-                    resume_task_id = await journal.get_task_id(job_id)
-                except Exception:
-                    resume_task_id = ""
+                journal = RedisHappyWanJournal(await get_redis(HAPPYWAN_QUEUE_NAME))
+                resume_task_id = await journal.get_task_id(job_id)
+                if not resume_task_id:
+                    provider_rejection = await journal.get_rejection_code(job_id)
             if resume_task_id:
                 job["resume_task_id"] = resume_task_id
                 job["provider_task_id"] = resume_task_id
@@ -373,7 +373,7 @@ async def _happywan_worker_slot(slot: int) -> None:
             else:
                 marker_started = await asyncio.to_thread(is_happywan_provider_submission_started, charge_ref) if charge_ref else True
                 phase = str((state or {}).get("phase") or "").strip().lower()
-                if marker_started and phase == "provider_submission_started":
+                if marker_started and phase == "provider_submission_started" and not provider_rejection:
                     await _happywan_quarantine_unknown_submission(job)
                     job = None
                     continue

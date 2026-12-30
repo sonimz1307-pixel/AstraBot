@@ -11,12 +11,15 @@ import unittest
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
+import httpx
 import queue_redis
 from happywan_config import HAPPYWAN_QUEUE_NAME
-from happywan_transport import HappyWanPending, RedisHappyWanJournal, submit_happywan
+from happywan_transport import HappyWanFailed, HappyWanPending, RedisHappyWanJournal, submit_happywan
 
 
 class _Response:
+    status_code = 200
+
     def raise_for_status(self):
         return None
 
@@ -355,6 +358,26 @@ class HappyWanRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(recovered, "kie-task-test-1")
         self.assertEqual(len(client.posts), 1)
+
+    async def test_redis_keeps_definitive_rejection_available_to_a_new_worker(self):
+        journal = RedisHappyWanJournal(self.redis)
+        posts = []
+
+        def fake_kie(request):
+            posts.append(request.method)
+            return httpx.Response(200, json={"code": 402})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake_kie)) as client:
+            args = dict(client=client, job_id=self.provider_job_id, token="test",
+                        payload={"model": "happywan/video", "input": {"prompt": "test"}})
+            with self.assertRaisesRegex(HappyWanFailed, "402"):
+                await submit_happywan(**args, journal=journal, initial_submission=True)
+            recovered = RedisHappyWanJournal(self.redis)
+            self.assertEqual(await recovered.get_rejection_code(self.provider_job_id), "402")
+            self.assertEqual(await recovered.get_task_id(self.provider_job_id), "")
+            with self.assertRaisesRegex(HappyWanFailed, "402"):
+                await submit_happywan(**args, journal=recovered)
+        self.assertEqual(posts, ["POST"])
 
 
 if __name__ == "__main__":
