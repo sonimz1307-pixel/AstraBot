@@ -650,6 +650,12 @@
           </div>
         </label>
 
+        <input id="provider_muse_video2" type="radio" name="provider" value="muse_video2" disabled style="display:none;">
+        <label for="provider_muse_video2" aria-label="Muse Video 2" style="display:none;">
+          <div class="pimg" style="background:linear-gradient(135deg,#683ab7,#29397d);"></div>
+          <div class="poverlay"></div>
+          <div class="ptxt"><div class="pname">Muse Video 2</div><div class="pnote">720p со звуком</div></div>
+        </label>
         <input id="provider_magi2" type="radio" name="provider" value="magi2">
         <label for="provider_magi2" aria-label="MAGI-2">
           <div class="pimg" style="background:linear-gradient(135deg,#1e536e,#1c897f);"></div>
@@ -1221,6 +1227,18 @@
     </div>
 
     <!-- ===================== HAPPYWAN BLOCK ===================== -->
+    <div id="museVideo2Block" style="display:none;">
+      <div class="card">
+        <h3>Muse Video 2</h3>
+        <div class="hint">Видео 9:16, 720p со звуком. Отправьте текст или стартовый кадр с описанием в чате.</div>
+        <div class="row" style="margin-top:12px;">
+          <select id="muse_video2_duration" aria-label="Длительность Muse Video 2">
+            <option value="5">5 сек.</option>
+            <option value="10">10 сек.</option>
+          </select>
+        </div>
+      </div>
+    </div>
     <div id="magi2Block" data-tokens-per-five="__MAGI2_TOKENS_PER_FIVE__" style="display:none;">
       <div class="card">
         <h3>MAGI-2</h3>
@@ -1489,6 +1507,14 @@
 
     const SEEDANCE_RETAIL_EXTRA_TOKENS = 1;
     function getProvider(){ return qs('input[name="provider"]:checked')?.value || "seedance"; }
+
+    const museVideo2Prices = "__NABEX_MUSE_VIDEO2_PRICES__";
+    const museVideo2Enabled = museVideo2Prices && typeof museVideo2Prices === 'object';
+    if (museVideo2Enabled) {
+      qs('#provider_muse_video2').disabled = false;
+      qs('label[for="provider_muse_video2"]').style.removeProperty('display');
+    }
+    qs('#muse_video2_duration').addEventListener('change', updateCostUI);
 
     function getMagi2Settings(){
       return {
@@ -2361,6 +2387,7 @@
       if (soraBlock) soraBlock.style.display = (provider === 'sora') ? 'block' : 'none';
       if (wan3Block) wan3Block.style.display = (provider === 'wan3') ? 'block' : 'none';
       if (happywanBlock) happywanBlock.style.display = (provider === 'happywan') ? 'block' : 'none';
+      qs('#museVideo2Block').style.display = provider === 'muse_video2' ? 'block' : 'none';
       if (magi2Block) magi2Block.style.display = (provider === 'magi2') ? 'block' : 'none';
 
       if (provider === 'kling'){
@@ -2859,6 +2886,10 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
     function calcTokenCost(){
       const provider = getProvider();
 
+      if (provider === 'muse_video2') {
+        const tokens = museVideo2Prices?.[Number(qs('#muse_video2_duration').value)];
+        return { known: Number.isInteger(tokens), tokens };
+      }
       if (provider === 'magi2'){
         const perFive = Number(qs('#magi2Block').dataset.tokensPerFive);
         return {known: true, tokens: Math.ceil(getMagi2Settings().duration * perFive / 5)};
@@ -3015,7 +3046,7 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
       const c = calcTokenCost();
       if (c.known){
         const n = c.tokens || 0;
-        const label = getProvider() === 'magi2' ? 'Продолжить в чате ·' : 'Сохранить • спишется';
+        const label = ['magi2', 'muse_video2'].includes(getProvider()) ? 'Продолжить в чате ·' : 'Сохранить • спишется';
         btn.textContent = `${label} ${n} ${pluralizeToken(n)}`;
       } else {
         btn.textContent = `Сохранить • списание ${c.note || 'зависит от длительности'}`;
@@ -3160,6 +3191,8 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
             aspect_ratio: (qs('#wan3_aspect')?.value || 'adaptive'),
             enable_audio: !!qs('#wan3_audio')?.checked
           };
+        } else if (provider === 'muse_video2' && museVideo2Enabled) {
+          payload = { action: 'open_muse_video2', duration: Number(qs('#muse_video2_duration').value) };
         } else if (provider === 'magi2'){
           payload = getMagi2Settings();
         } else if (provider === 'happywan'){
