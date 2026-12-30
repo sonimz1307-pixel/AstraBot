@@ -30,6 +30,7 @@ async def fixture(request):
                 ("1080p", 5, "9:16", "MAGI-2 STAGING LEDGER SUCCESS"),
                 ("1080p", 5, "9:16", "MAGI-2 STAGING LEDGER FAILURE"),
                 ("1080p", 5, "9:16", "MAGI-2 STAGING FIRST FRAME"),
+                ("1080p", 15, "9:16", "NABEX MAGI2 OFFLINE 4K"),
             }:
                 return httpx.Response(422)
             if prompt == "MAGI-2 STAGING FIRST FRAME":
@@ -90,6 +91,9 @@ async def fixture(request):
         row["status"] = "failed"
     elif row.get("model") == "seedance-2-5":
         url = f"https://nabex-backend-stage.onrender.com/staging/fixtures/robot-stage25-{row['resolution']}.mp4"
+        row.update(status="completed", result={"data": [{"url": url}]})
+    elif row.get("model") == "magi-2" and prompt == "NABEX MAGI2 OFFLINE 4K":
+        url = "https://nabex-backend-stage.onrender.com/staging/fixtures/magi2-15s-4k.mp4"
         row.update(status="completed", result={"data": [{"url": url}]})
     elif row.get("resolution") == "1080p":
         url = "https://nabex-backend-stage.onrender.com/staging/fixtures/standard-1080p.mp4"

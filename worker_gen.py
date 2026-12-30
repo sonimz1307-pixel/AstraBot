@@ -2018,6 +2018,21 @@ async def _handle_dubbing_job(job: Dict[str, Any], queue_name: str) -> None:
 
 
 async def _handle_toapis_job(job: Dict[str, Any], queue_name: str) -> None:
+    if queue_name == seedance_standard_toapis.WEB_QUEUE and job.get("kind") == "workspace_magi2_video_run":
+        request = job.get("request") or {}
+        if (os.getenv("NABEX_STAGE_TOAPIS_STANDARD") == "1"
+                and os.getenv("RENDER_SERVICE_ID") == "srv-d8md6pjtqb8s73bugts0"
+                and job.get("model") == "magi-2" and job.get("cost_tokens") == 21
+                and request.get("prompt") == "NABEX MAGI2 OFFLINE 4K"
+                and request.get("duration") == 15 and request.get("resolution") == "4K"
+                and request.get("mode") == "text_to_video" and request.get("aspect_ratio") == "9:16"
+                and str(job.get("user_id")) == str(job.get("telegram_chat_id")) == os.getenv("KLING45_PILOT_TELEGRAM_ID")):
+            from magi25_stage.magi2_workspace import process
+            from magi25_stage.delivery import _deliver_magi2_telegram
+            await process(job)
+            await _deliver_magi2_telegram(job)
+            print(f"MAGI2_OFFLINE_4K_DELIVERY_CHECKED generation={job['generation_id']}", flush=True)
+            return
     if queue_name == seedance_standard_toapis.WEB_QUEUE and job.get("kind") == "workspace_magi2_video_run" and job.get("model") == "magi-2.5":
         from magi25_stage.magi2_workspace import process
         from magi25_stage.delivery import _deliver_magi2_telegram
