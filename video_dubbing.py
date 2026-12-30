@@ -30,6 +30,20 @@ def get_job(job_id, user_id=None):
     return rows[0] if rows else None
 
 
+def completed_history(user_id, offset, limit):
+    rows = (
+        supabase.table(TABLE)
+        .select("id,target_language,duration_sec,created_at")
+        .eq("user_id", int(user_id))
+        .eq("status", "completed")
+        .order("created_at", desc=True)
+        .order("id", desc=True)
+        .range(offset, offset + limit)
+        .execute().data or []
+    )
+    return {"items": rows[:limit], "has_more": len(rows) > limit}
+
+
 def _update(job_id, fields, *, status=None):
     query = supabase.table(TABLE).update(fields).eq("id", job_id)
     if status:

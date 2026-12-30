@@ -1,7 +1,7 @@
 import asyncio
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 import httpx
 from pydantic import BaseModel, Field
 
@@ -56,6 +56,13 @@ async def run(request: LaunchDubbing, user=Depends(get_current_workspace_user)):
     except jobs.queue.ToAPIsPending:
         raise HTTPException(503, "Статус запуска уточняется. Можно повторить подтверждение.") from None
     return jobs.public_status(row)
+
+
+@router.get("/history")
+async def history(response: Response, offset: int = Query(0, ge=0), user=Depends(get_current_workspace_user)):
+    _require_enabled()
+    response.headers["Cache-Control"] = "private, no-store"
+    return await asyncio.to_thread(jobs.completed_history, int(user["telegram_user_id"]), offset, 20)
 
 
 @router.get("/{job_id}")
