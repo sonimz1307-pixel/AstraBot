@@ -17,6 +17,7 @@ from queue_redis import get_redis
 
 MENU_LABEL = "🎬 MAGI‑2"
 _PROMPT_PREFIX = "MAGI‑2 · запрос на "
+_PROMPT_PREFIX_25 = "MAGI‑2.5 · запрос на "
 _MUSE_PROMPT_PREFIX = "Muse Video 2 · запрос на "
 _DRAFT_TTL = 3600
 _INSTRUCTIONS = (
@@ -70,6 +71,14 @@ async def handle_message(message, send):
         if isinstance(settings, dict) and settings.get("action") == "open_magi2":
             user_id = _private_ids(message, message.get("from") or {})
             if user_id is not None:
+                model = settings.get("model", magi.MODEL)
+                if model not in (magi.MODEL, magi.MODEL_25):
+                    await send(user_id, "Выберите версию MAGI в панели.")
+                    return True
+                if model == magi.MODEL_25:
+                    if not workspace.magi25_enabled():
+                        await send(user_id, "MAGI‑2.5 пока недоступен.")
+                        return True
                 try:
                     seconds = settings.get("duration")
                     resolution = settings.get("resolution")
@@ -78,7 +87,7 @@ async def handle_message(message, send):
                 except ValueError:
                     await send(user_id, "Выберите длительность от 4 до 30 секунд и разрешение 720p, 1080p или 4K.")
                 else:
-                    await _ask_for_prompt(send, user_id, seconds, resolution)
+                    await _ask_for_prompt(send, user_id, seconds, resolution, model)
             return True
     text = str(message.get("text") or message.get("caption") or "").strip()
     parts = text.split(maxsplit=1)
@@ -88,9 +97,12 @@ async def handle_message(message, send):
     start_magi2 = parts in (["/start", "magi2"], ["/start", "magi25"])
     reply = message.get("reply_to_message") or {}
     reply_text = str(reply.get("text") or "")
+    prefix = _PROMPT_PREFIX_25 if reply_text.startswith(_PROMPT_PREFIX_25) else _PROMPT_PREFIX
     reply_prompt = (reply.get("from") or {}).get("is_bot") and re.match(
-        re.escape(_PROMPT_PREFIX) + r"(\d+) сек\.(?: · (720p|1080p|4K))?", reply_text,
+        re.escape(prefix) + r"(\d+) сек\.(?: · (720p|1080p|4K))?", reply_text,
     )
+    if reply_prompt and not command and not start_magi2 and prefix == _PROMPT_PREFIX_25:
+        model = magi.MODEL_25
     muse_reply = (reply.get("from") or {}).get("is_bot") and re.match(
         re.escape(_MUSE_PROMPT_PREFIX) + r"(5|10) сек\.", reply_text,
     )
@@ -116,7 +128,7 @@ async def handle_message(message, send):
         return True
     if start_magi2 or text == MENU_LABEL or (command and len(parts) == 1):
         if model == magi.MODEL_25:
-            await send(user_id, "MAGI‑2.5 · 1080p. Отправьте /magi25 5 и описание видео. "
+            await send(user_id, "MAGI‑2.5 · экспорт 720p, 1080p или 4K (апскейл). Отправьте /magi25 5 и описание видео. "
                                 "Выберите от 4 до 30 секунд. Можно приложить стартовый кадр.")
             return True
         await send(user_id, _INSTRUCTIONS, reply_markup=_choice_keyboard())
@@ -136,9 +148,6 @@ async def handle_message(message, send):
             prompt = text
         photo = (message.get("photo") or [None])[-1]
         mode = "image_to_video" if photo else "text_to_video"
-        if model == magi.MODEL_25 and resolution != "1080p":
-            await send(user_id, "MAGI‑2.5 поддерживает 1080p.")
-            return True
         if is_muse:
             resolution = muse.RESOLUTION
             muse.validate_options(prompt, mode, seconds, "9:16", resolution)
@@ -174,8 +183,9 @@ async def handle_message(message, send):
     return True
 
 
-async def _ask_for_prompt(send, user_id, seconds, resolution):
-    await send(user_id, f"{_PROMPT_PREFIX}{seconds} сек. · {resolution}\n"
+async def _ask_for_prompt(send, user_id, seconds, resolution, model=magi.MODEL):
+    prefix = _PROMPT_PREFIX_25 if model == magi.MODEL_25 else _PROMPT_PREFIX
+    await send(user_id, f"{prefix}{seconds} сек. · {resolution}\n"
                         f"Стоимость: {magi.token_price(seconds)} ток.\n"
                         "Ответьте описанием видео или пришлите стартовый кадр с описанием.",
                reply_markup={"force_reply": True})

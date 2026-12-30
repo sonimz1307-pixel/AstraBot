@@ -455,7 +455,12 @@ document.querySelector('#tests').addEventListener('click', async event => {
                     reply = message.get("reply_to_message") or {}
                     muse_reply = ((reply.get("from") or {}).get("is_bot") and str(reply.get("text") or "").startswith(magi_chat._MUSE_PROMPT_PREFIX)
                                   and message.get("text") in {"NABEX MUSE ROBOT", "NABEX MUSE FAILURE"})
-                    if (muse_selection or muse_reply or message.get("text") in {
+                    magi25_selection = (isinstance(settings, dict) and settings.get("action") == "open_magi2"
+                                        and settings.get("model") == "magi-2.5")
+                    magi25_reply = ((reply.get("from") or {}).get("is_bot")
+                                    and str(reply.get("text") or "").startswith(magi_chat._PROMPT_PREFIX_25)
+                                    and message.get("text") in {"NABEX MAGI25 ROBOT", "NABEX MAGI25 FAILURE"})
+                    if (magi25_selection or magi25_reply or muse_selection or muse_reply or message.get("text") in {
                         "/start muse2", "/muse2", "/muse2 5 NABEX MUSE ROBOT", "/muse2 10 NABEX MUSE ROBOT",
                         "/muse2 5 NABEX MUSE FAILURE", "/muse2 10 NABEX MUSE FAILURE",
                         "/magi25", "/magi25 5 NABEX MAGI25 ROBOT", "/magi25 5 NABEX MAGI25 FAILURE",
@@ -478,6 +483,8 @@ document.querySelector('#tests').addEventListener('click', async event => {
                             ("muse-video-2", 5, "720p", "NABEX MUSE FAILURE"),
                             ("muse-video-2", 10, "720p", "NABEX MUSE FAILURE"),
                             ("magi-2.5", 5, "1080p", "NABEX MAGI25 ROBOT"),
+                            ("magi-2.5", 5, "720p", "NABEX MAGI25 ROBOT"),
+                            ("magi-2.5", 5, "4K", "NABEX MAGI25 ROBOT"),
                             ("magi-2.5", 5, "1080p", "NABEX MAGI25 FAILURE"),
                             ("magi-2", 15, "4K", "NABEX MAGI2 OFFLINE 4K"),
                             ("magi-2", 15, "4K", "NABEX MAGI2 OFFLINE 4K FAILURE"),
@@ -555,7 +562,7 @@ document.querySelector('#tests').addEventListener('click', async event => {
                     return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
             if form.get("provider") == "magi2" and form.get("model") == "magi-2.5":
                 if (request.headers.get("origin") != stage_origin or form.get("duration") != "5"
-                        or form.get("resolution") != "1080p" or form.get("mode") != "text_to_video"
+                        or form.get("resolution") not in {"1080p", "720p", "4K"} or form.get("mode") != "text_to_video"
                         or form.get("prompt") not in {"NABEX MAGI25 ROBOT", "NABEX MAGI25 FAILURE"}):
                     return JSONResponse({"detail":"Unsupported MAGI-2.5 fixture"}, status_code=422)
                 from magi25_stage.magi2_workspace import submit
