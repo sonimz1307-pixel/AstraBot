@@ -638,6 +638,13 @@
             <div class="pnote">OpenAI</div>
           </div>
         </label>
+
+        <input id="provider_magi2" type="radio" name="provider" value="magi2">
+        <label for="provider_magi2" aria-label="MAGI">
+          <div class="pimg" style="background:linear-gradient(135deg,#1e536e,#1c897f);"></div>
+          <div class="poverlay"></div>
+          <div class="ptxt"><div class="pname">MAGI</div><div class="pnote">ToAPIs</div></div>
+        </label>
       </div>
       <div class="hint">Выбери модель, настрой параметры и нажми “Сохранить”.</div>
       <div class="toggle" style="margin-top:12px;">
@@ -1203,6 +1210,27 @@
     </div>
 
     <!-- ===================== HAPPYWAN BLOCK ===================== -->
+    <div id="magi2Block" data-tokens-per-five="__MAGI2_TOKENS_PER_FIVE__" style="display:none;">
+      <div class="card">
+        <h3>Версия MAGI</h3>
+        <div class="seg" role="radiogroup" aria-label="Версия MAGI">
+          <input id="magi_version_2" type="radio" name="magi_version" value="magi-2" checked>
+          <label for="magi_version_2"><span class="name">MAGI 2</span><span class="desc">720p · 1080p · 4K</span></label>
+          <input id="magi_version_25" type="radio" name="magi_version" value="magi-2.5">
+          <label for="magi_version_25"><span class="name">MAGI 2.5</span><span class="desc">720p · 1080p · 4K</span></label>
+        </div>
+        <div class="hint">Вертикальное видео 9:16 со звуком. Промпт или стартовый кадр можно отправить в чате с ботом.</div>
+        <div class="row" style="margin-top:12px;">
+          <select id="magi2_duration" aria-label="Длительность MAGI-2"></select>
+          <select id="magi2_resolution" aria-label="Разрешение экспорта MAGI-2">
+            <option value="720p">720p</option>
+            <option value="1080p" selected>1080p</option>
+            <option value="4K">4K · апскейл</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
     <div id="happywanBlock" style="display:none;">
       <div class="card">
         <h3>HappyWan Standard</h3>
@@ -1456,6 +1484,15 @@
 
     const SEEDANCE_RETAIL_EXTRA_TOKENS = 1;
     function getProvider(){ return qs('input[name="provider"]:checked')?.value || "seedance"; }
+
+    function getMagi2Settings(){
+      return {
+        action: 'open_magi2', provider: 'magi2',
+        model: qs('input[name="magi_version"]:checked').value,
+        duration: Number(qs('#magi2_duration').value || 5),
+        resolution: qs('#magi2_resolution').value,
+      };
+    }
 
     // Kling getters
     function getFlow(){ return qs('input[name="flow"]:checked')?.value || "motion"; }
@@ -2310,6 +2347,7 @@
       const soraBlock = qs('#soraBlock');
       const wan3Block = qs('#wan3Block');
       const happywanBlock = qs('#happywanBlock');
+      const magi2Block = qs('#magi2Block');
 
       if (klingBlock) klingBlock.style.display = (provider === 'kling') ? 'block' : 'none';
       if (veoBlock) veoBlock.style.display   = (provider === 'veo')   ? 'block' : 'none';
@@ -2319,6 +2357,7 @@
       if (soraBlock) soraBlock.style.display = (provider === 'sora') ? 'block' : 'none';
       if (wan3Block) wan3Block.style.display = (provider === 'wan3') ? 'block' : 'none';
       if (happywanBlock) happywanBlock.style.display = (provider === 'happywan') ? 'block' : 'none';
+      if (magi2Block) magi2Block.style.display = (provider === 'magi2') ? 'block' : 'none';
 
       if (provider === 'kling'){
         updateKlingUI();
@@ -2339,6 +2378,19 @@
     }
 
     // Events
+    qsa('input[name="magi_version"]').forEach(el => el.addEventListener('change', () => {
+      qs('#magi2_resolution').value = '1080p';
+      updateCostUI();
+      persistRememberedSettings();
+    }));
+    const magi2Duration = qs('#magi2_duration');
+    magi2Duration.replaceChildren(...Array.from({length:27}, (_, index) => {
+      const seconds = index + 4;
+      return new Option(seconds + ' сек.', String(seconds), seconds === 5, seconds === 5);
+    }));
+    ['#magi2_duration', '#magi2_resolution'].forEach(selector => {
+      qs(selector).addEventListener('change', () => { updateCostUI(); persistRememberedSettings(); });
+    });
     qsa('input[name="provider"]').forEach(el => el.addEventListener('change', () => { updateProviderUI(); updateCostUI(); persistRememberedSettings(); }));
     qsa('input[name="flow"]').forEach(el => el.addEventListener('change', () => { updateKlingUI(); updateCostUI(); }));
     qsa('input[name="mode"]').forEach(el => el.addEventListener('change', () => { updateTokenRateHint(); updateCostUI(); }));
@@ -2540,6 +2592,7 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
       if (provider === 'sora') return 'sora::sora-2';
       if (provider === 'wan3') return 'wan3::wan3.0-video';
       if (provider === 'happywan') return 'happywan::happywan/video';
+      if (provider === 'magi2') return 'magi2::' + getMagi2Settings().model;
       return provider;
     }
 
@@ -2610,6 +2663,8 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
         payload.resolution = (qs('#wan3_resolution')?.value || '720p');
         payload.aspect_ratio = (qs('#wan3_aspect')?.value || 'adaptive');
         payload.enable_audio = !!qs('#wan3_audio')?.checked;
+      } else if (provider === 'magi2') {
+        Object.assign(payload, getMagi2Settings());
       } else if (provider === 'happywan') {
         payload.flow = getHappyWanFlow();
         payload.duration = payload.flow === 'edit' ? -1 : parseInt((qs('#happywan_duration')?.value || '5'), 10);
@@ -2728,6 +2783,10 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
         if (payload.aspect_ratio) setSelectValue('wan3_aspect', payload.aspect_ratio);
         const wa = qs('#wan3_audio'); if (wa) wa.checked = payload.enable_audio !== false;
         updateWan3UI();
+      } else if (provider === 'magi2') {
+        setRadioValue('magi_version', payload.model === 'magi-2.5' ? 'magi-2.5' : 'magi-2');
+        setSelectValue('magi2_duration', payload.duration);
+        setSelectValue('magi2_resolution', payload.resolution);
       } else if (provider === 'happywan') {
         if (payload.flow) setRadioValue('happywan_flow', payload.flow);
         if (payload.duration && Number(payload.duration) !== -1) setSelectValue('happywan_duration', payload.duration);
@@ -2797,6 +2856,11 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
 
     function calcTokenCost(){
       const provider = getProvider();
+
+      if (provider === 'magi2'){
+        const perFive = Number(qs('#magi2Block').dataset.tokensPerFive);
+        return {known: true, tokens: Math.ceil(getMagi2Settings().duration * perFive / 5)};
+      }
 
       if (provider === 'seedance'){
         const variant = getSeedanceVariant();
@@ -2949,7 +3013,8 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
       const c = calcTokenCost();
       if (c.known){
         const n = c.tokens || 0;
-        btn.textContent = `Сохранить • спишется ${n} ${pluralizeToken(n)}`;
+        const label = getProvider() === 'magi2' ? 'Продолжить в чате ·' : 'Сохранить • спишется';
+        btn.textContent = `${label} ${n} ${pluralizeToken(n)}`;
       } else {
         btn.textContent = `Сохранить • списание ${c.note || 'зависит от длительности'}`;
       }
@@ -3093,6 +3158,8 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
             aspect_ratio: (qs('#wan3_aspect')?.value || 'adaptive'),
             enable_audio: !!qs('#wan3_audio')?.checked
           };
+        } else if (provider === 'magi2'){
+          payload = getMagi2Settings();
         } else if (provider === 'happywan'){
           const flow = getHappyWanFlow();
           payload = {
