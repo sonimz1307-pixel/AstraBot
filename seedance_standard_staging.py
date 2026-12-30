@@ -95,7 +95,8 @@ def create_app():
     os.environ["NABEX_MUSE_VIDEO2_ENABLED"] = "1"
     # Run mocked checks in a separate interpreter before accepting staging traffic.
     import subprocess
-    subprocess.run([sys.executable, "-m", "unittest", "-v", "test_stage_magi2_read_recovery"], check=True)
+    subprocess.run([sys.executable, "-m", "unittest", "-v", "test_stage_magi2_read_recovery",
+                    "test_stage_magi25_reference_pricing"], check=True)
     os.environ["NABEX_MAGI2_WORKSPACE_ENABLED"] = "1"
     os.environ["NABEX_VIDEO_DUBBING_ENABLED"] = "1"
     from fastapi import HTTPException, Request
