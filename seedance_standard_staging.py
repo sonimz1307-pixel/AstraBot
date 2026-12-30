@@ -190,14 +190,22 @@ def create_app():
 <script>
 const statusBox = document.querySelector('[role=status]');
 const submit = document.querySelector('button');
+const openHappyWan = new URLSearchParams(location.search).get('flow') === 'happywan';
+function showTests(message) {
+  if (openHappyWan) {
+    location.replace('/staging/happywan');
+    return;
+  }
+  document.querySelector('#tests').hidden = false;
+  statusBox.textContent = message;
+}
 (async () => {
   const app = window.Telegram?.WebApp;
   if (!app?.initData) {
     const session = await fetch('/api/workspace/legal/status', {cache:'no-store'});
     if (session.ok && (await session.json()).legal_status?.complete) {
       document.querySelector('form').hidden = true;
-      document.querySelector('#tests').hidden = false;
-      statusBox.textContent = 'Тестовая сессия Video Studio';
+      showTests('Тестовая сессия Video Studio');
       return;
     }
     statusBox.textContent = 'Откройте @NabexStageBot, отправьте /seedance_consent и нажмите кнопку в его ответе.';
@@ -212,8 +220,7 @@ const submit = document.querySelector('button');
     const current = await fetch('/api/workspace/legal/status', {cache:'no-store'});
     if (current.ok && (await current.json()).legal_status?.complete) {
       document.querySelector('form').hidden = true;
-      document.querySelector('#tests').hidden = false;
-      statusBox.textContent = 'Вход выполнен. Согласия подтверждены.';
+      showTests('Вход выполнен. Согласия подтверждены.');
       return;
     }
     statusBox.textContent = 'Вход выполнен. Отметьте оба согласия и подтвердите.';
@@ -232,8 +239,7 @@ document.querySelector('form').addEventListener('submit', async event => {
     });
     const data = await response.json();
     if (!response.ok || !data.legal_status?.complete) throw Error('Согласия не сохранены. Код ответа '+response.status+'.');
-    status.textContent = 'Согласия сохранены в тестовой базе NABEX.';
-    document.querySelector('#tests').hidden = false;
+    showTests('Согласия сохранены в тестовой базе NABEX.');
   } catch (error) { status.textContent = error.message; button.disabled = false; }
 });
 document.querySelector('#magi-frame').addEventListener('submit', async event => {
@@ -456,15 +462,14 @@ document.querySelector('#tests').addEventListener('click', async event => {
                     ):
                         return JSONResponse(await _seedance_start_generation_from_prompt(uid, uid, state, prompt))
                     return JSONResponse({"ok": True})
-                if (
-                    command == "/seedance_consent" and pilot
-                ):
+                happywan_entry = command in {"/happywan_confirm", "/happywan_confirm@nabexstagebot"}
+                if pilot and (command == "/seedance_consent" or happywan_entry):
                     return JSONResponse({
                         "method": "sendMessage", "chat_id": chat["id"],
-                        "text": "Откройте форму согласий для теста NABEX.",
+                        "text": "Откройте тестовую форму HappyWan." if happywan_entry else "Откройте форму согласий для теста NABEX.",
                         "reply_markup": {"inline_keyboard": [[{
-                            "text": "Открыть форму согласий",
-                            "web_app": {"url": stage_origin + consent_path},
+                            "text": "Открыть HappyWan" if happywan_entry else "Открыть форму согласий",
+                            "web_app": {"url": stage_origin + consent_path + ("?flow=happywan" if happywan_entry else "")},
                         }]]},
                     })
                 if allowed_telegram_update(update):
