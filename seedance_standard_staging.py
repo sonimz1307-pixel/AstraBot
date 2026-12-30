@@ -91,6 +91,7 @@ async def run_worker():
 def create_app():
     magi2_trial_key = os.getenv("TOAPIS_TRIAL_KEY", "")
     configure(STAGING_SERVICE)
+    os.environ["NABEX_MAGI25_ENABLED"] = "1"
     # Run mocked checks in a separate interpreter before accepting staging traffic.
     import subprocess
     subprocess.run([sys.executable, "-m", "unittest", "-v", "test_stage_magi2_read_recovery"], check=True)
@@ -425,6 +426,28 @@ document.querySelector('#tests').addEventListener('click', async event => {
                     chat.get("type") == "private"
                     and str(chat.get("id")) == str(sender.get("id")) == os.environ["KLING45_PILOT_TELEGRAM_ID"]
                 )
+                callback = update.get("callback_query") or {}
+                actor = (callback or message).get("from") or {}
+                magi_chat_info = (callback.get("message") or message).get("chat") or {}
+                if (str(actor.get("id")) == os.environ["KLING45_PILOT_TELEGRAM_ID"]
+                        and magi_chat_info.get("type") == "private" and magi_chat_info.get("id") == actor.get("id")):
+                    from main import tg_send_message
+                    from magi25_stage import magi2_telegram as magi_chat
+                    if message.get("text") in {"/magi25", "/magi25 5 NABEX MAGI25 ROBOT", "/magi25 5 NABEX MAGI25 FAILURE"}:
+                        await magi_chat.handle_message(message, tg_send_message)
+                        return JSONResponse({"ok": True})
+                    import re
+                    confirmation = re.fullmatch(r"magi2:run:([0-9a-f]{32})", str(callback.get("data", "")))
+                    if confirmation:
+                        from queue_redis import get_redis
+                        client = await get_redis()
+                        value = await client.get(magi_chat._draft_key(actor["id"], confirmation[1]))
+                        draft = json.loads(value) if value else {}
+                        if (draft.get("model") == "magi-2.5" and draft.get("duration") == 5
+                                and draft.get("prompt") in {"NABEX MAGI25 ROBOT", "NABEX MAGI25 FAILURE"}
+                                and not draft.get("photo")):
+                            await magi_chat.handle_callback(callback, tg_send_message, None)
+                            return JSONResponse({"ok": True})
                 if pilot and command in {"/happywan", "/happywan_refund"}:
                     from happywan_toapis_stage import enqueue as enqueue_happywan
                     await enqueue_happywan("telegram", "success" if command == "/happywan" else "failure")
@@ -483,6 +506,16 @@ document.querySelector('#tests').addEventListener('click', async event => {
             await request.body()
             form = await request.form()
             prompt = str(form.get("prompt") or "").strip().casefold()
+            if form.get("provider") == "magi2" and form.get("model") == "magi-2.5":
+                if (request.headers.get("origin") != stage_origin or form.get("duration") != "5"
+                        or form.get("resolution") != "1080p" or form.get("mode") != "text_to_video"
+                        or form.get("prompt") not in {"NABEX MAGI25 ROBOT", "NABEX MAGI25 FAILURE"}):
+                    return JSONResponse({"detail":"Unsupported MAGI-2.5 fixture"}, status_code=422)
+                from magi25_stage.magi2_workspace import submit
+                try:
+                    return JSONResponse(await submit(form, int(user["telegram_user_id"])))
+                except HTTPException as exc:
+                    return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
             if (form.get("provider"), form.get("model"), form.get("mode"), prompt) == (
                 "magi2", "magi-2", "image_to_video", "magi-2 staging first frame"
             ):
