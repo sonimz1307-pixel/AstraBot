@@ -116,7 +116,6 @@ def install():
     adapter.MEDIA_HOSTS = {DATABASE_HOST, "nabex-backend-stage.onrender.com"}
     adapter._client = lambda model: httpx.AsyncClient(transport=httpx.MockTransport(fixture))
     from magi25_stage import seedance_standard_toapis as magi25
-    magi25.MEDIA_HOSTS = adapter.MEDIA_HOSTS
-    magi25._client = adapter._client
+    magi25.MEDIA_HOSTS.update(adapter.MEDIA_HOSTS)
     os.environ["TOAPIS_MAGI25_KEY"] = "staging-fixture"
     os.environ["TOAPIS_MAGI2_KEY"] = "staging-fixture"

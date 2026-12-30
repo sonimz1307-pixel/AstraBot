@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from . import magi2_toapis
+from . import muse_video2_toapis as muse
 
 
 STANDARD_MODEL = "seedance-kie-720p"
@@ -29,6 +30,7 @@ class Profile(NamedTuple):
 
 PROFILES = {
     magi2_toapis.MODEL: Profile("magi-2", magi2_toapis.MODEL, "1080p", magi2_toapis.KEY_ENV),
+    muse.MODEL: Profile("muse-video-2", muse.MODEL, muse.RESOLUTION, muse.KEY_ENV),
     magi2_toapis.MODEL_25: Profile("magi-2.5", magi2_toapis.MODEL_25, "1080p", "TOAPIS_MAGI25_KEY"),
     STANDARD_MODEL: Profile("standard", "seedance-2", "720p", "TOAPIS_SEEDANCE_KEY"),
     STANDARD_1080_MODEL: Profile("standard-1080p", "seedance-2", "1080p", "TOAPIS_SEEDANCE_KEY"),
@@ -145,6 +147,8 @@ def _valid_task_id(value):
 
 
 def _payload(source, business_id, model=STANDARD_MODEL):
+    if model == muse.MODEL:
+        return muse.build_payload(source, business_id)
     if model == magi2_toapis.MODEL:
         return magi2_toapis.build_payload(source, business_id)
     if model == magi2_toapis.MODEL_25:
@@ -198,7 +202,12 @@ def _media_url(result):
 
 
 def _client(model):
-    # This staging copy must stay offline even before the worker installs its fixture.
+    if model == muse.MODEL and os.getenv("RENDER_SERVICE_ID") == "srv-d8md6pjtqb8s73bugts0":
+        key = os.getenv(muse.KEY_ENV, "").strip()
+        if not re.fullmatch(r"sk-[A-Za-z0-9_-]+", key):
+            raise ToAPIsPending("Muse Video 2 staging key is unavailable or invalid")
+        return httpx.AsyncClient(headers={"Authorization": f"Bearer {key}"}, timeout=25)
+    # Other staging models use the existing offline fixtures.
     if model not in PROFILES:
         raise ValueError("Unknown staging model")
     from fast480_stage_transport import fixture
@@ -321,7 +330,15 @@ async def run(source, *, job_id, on_task_id, model=STANDARD_MODEL):
     elif model == magi2_toapis.MODEL_25:
         business_id = f"nabex-magi25-{job_id}"
         state_key = f"nabex:magi25-toapis:submission:{job_id}"
+    elif model == muse.MODEL:
+        business_id = f"nabex-muse-video2-{job_id}"
+        state_key = f"nabex:muse-video2-toapis:submission:{job_id}"
     payload = _payload(source, business_id, model)
+    if (model == muse.MODEL and os.getenv("RENDER_SERVICE_ID") == "srv-d8md6pjtqb8s73bugts0"
+            and source["prompt"] == "NABEX MUSE FAILURE"):
+        payload["resolution"] = "unsupported"
+    elif model == muse.MODEL and source["prompt"] == "NABEX MUSE ROBOT":
+        payload["prompt"] = "Small black and orange NABEX robot taps a glass bell; a clear bell chime rings on contact. Steady camera, no music."
     redis = await get_redis()
     async with _client(model) as client:
         if await _claim_submission(redis, state_key):

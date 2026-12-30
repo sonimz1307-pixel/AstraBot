@@ -12,10 +12,12 @@ from starlette.datastructures import FormData, Headers, UploadFile
 from billing_db import get_balance
 from . import magi2_toapis as magi
 from . import magi2_workspace as workspace
+from . import muse_video2_toapis as muse
 from queue_redis import get_redis
 
 MENU_LABEL = "🎬 MAGI‑2"
 _PROMPT_PREFIX = "MAGI‑2 · запрос на "
+_MUSE_PROMPT_PREFIX = "Muse Video 2 · запрос на "
 _DRAFT_TTL = 3600
 _INSTRUCTIONS = (
     "MAGI‑2 создаёт видео из текста или стартового кадра. Выберите длительность. "
@@ -48,6 +50,23 @@ async def handle_message(message, send):
             settings = json.loads(web_data)
         except ValueError:
             settings = None
+        if isinstance(settings, dict) and settings.get("action") == "open_muse_video2":
+            user_id = _private_ids(message, message.get("from") or {})
+            if user_id is not None:
+                if not muse.enabled():
+                    await send(user_id, "Muse Video 2 пока недоступна.")
+                    return True
+                seconds = settings.get("duration")
+                try:
+                    price = muse.token_price(seconds)
+                except ValueError as exc:
+                    await send(user_id, str(exc))
+                else:
+                    await send(user_id, f"{_MUSE_PROMPT_PREFIX}{seconds} сек. · 720p\n"
+                                        f"Стоимость: {price} ток.\n"
+                                        "Ответьте описанием или фото с описанием.",
+                               reply_markup={"force_reply": True})
+            return True
         if isinstance(settings, dict) and settings.get("action") == "open_magi2":
             user_id = _private_ids(message, message.get("from") or {})
             if user_id is not None:
@@ -64,19 +83,33 @@ async def handle_message(message, send):
     text = str(message.get("text") or message.get("caption") or "").strip()
     parts = text.split(maxsplit=1)
     command_name = parts[0].split("@", 1)[0] if parts else ""
-    command = command_name in ("/magi2", "/magi25")
+    command = command_name in ("/magi2", "/magi25", "/muse2")
     model = magi.MODEL_25 if command_name == "/magi25" or parts == ["/start", "magi25"] else magi.MODEL
-    label = "MAGI‑2.5" if model == magi.MODEL_25 else "MAGI‑2"
     start_magi2 = parts in (["/start", "magi2"], ["/start", "magi25"])
     reply = message.get("reply_to_message") or {}
     reply_text = str(reply.get("text") or "")
     reply_prompt = (reply.get("from") or {}).get("is_bot") and re.match(
         re.escape(_PROMPT_PREFIX) + r"(\d+) сек\.(?: · (720p|1080p|4K))?", reply_text,
     )
-    if not (command or start_magi2 or reply_prompt or text == MENU_LABEL):
+    muse_reply = (reply.get("from") or {}).get("is_bot") and re.match(
+        re.escape(_MUSE_PROMPT_PREFIX) + r"(5|10) сек\.", reply_text,
+    )
+    is_muse = command_name == "/muse2" or bool(muse_reply) or parts == ["/start", "muse2"]
+    if is_muse:
+        model = muse.MODEL
+        reply_prompt = muse_reply
+    label = muse.LABEL if is_muse else "MAGI‑2.5" if model == magi.MODEL_25 else "MAGI‑2"
+    if not (command or start_magi2 or reply_prompt or is_muse or text == MENU_LABEL):
         return False
     user_id = _private_ids(message, message.get("from") or {})
     if user_id is None:
+        return True
+    if is_muse and not muse.enabled():
+        await send(user_id, "Muse Video 2 пока недоступна.")
+        return True
+    if is_muse and (parts == ["/start", "muse2"] or (command and len(parts) == 1)):
+        await send(user_id, "Muse Video 2 · 720p со звуком. Отправьте /muse2 5 и описание или /muse2 10 и описание. "
+                            "5 секунд — 2 токена, 10 секунд — 4 токена. Можно приложить фото.")
         return True
     if model == magi.MODEL_25 and not workspace.magi25_enabled():
         await send(user_id, "MAGI‑2.5 пока недоступен.")
@@ -99,21 +132,28 @@ async def handle_message(message, send):
                 prompt = parts[1].partition(" ")[2].strip()
         else:
             seconds = int(reply_prompt[1])
-            resolution = reply_prompt[2] or "1080p"
+            resolution = muse.RESOLUTION if is_muse else reply_prompt[2] or "1080p"
             prompt = text
         photo = (message.get("photo") or [None])[-1]
         mode = "image_to_video" if photo else "text_to_video"
         if model == magi.MODEL_25 and resolution != "1080p":
             await send(user_id, "MAGI‑2.5 поддерживает 1080p.")
             return True
-        magi.validate_options(prompt, mode, seconds, "9:16", model=model)
+        if is_muse:
+            resolution = muse.RESOLUTION
+            muse.validate_options(prompt, mode, seconds, "9:16", resolution)
+        else:
+            magi.validate_options(prompt, mode, seconds, "9:16", model=model)
         if photo and int(photo.get("file_size") or 0) > 10 * 1024 * 1024:
             raise ValueError("Стартовый кадр должен быть до 10 МБ.")
     except (IndexError, ValueError):
+        if is_muse:
+            await send(user_id, "Muse Video 2: выберите 5 или 10 секунд, добавьте описание и при необходимости фото до 10 МБ.")
+            return True
         await send(user_id, "Укажите длительность от 4 до 30 секунд и промпт до 8000 символов. "
                             "Фото должно быть до 10 МБ.", reply_markup=_choice_keyboard())
         return True
-    price = magi.token_price(seconds)
+    price = muse.token_price(seconds) if is_muse else magi.token_price(seconds)
     balance = await asyncio.to_thread(get_balance, user_id)
     if balance < price:
         await send(user_id, f"{label} · {seconds} сек. · {resolution}\n"
@@ -122,7 +162,7 @@ async def handle_message(message, send):
     nonce = uuid5(NAMESPACE_URL, f"nabex:magi2:telegram:{user_id}:{message['message_id']}").hex
     draft = {"duration": seconds, "prompt": prompt, "resolution": resolution,
              "price": price, "photo": photo.get("file_id") if photo else None}
-    if model == magi.MODEL_25:
+    if model != magi.MODEL:
         draft["model"] = model
     redis = await get_redis()
     await redis.set(_draft_key(user_id, nonce), json.dumps(draft), ex=_DRAFT_TTL, nx=True)
@@ -163,8 +203,10 @@ async def handle_callback(callback, send, download_photo):
         return True
     draft = json.loads(raw)
     model = draft.get("model", magi.MODEL)
-    label = "MAGI‑2.5" if model == magi.MODEL_25 else "MAGI‑2"
-    if magi.token_price(draft["duration"]) != draft["price"]:
+    is_muse = model == muse.MODEL
+    label = muse.LABEL if is_muse else "MAGI‑2.5" if model == magi.MODEL_25 else "MAGI‑2"
+    price = muse.token_price(draft["duration"]) if is_muse else magi.token_price(draft["duration"])
+    if price != draft["price"]:
         await send(user_id, "Цена изменилась. Откройте /magi2, чтобы получить новую стоимость.")
         return True
     fields = {

@@ -4,9 +4,10 @@ from . import seedance_standard_toapis
 from worker_gen import tg_send_message, tg_send_video_bytes
 
 async def _deliver_magi2_telegram(job: Dict[str, Any]) -> None:
-    is_magi25 = job.get("model") == "magi-2.5"
-    label = "MAGI‑2.5" if is_magi25 else "MAGI‑2"
-    filename = "magi2-5.mp4" if is_magi25 else "magi2.mp4"
+    label, filename = {
+        "magi-2.5": ("MAGI‑2.5", "magi2-5.mp4"),
+        "muse-video-2": ("Muse Video 2", "muse-video-2.mp4"),
+    }.get(job.get("model"), ("MAGI‑2", "magi2.mp4"))
     from pathlib import Path
     from app.routers import web_workspace_api as workspace
     from billing_db import get_balance

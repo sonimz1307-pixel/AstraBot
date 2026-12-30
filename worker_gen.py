@@ -2033,7 +2033,7 @@ async def _handle_toapis_job(job: Dict[str, Any], queue_name: str) -> None:
             await _deliver_magi2_telegram(job)
             print(f"MAGI2_OFFLINE_4K_DELIVERY_CHECKED generation={job['generation_id']}", flush=True)
             return
-    if queue_name == seedance_standard_toapis.WEB_QUEUE and job.get("kind") == "workspace_magi2_video_run" and job.get("model") == "magi-2.5":
+    if queue_name == seedance_standard_toapis.WEB_QUEUE and job.get("kind") == "workspace_magi2_video_run" and job.get("model") in {"magi-2.5", "muse-video-2"}:
         from magi25_stage.magi2_workspace import process
         from magi25_stage.delivery import _deliver_magi2_telegram
         await process(job)
