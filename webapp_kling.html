@@ -657,10 +657,10 @@
           <div class="ptxt"><div class="pname">Muse Video 2</div><div class="pnote">720p со звуком</div></div>
         </label>
         <input id="provider_magi2" type="radio" name="provider" value="magi2">
-        <label for="provider_magi2" aria-label="MAGI-2">
+        <label for="provider_magi2" aria-label="MAGI">
           <div class="pimg" style="background:linear-gradient(135deg,#1e536e,#1c897f);"></div>
           <div class="poverlay"></div>
-          <div class="ptxt"><div class="pname">MAGI-2</div><div class="pnote">ToAPIs</div></div>
+          <div class="ptxt"><div class="pname">MAGI</div><div class="pnote">ToAPIs</div></div>
         </label>
       </div>
       <div class="hint">Выбери модель, настрой параметры и нажми “Сохранить”.</div>
@@ -1241,7 +1241,13 @@
     </div>
     <div id="magi2Block" data-tokens-per-five="__MAGI2_TOKENS_PER_FIVE__" style="display:none;">
       <div class="card">
-        <h3>MAGI-2</h3>
+        <h3>Версия MAGI</h3>
+        <div class="seg" role="radiogroup" aria-label="Версия MAGI">
+          <input id="magi_version_2" type="radio" name="magi_version" value="magi-2" checked>
+          <label for="magi_version_2"><span class="name">MAGI 2</span><span class="desc">720p · 1080p · 4K</span></label>
+          <input id="magi_version_25" type="radio" name="magi_version" value="magi-2.5">
+          <label for="magi_version_25"><span class="name">MAGI 2.5</span><span class="desc">720p · 1080p · 4K</span></label>
+        </div>
         <div class="hint">Вертикальное видео 9:16 со звуком. Промпт или стартовый кадр можно отправить в чате с ботом.</div>
         <div class="row" style="margin-top:12px;">
           <select id="magi2_duration" aria-label="Длительность MAGI-2"></select>
@@ -1519,6 +1525,7 @@
     function getMagi2Settings(){
       return {
         action: 'open_magi2', provider: 'magi2',
+        model: qs('input[name="magi_version"]:checked').value,
         duration: Number(qs('#magi2_duration').value || 5),
         resolution: qs('#magi2_resolution').value,
       };
@@ -2409,6 +2416,11 @@
     }
 
     // Events
+    qsa('input[name="magi_version"]').forEach(el => el.addEventListener('change', () => {
+      qs('#magi2_resolution').value = '1080p';
+      updateCostUI();
+      persistRememberedSettings();
+    }));
     const magi2Duration = qs('#magi2_duration');
     magi2Duration.replaceChildren(...Array.from({length:27}, (_, index) => {
       const seconds = index + 4;
@@ -2622,7 +2634,7 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
       if (provider === 'sora') return 'sora::sora-2';
       if (provider === 'wan3') return 'wan3::wan3.0-video';
       if (provider === 'happywan') return 'happywan::happywan/video';
-      if (provider === 'magi2') return 'magi2::magi-2';
+      if (provider === 'magi2') return 'magi2::' + getMagi2Settings().model;
       return provider;
     }
 
@@ -2814,6 +2826,7 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
         const wa = qs('#wan3_audio'); if (wa) wa.checked = payload.enable_audio !== false;
         updateWan3UI();
       } else if (provider === 'magi2') {
+        setRadioValue('magi_version', payload.model === 'magi-2.5' ? 'magi-2.5' : 'magi-2');
         setSelectValue('magi2_duration', payload.duration);
         setSelectValue('magi2_resolution', payload.resolution);
       } else if (provider === 'happywan') {
