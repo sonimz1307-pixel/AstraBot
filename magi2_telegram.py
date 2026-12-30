@@ -189,7 +189,7 @@ async def handle_message(message, send):
 async def _ask_for_prompt(send, user_id, seconds, resolution, model=magi.MODEL):
     prefix = _PROMPT_PREFIX_25 if model == magi.MODEL_25 else _PROMPT_PREFIX
     await send(user_id, f"{prefix}{seconds} сек. · {resolution}\n"
-                        f"Стоимость: {magi.token_price(seconds)} ток.\n"
+                        f"Стоимость: {magi.token_price(seconds, model=model)} ток.\n"
                         "Ответьте описанием видео или пришлите стартовый кадр с описанием.",
                reply_markup={"force_reply": True})
 
