@@ -29,6 +29,15 @@ from app.services.trend_read_connection import fresh_workshop_connection, worksh
 
 LOG = logging.getLogger(__name__)
 
+PHOTO_BUYER_MODEL = "gpt_image_2_kie"
+# Published version ID and required number of buyer photos by trend ID.
+PHOTO_BUYER_RELEASE = {
+    "7920b1d0-8352-4795-a735-ea38582b41fb": ("ce4e163f-5a2f-40eb-b01b-d9b2407f3377", 2),  # Фотобудка для двоих
+    "b2061fd6-f963-419b-9013-ed2cca3204cb": ("9f07e606-1fc9-45e3-85f0-a9f826c576d6", 1),  # Ночной папарацци
+    "26bd3834-268a-4cb9-a5c8-6945f42cf6ee": ("a3a3ab38-dc2e-467b-bba2-f852afb6e1c2", 1),  # Мини-я
+    "55672357-7b36-4e34-99ab-3104aca123fc": ("efcd6812-b938-4436-9083-779be1570aa0", 1),  # Зимний глянец
+}
+
 
 class TrendError(ValueError):
     def __init__(self, message: str, status: int = 400):
@@ -597,6 +606,22 @@ def require_pilot_recipe(version: dict, pilot_version: str, pilot_model: str | N
         raise TrendError("Эта модель недоступна в пилоте Мастерской.", 403)
 
 
+def require_photo_buyer_terms(trend_id: str, version: dict, slots: list, total_tokens: int | None) -> None:
+    pinned_version, photo_count = PHOTO_BUYER_RELEASE[trend_id]
+    require_pilot_recipe(version, pinned_version, PHOTO_BUYER_MODEL)
+    recipe = version["recipe_json"]
+    if recipe.get("mode") != "image_to_image" or recipe.get("settings") != {"aspect_ratio": "3:4", "resolution": "2K"}:
+        raise TrendError("Параметры фототренда изменились.", 409)
+    if total_tokens != 1:
+        raise TrendError("Цена фототренда изменилась. Запуск приостановлен.", 409)
+    if len(slots) != photo_count or any(
+        slot.get("position") != position or slot.get("input_type") != "image"
+        or slot.get("required") is not True or slot.get("min_files") != 1 or slot.get("max_files") != 1
+        for position, slot in enumerate(slots)
+    ):
+        raise TrendError("Требования к фото изменились. Запуск приостановлен.", 409)
+
+
 def create_quote(
     trend_id: str, user_id: int, *, is_test: bool = False, pilot: tuple[str, str] | None = None,
 ) -> dict:
@@ -610,6 +635,10 @@ def create_quote(
     if pilot is not None:
         require_pilot_recipe(version, *pilot)
     price = current_price(trend, version, buyer_id=user_id, is_test=is_test)
+    if not is_test and trend_id in PHOTO_BUYER_RELEASE:
+        require_photo_buyer_terms(trend_id, version, slots_for(version["id"]), price["total_tokens"])
+        if not (one("trend_enabled_models", model_key=PHOTO_BUYER_MODEL) or {}).get("enabled"):
+            raise TrendError("Модель фототренда временно недоступна.", 403)
     body = {k: price[k] for k in ("base_tokens", "markup_tokens", "total_tokens")}
     body.update(trend_id=trend["id"], trend_version_id=version["id"], buyer_user_id=user_id,
                 is_test=is_test, expires_at=None,
@@ -689,6 +718,12 @@ def start_generation(
     if any(price[k] != quote[k] for k in ("base_tokens", "markup_tokens", "total_tokens")) or hashlib.sha256(json.dumps(price["financial_config"], sort_keys=True).encode()).hexdigest() != quote["financial_hash"]:
         raise TrendError("Цена или условия изменились. Подтвердите новый расчёт.", 409)
     slots = slots_for(version["id"])
+    photo_buyer_release = not is_test and trend_id in PHOTO_BUYER_RELEASE
+    if photo_buyer_release:
+        require_photo_buyer_terms(trend_id, version, slots, price["total_tokens"])
+        photo_ids = [asset_id for files in canonical_inputs.values() for asset_id in files]
+        if len(photo_ids) != len(set(photo_ids)):
+            raise TrendError("Загрузите отдельное фото в каждый обязательный слот.")
     if set(canonical_inputs) - {s["id"] for s in slots}:
         raise TrendError("В запросе есть неизвестные слоты.")
     for slot in slots:
@@ -698,7 +733,7 @@ def start_generation(
             raise TrendError("Заполните обязательные слоты: " + str(slot.get("title") or "Референс"))
         for asset_id in files:
             asset = get_owned_asset(asset_id, user_id, trend_id=trend_id, kinds=["test_input"] if is_test else ["input"])
-            if is_test and pilot_version and asset.get("trend_version_id") != pilot_version:
+            if (photo_buyer_release or (is_test and pilot_version)) and asset.get("trend_version_id") != version["id"]:
                 raise TrendError("Фото относится к другой версии.", 403)
             if asset["result_type"] != slot["input_type"]:
                 raise TrendError("Тип загруженного файла не подходит для слота.")
