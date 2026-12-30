@@ -29,6 +29,25 @@ from app.services.trend_read_connection import fresh_workshop_connection, worksh
 
 LOG = logging.getLogger(__name__)
 
+PHOTO_BUYER_MODEL = "gpt_image_2_kie"
+# Published version ID and required number of buyer photos by trend ID.
+PHOTO_BUYER_RELEASE = {
+    "7920b1d0-8352-4795-a735-ea38582b41fb": ("ce4e163f-5a2f-40eb-b01b-d9b2407f3377", 2),  # Фотобудка для двоих
+    "b2061fd6-f963-419b-9013-ed2cca3204cb": ("9f07e606-1fc9-45e3-85f0-a9f826c576d6", 1),  # Ночной папарацци
+    "26bd3834-268a-4cb9-a5c8-6945f42cf6ee": ("a3a3ab38-dc2e-467b-bba2-f852afb6e1c2", 1),  # Мини-я
+    "55672357-7b36-4e34-99ab-3104aca123fc": ("efcd6812-b938-4436-9083-779be1570aa0", 1),  # Зимний глянец
+}
+
+PHOTO_COLLECTIONS = {
+    "for-two": ("7920b1d0-8352-4795-a735-ea38582b41fb",),
+    "portraits": (
+        "b2061fd6-f963-419b-9013-ed2cca3204cb",
+        "26bd3834-268a-4cb9-a5c8-6945f42cf6ee",
+        "55672357-7b36-4e34-99ab-3104aca123fc",
+    ),
+    "winter": ("55672357-7b36-4e34-99ab-3104aca123fc",),
+}
+
 
 class TrendError(ValueError):
     def __init__(self, message: str, status: int = 400):
@@ -352,16 +371,60 @@ def public_trend(trend: dict, *, viewer_id: int | None = None, detailed: bool = 
     return result
 
 
-def list_public(*, media_type: str = "", sort: str = "trending", q: str = "", category: str = "", offset: int = 0, limit: int = 24) -> dict:
+def _photo_catalog_rows(ids: tuple[str, ...], sort: str, q: str, settings: dict) -> list[dict]:
+    rows = (db().table("trends").select("*").in_("id", ids).eq("type", "photo")
+            .eq("status", "published").is_("deleted_at", "null")
+            .not_.is_("current_version_id", "null").execute().data or [])
+    query = q[:120].casefold()
+    rows = [
+        row for row in rows
+        if (sort != "featured" or row.get("featured"))
+        and any(query in (row.get(key) or "").casefold() for key in ("title", "description"))
+    ]
+    now = datetime.now(timezone.utc)
+    weights = settings.get("ranking_coefficients") or {}
+
+    def rank(row: dict) -> float:
+        if sort == "popular":
+            return row["successful_runs"]
+        if sort == "loved":
+            return row["likes_count"]
+        published = datetime.fromisoformat(row.get("published_at") or row["created_at"])
+        if sort == "new":
+            return published.timestamp()
+        hours = max(0, (now - published).total_seconds() / 3600)
+        half_life = max(1, float(weights.get("half_life_hours", 72)))
+        score = (float(weights.get("uses", weights.get("successful_runs", 20))) * row["successful_runs"]
+                 + float(weights.get("likes", 1)) * row["likes_count"]
+                 + float(weights.get("freshness", 10)))
+        return score / (1 + hours / half_life) ** 1.25
+
+    return sorted(rows, key=lambda row: (-rank(row), row["id"]))
+
+
+def list_public(
+    *, media_type: str = "", sort: str = "trending", q: str = "", category: str = "",
+    offset: int = 0, limit: int = 24, photo_collection: str = "",
+    launchable_photos: bool = False, photo_launch_enabled: bool = False,
+) -> dict:
     settings = config(required=True)
     if media_type not in {"", "photo", "video"}:
         raise TrendError("Неизвестный тип тренда.")
     safe_offset = max(0, min(offset, 10000))
     safe_limit = max(1, min(limit, 48))
-    rows = rpc("catalog", media_type=media_type, sort=sort, query=q[:120], category=category[:80],
-               offset=safe_offset, limit=safe_limit) or []
-    if isinstance(rows, dict):
-        rows = [rows]
+    photo_filter = bool(photo_collection or launchable_photos)
+    if photo_filter:
+        if photo_collection and photo_collection not in PHOTO_COLLECTIONS:
+            raise TrendError("Подборка фототрендов не найдена.", 404)
+        if media_type == "video" or (launchable_photos and not photo_launch_enabled):
+            return {"items": [], "next_cursor": None}
+        ids = PHOTO_COLLECTIONS.get(photo_collection, tuple(PHOTO_BUYER_RELEASE))
+        rows = _photo_catalog_rows(ids, sort, q, settings)
+    else:
+        rows = rpc("catalog", media_type=media_type, sort=sort, query=q[:120], category=category[:80],
+                   offset=safe_offset, limit=safe_limit) or []
+        if isinstance(rows, dict):
+            rows = [rows]
     cache = {"settings": settings, "versions": {}, "models": {}, "assets": {}, "creators": {}}
 
     def batch(table, column, values):
@@ -386,13 +449,40 @@ def list_public(*, media_type: str = "", sort: str = "trending", q: str = "", ca
         if value:
             cache["assets"].setdefault(value, None)
     creator_ids = [int(r["creator_id"]) for r in rows]
+    active_creators = set()
     for creator in batch("trend_creators", "user_id", creator_ids):
         creator_id = int(creator["user_id"])
+        if creator.get("status") == "active":
+            active_creators.add(creator_id)
         cache["creators"][creator_id] = {"id": creator_id, "display_name": creator.get("display_name") or "Автор Nabex",
             "username": creator.get("username") or "", "avatar_url": creator.get("avatar_url") or ""}
     for value in creator_ids:
         cache["creators"].setdefault(value, {"id": value, "display_name": "Автор Nabex", "username": "", "avatar_url": ""})
     items = [public_trend(row, cache=cache) for row in rows]
+    photo_items = [item for item in items if item.get("type") == "photo" and item["id"] in PHOTO_BUYER_RELEASE]
+    slots_by_version: dict[str, list] = {}
+    for slot in batch("trend_input_slots", "trend_version_id", [item["current_version_id"] for item in photo_items]):
+        slots_by_version.setdefault(slot["trend_version_id"], []).append(slot)
+    for item in photo_items:
+        version_id = item["current_version_id"]
+        slots = sorted(slots_by_version.get(version_id, []), key=lambda slot: slot["position"])
+        item["required_photo_count"] = sum(
+            slot["min_files"] for slot in slots if slot["input_type"] == "image" and slot["required"]
+        )
+        item["photo_launch_open"] = False
+        version = cache["versions"][version_id]
+        if (photo_launch_enabled and item["available"] and version.get("status") == "published"
+                and item["creator"]["id"] in active_creators):
+            try:
+                require_photo_buyer_terms(item["id"], version, slots, item["price_tokens"])
+            except TrendError:
+                continue
+            item["photo_launch_open"] = True
+    if photo_filter:
+        if launchable_photos:
+            items = [item for item in items if item.get("photo_launch_open") is True]
+        end = safe_offset + safe_limit
+        return {"items": items[safe_offset:end], "next_cursor": end if end < len(items) else None}
     return {"items": items, "next_cursor": safe_offset + len(items) if len(items) == safe_limit else None}
 
 
@@ -601,6 +691,24 @@ def require_pilot_recipe(version: dict, pilot_version: str, pilot_model: str | N
         raise TrendError("Эта модель недоступна в пилоте Мастерской.", 403)
 
 
+def require_photo_buyer_terms(trend_id: str, version: dict, slots: list, total_tokens: int | None) -> None:
+    pinned_version, photo_count = PHOTO_BUYER_RELEASE[trend_id]
+    require_pilot_recipe(version, pinned_version, PHOTO_BUYER_MODEL)
+    if version.get("launch_review_required"):
+        raise TrendError("Запуск ожидает решения модератора.", 403)
+    recipe = version["recipe_json"]
+    if recipe.get("mode") != "image_to_image" or recipe.get("settings") != {"aspect_ratio": "3:4", "resolution": "2K"}:
+        raise TrendError("Параметры фототренда изменились.", 409)
+    if total_tokens != 1:
+        raise TrendError("Цена фототренда изменилась. Запуск приостановлен.", 409)
+    if len(slots) != photo_count or any(
+        slot.get("position") != position or slot.get("input_type") != "image"
+        or slot.get("required") is not True or slot.get("min_files") != 1 or slot.get("max_files") != 1
+        for position, slot in enumerate(slots)
+    ):
+        raise TrendError("Требования к фото изменились. Запуск приостановлен.", 409)
+
+
 def create_quote(
     trend_id: str, user_id: int, *, is_test: bool = False, pilot: tuple[str, str] | None = None,
 ) -> dict:
@@ -612,6 +720,10 @@ def create_quote(
     if pilot is not None:
         require_pilot_recipe(version, *pilot)
     price = current_price(trend, version, buyer_id=user_id, is_test=is_test)
+    if not is_test and trend_id in PHOTO_BUYER_RELEASE:
+        require_photo_buyer_terms(trend_id, version, slots_for(version["id"]), price["total_tokens"])
+        if not (one("trend_enabled_models", model_key=PHOTO_BUYER_MODEL) or {}).get("enabled"):
+            raise TrendError("Модель фототренда временно недоступна.", 403)
     body = {k: price[k] for k in ("base_tokens", "markup_tokens", "total_tokens")}
     body.update(trend_id=trend["id"], trend_version_id=version["id"], buyer_user_id=user_id,
                 is_test=is_test, expires_at=None,
@@ -685,6 +797,12 @@ def start_generation(
     if any(price[k] != quote[k] for k in ("base_tokens", "markup_tokens", "total_tokens")) or hashlib.sha256(json.dumps(price["financial_config"], sort_keys=True).encode()).hexdigest() != quote["financial_hash"]:
         raise TrendError("Цена или условия изменились. Подтвердите новый расчёт.", 409)
     slots = slots_for(version["id"])
+    photo_buyer_release = not is_test and trend_id in PHOTO_BUYER_RELEASE
+    if photo_buyer_release:
+        require_photo_buyer_terms(trend_id, version, slots, price["total_tokens"])
+        photo_ids = [asset_id for files in canonical_inputs.values() for asset_id in files]
+        if len(photo_ids) != len(set(photo_ids)):
+            raise TrendError("Загрузите отдельное фото в каждый обязательный слот.")
     if set(canonical_inputs) - {s["id"] for s in slots}:
         raise TrendError("В запросе есть неизвестные слоты.")
     for slot in slots:
@@ -694,6 +812,8 @@ def start_generation(
             raise TrendError("Заполните обязательные слоты: " + str(slot.get("title") or "Референс"))
         for asset_id in files:
             asset = get_owned_asset(asset_id, user_id, trend_id=trend_id, kinds=["test_input"] if is_test else ["input"])
+            if photo_buyer_release and asset.get("trend_version_id") != version["id"]:
+                raise TrendError("Фото относится к другой версии.", 403)
             if asset["result_type"] != slot["input_type"]:
                 raise TrendError("Тип загруженного файла не подходит для слота.")
             from app.services.trend_registry import get_model

@@ -47,8 +47,8 @@
       "bytes": 18514
     },
     "app.js": {
-      "sha256": "23669c47f8b83bb174e6603586987296db95a382e11a38a699c5aec327a42f1f",
-      "bytes": 635567,
+      "sha256": "1b55b22bfc4fb07f7a76f118ec0627a79f0be6e74698d0c007b136f70d7f4b76",
+      "bytes": 655662,
       "previous_sha256": "c4985e62be662756ef1ccc76c8d9e49e3deba853f8204494e537d3634ff5220d"
     },
     "blog/ai-video-dlya-reklamy-i-marketpleysov-kak-bystro-sdelat-product-video/index.html": {
@@ -389,17 +389,17 @@
       "previous_sha256": "86248accfd83a6185baa9052c8a6b436b19a21b9a30986c74a1333dc62024344"
     },
     "trends.css": {
-      "sha256": "0efded68c149a0e43fd893db27e670ff9698219e3b10a98cb715ea4f4c2ae1b1",
-      "bytes": 32072
+      "sha256": "2493fc6897d71be0fc0371f5fce98050b17f8bdae0ef7108ca90d7b284399625",
+      "bytes": 32240
     },
     "trends.html": {
-      "sha256": "1cbbeb1135f66e6bd5db110e7a9d2812711ecd82e9c9a485c3c34bcaa4584db1",
-      "bytes": 1837,
+      "sha256": "bc8ed902b3c4370026be4e5e46925bfe867c4337ea8a2f2a6c6c69e809ed2009",
+      "bytes": 1850,
       "previous_sha256": "c53bb7aefcd5aa14ef11f791f4bb7143439bdeefe000e1bcff282f7575898885"
     },
     "trends.js": {
-      "sha256": "23500c309e6b9b01a8d48f6354e70682c98c907f8b8b0c174313a4a1fa3f1751",
-      "bytes": 129427,
+      "sha256": "3f0aabaf51e64cb207f88f2e0ea2a54f0c47f533e3eef2d757fe6469cabffdbb",
+      "bytes": 131406,
       "previous_sha256": "c3b214b98237ee3a9b8976f770cc6d5de60f54a9dad0d5366ea2fd11f7e5339a"
     },
     "webapp_account.html": {

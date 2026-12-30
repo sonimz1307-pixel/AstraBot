@@ -221,3 +221,15 @@ body:has(.tw-trend-page) #tw-account{min-height:38px;padding:8px 13px;border-rad
   .tw-trend-social .tw-button,.tw-trend-report,.tw-buyer-remove,.tw-trend-preview .tw-original,.tw-trend-author{min-height:44px;min-width:44px}
   .tw-buyer-upload.tw-has-files .tw-buyer-drop{min-height:44px}
 }
+
+.tw-photo-filters {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.tw-photo-filters .tw-tab {
+  min-height: 44px;
+}

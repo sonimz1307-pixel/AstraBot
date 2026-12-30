@@ -16,6 +16,10 @@ sys.path.insert(0, str(ROOT))
 os.environ["WORKSPACE_AUTH_SECRET"] = secrets.token_urlsafe(36)
 A, B, OUTSIDER = 990000100003, 990000100004, 994800106013
 TREND = "a0517e62-5850-4b0d-aade-163ae790fe01"
+PRIVATE_WAN3_CARDS = {
+    "a0517e62-5850-4b0d-aade-163ae790fe10": "a0517e62-5850-4b0d-aade-163ae790fe11",
+    "a0517e62-5850-4b0d-aade-163ae790fe12": "a0517e62-5850-4b0d-aade-163ae790fe13",
+}
 
 database = ModuleType("db_supabase")
 database.supabase = None
@@ -131,10 +135,9 @@ def check_seedance_pilot():
 
 
 def check_wan3_pilot(single=False):
-    cards = {
-        "2f5f2c11-6f38-4ae1-ba77-28a040833b8e": "5205fe43-4aec-49ec-aae4-a81d0f9eee01",
-        "2a835a67-bdd3-4081-9e21-2a9e33d1c258": "981c7e4f-9865-46e5-a0a6-b7690e6c550a",
-    }
+    # The published pair is available to any signed-in buyer. Use unpublished
+    # fixture identifiers when testing closed-pilot cohort rules.
+    cards = PRIVATE_WAN3_CARDS
     participants = (A,) if single else (A, B)
     config = {"workspace_account_ids": list(map(str, participants)), "cards": cards}
     if single:
@@ -258,7 +261,7 @@ def check_wan3_pilot(single=False):
 
 
 def check_public_card_generation_pause():
-    card = {"price_tokens": 20, "available": True, "preview_url": "/preview.mp4"}
+    card = {"id": TREND, "price_tokens": 20, "available": True, "preview_url": "/preview.mp4"}
     with (
         patch.dict(os.environ, {"TREND_GENERATION_ENABLED": "0"}),
         patch.object(routes.svc, "config"),
@@ -326,7 +329,7 @@ def check_public_transport_recovery():
                 assert read.call_count == 3
             else:
                 raise AssertionError("Outage must propagate")
-    card = {"price_tokens": 2, "available": True, "preview_url": "/fixture.mp4"}
+    card = {"id": TREND, "price_tokens": 2, "available": True, "preview_url": "/fixture.mp4"}
     interrupted_rpc = routes.svc.TrendError("Temporary catalogue failure", 503)
     interrupted_rpc.__cause__ = RemoteProtocolError("fixture disconnect")
     with (
@@ -542,20 +545,22 @@ def check_media_recovery(cover, kind):
     print("Public thumbnail recovery, WebP, ETag, revocation, outage and closed admission verified")
 
 
-def check_wan3_preview_admission(single=False):
+def check_wan3_preview_admission(single=False, *, published=False):
     participants = (810000001, 810000002)
     outsider = 810000003
     if single:
         participants, outsider = participants[:1], participants[1]
+    versions = routes._WAN3_SIGNED_IN_VERSIONS if published else PRIVATE_WAN3_CARDS
+    (first_id, first_version), (second_id, second_version) = versions.items()
     cards = {
         "osoat": {
-            "id": "2f5f2c11-6f38-4ae1-ba77-28a040833b8e",
-            "current_version_id": "5205fe43-4aec-49ec-aae4-a81d0f9eee00",
+            "id": first_id,
+            "current_version_id": first_version,
             "price_tokens": 2, "available": True, "preview_url": "/osoat.mp4",
         },
         "panda": {
-            "id": "2a835a67-bdd3-4081-9e21-2a9e33d1c258",
-            "current_version_id": "981c7e4f-9865-46e5-a0a6-b7690e6c550a",
+            "id": second_id,
+            "current_version_id": second_version,
             "price_tokens": 20, "available": True, "preview_url": "/panda.mp4",
         },
     }
@@ -588,7 +593,8 @@ def check_wan3_preview_admission(single=False):
     ):
         os.environ.pop("TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS", None)
         os.environ.pop("TREND_SEEDANCE_PILOT", None)
-        for account, denial in ((None, 401), (outsider, None), (participants[0], None)):
+        os.environ.pop("TREND_WAN3_MEETING_VERSION", None)
+        for account, denial in ((None, 401), (outsider, None if published else 403), (participants[0], None)):
             session(client, account)
             result = client.get("/api/trends")
             assert result.status_code == 200 and result.json() == {"items": list(cards.values())}
@@ -812,3 +818,4 @@ if __name__ == "__main__":
     check_media_recovery("31261c8d-ca08-5241-8250-ba50ab689d69", "preview")
     check_wan3_preview_admission()
     check_wan3_preview_admission(single=True)
+    check_wan3_preview_admission(published=True)
