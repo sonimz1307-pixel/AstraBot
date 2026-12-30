@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from . import magi2_toapis
+from . import muse_video2_toapis as muse
 
 
 STANDARD_MODEL = "seedance-kie-720p"
@@ -29,6 +30,7 @@ class Profile(NamedTuple):
 
 PROFILES = {
     magi2_toapis.MODEL: Profile("magi-2", magi2_toapis.MODEL, "1080p", magi2_toapis.KEY_ENV),
+    muse.MODEL: Profile("muse-video-2", muse.MODEL, muse.RESOLUTION, muse.KEY_ENV),
     magi2_toapis.MODEL_25: Profile("magi-2.5", magi2_toapis.MODEL_25, "1080p", "TOAPIS_MAGI25_KEY"),
     STANDARD_MODEL: Profile("standard", "seedance-2", "720p", "TOAPIS_SEEDANCE_KEY"),
     STANDARD_1080_MODEL: Profile("standard-1080p", "seedance-2", "1080p", "TOAPIS_SEEDANCE_KEY"),
@@ -145,6 +147,8 @@ def _valid_task_id(value):
 
 
 def _payload(source, business_id, model=STANDARD_MODEL):
+    if model == muse.MODEL:
+        return muse.build_payload(source, business_id)
     if model == magi2_toapis.MODEL:
         return magi2_toapis.build_payload(source, business_id)
     if model == magi2_toapis.MODEL_25:

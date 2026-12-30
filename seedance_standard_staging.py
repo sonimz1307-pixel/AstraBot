@@ -92,6 +92,7 @@ def create_app():
     magi2_trial_key = os.getenv("TOAPIS_TRIAL_KEY", "")
     configure(STAGING_SERVICE)
     os.environ["NABEX_MAGI25_ENABLED"] = "1"
+    os.environ["NABEX_MUSE_VIDEO2_ENABLED"] = "1"
     # Run mocked checks in a separate interpreter before accepting staging traffic.
     import subprocess
     subprocess.run([sys.executable, "-m", "unittest", "-v", "test_stage_magi2_read_recovery"], check=True)
@@ -185,7 +186,7 @@ def create_app():
 <label><input id="personal" type="checkbox" required> Даю <a href="https://nabex.ru/consent-personal-data.html" target="_blank" rel="noopener">согласие на обработку персональных данных</a>.</label>
 <button disabled>Подтвердить согласия на staging</button></form><p role="status">Проверяем вход через Telegram…</p>
 <section id="tests" hidden><a href="/staging/image-studio/#workspace">Открыть Image Studio</a><h2>Video Studio · Seedance</h2>
-<label>Модель <select id="model"><option value="">Выберите модель</option><option value="seedance-kie-480p">Seedance 2.0 Fast · 480p · 4 секунды</option><option value="seedance-kie-1080p">Seedance 2.0 Standard · 1080p · 4 s</option><option value="seedance25-480p">Seedance 2.5 · 480p · 4 s</option><option value="seedance25-720p">Seedance 2.5 · 720p · 4 s</option></select></label><button type="button" data-test="failure">Проверить возврат</button>
+<label>Модель <select id="model"><option value="muse-video-2:5">Muse Video 2 · 720p · 5 сек. · 2 токена</option><option value="muse-video-2:10">Muse Video 2 · 720p · 10 сек. · 4 токена</option><option value="" selected>Выберите модель</option><option value="seedance-kie-480p">Seedance 2.0 Fast · 480p · 4 секунды</option><option value="seedance-kie-1080p">Seedance 2.0 Standard · 1080p · 4 s</option><option value="seedance25-480p">Seedance 2.5 · 480p · 4 s</option><option value="seedance25-720p">Seedance 2.5 · 720p · 4 s</option></select></label><button type="button" data-test="failure">Проверить возврат</button>
 <button type="button" data-test="video">Создать видео с роботом</button>
 <p><a href="/staging/happywan">HappyWan Standard · тестовое видео</a></p>
 <form id="magi-frame"><h2>MAGI-2</h2>
@@ -276,7 +277,14 @@ document.querySelector('#tests').addEventListener('click', async event => {
     const model = document.querySelector('#model').value;
     const is25 = model.startsWith('seedance25-');
     const hd = document.querySelector('#model').value === 'seedance-kie-1080p';
-    const fields = new URLSearchParams({
+    const museDuration = model.startsWith('muse-video-2:') ? Number(model.split(':')[1]) : 0;
+    const intentId = crypto.randomUUID();
+    const fields = museDuration ? new URLSearchParams({
+      provider:'magi2',model:'muse-video-2',mode:'text_to_video',
+      prompt:intent==='video'?'NABEX MUSE ROBOT':'NABEX MUSE FAILURE',
+      duration:String(museDuration),resolution:'720p',aspect_ratio:'9:16',
+      max_tokens:String(museDuration === 5 ? 2 : 4),client_request_id:intentId,
+    }) : new URLSearchParams({
       provider:is25?'seedance25':'seedance_kie',model,mode:'text_to_video',
       prompt:intent==='video'?'nabex fast website robot':'nabex fast simulated failure',
       duration:'4',resolution:model.split('-').pop(),aspect_ratio:'16:9',max_tokens:is25?'30':hd?'30':'6',client_request_id:crypto.randomUUID()
@@ -438,11 +446,22 @@ document.querySelector('#tests').addEventListener('click', async event => {
                         and magi_chat_info.get("type") == "private" and magi_chat_info.get("id") == actor.get("id")):
                     from main import tg_send_message
                     from magi25_stage import magi2_telegram as magi_chat
-                    if message.get("text") in {
+                    web_data = (message.get("web_app_data") or {}).get("data")
+                    try:
+                        settings = json.loads(web_data) if isinstance(web_data, str) else None
+                    except ValueError:
+                        settings = None
+                    muse_selection = isinstance(settings, dict) and settings.get("action") == "open_muse_video2"
+                    reply = message.get("reply_to_message") or {}
+                    muse_reply = ((reply.get("from") or {}).get("is_bot") and str(reply.get("text") or "").startswith(magi_chat._MUSE_PROMPT_PREFIX)
+                                  and message.get("text") in {"NABEX MUSE ROBOT", "NABEX MUSE FAILURE"})
+                    if (muse_selection or muse_reply or message.get("text") in {
+                        "/start muse2", "/muse2", "/muse2 5 NABEX MUSE ROBOT", "/muse2 10 NABEX MUSE ROBOT",
+                        "/muse2 5 NABEX MUSE FAILURE", "/muse2 10 NABEX MUSE FAILURE",
                         "/magi25", "/magi25 5 NABEX MAGI25 ROBOT", "/magi25 5 NABEX MAGI25 FAILURE",
                         "/magi2 15 4K NABEX MAGI2 OFFLINE 4K",
                         "/magi2 15 4K NABEX MAGI2 OFFLINE 4K FAILURE",
-                    } and not message.get("photo"):
+                    }) and not message.get("photo"):
                         await magi_chat.handle_message(message, tg_send_message)
                         return JSONResponse({"ok": True})
                     import re
@@ -454,6 +473,10 @@ document.querySelector('#tests').addEventListener('click', async event => {
                         draft = json.loads(value) if value else {}
                         fixture = (draft.get("model", "magi-2"), draft.get("duration"), draft.get("resolution"), draft.get("prompt"))
                         if not draft.get("photo") and fixture in {
+                            ("muse-video-2", 5, "720p", "NABEX MUSE ROBOT"),
+                            ("muse-video-2", 10, "720p", "NABEX MUSE ROBOT"),
+                            ("muse-video-2", 5, "720p", "NABEX MUSE FAILURE"),
+                            ("muse-video-2", 10, "720p", "NABEX MUSE FAILURE"),
                             ("magi-2.5", 5, "1080p", "NABEX MAGI25 ROBOT"),
                             ("magi-2.5", 5, "1080p", "NABEX MAGI25 FAILURE"),
                             ("magi-2", 15, "4K", "NABEX MAGI2 OFFLINE 4K"),
@@ -519,6 +542,17 @@ document.querySelector('#tests').addEventListener('click', async event => {
             await request.body()
             form = await request.form()
             prompt = str(form.get("prompt") or "").strip().casefold()
+            if form.get("provider") == "magi2" and form.get("model") == "muse-video-2":
+                if (request.headers.get("origin") != stage_origin
+                        or form.get("duration") not in {"5", "10"}
+                        or form.get("resolution") != "720p" or form.get("mode") != "text_to_video"
+                        or form.get("prompt") not in {"NABEX MUSE ROBOT", "NABEX MUSE FAILURE"}):
+                    return JSONResponse({"detail": "Unsupported Muse Video 2 fixture"}, status_code=422)
+                from magi25_stage.magi2_workspace import submit
+                try:
+                    return JSONResponse(await submit(form, int(user["telegram_user_id"])))
+                except HTTPException as exc:
+                    return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
             if form.get("provider") == "magi2" and form.get("model") == "magi-2.5":
                 if (request.headers.get("origin") != stage_origin or form.get("duration") != "5"
                         or form.get("resolution") != "1080p" or form.get("mode") != "text_to_video"

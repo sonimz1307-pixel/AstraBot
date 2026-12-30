@@ -1844,8 +1844,9 @@ from fastapi.responses import HTMLResponse
 async def webapp_kling():
     from video_dubbing import enabled as dubbing_enabled
 
+    from magi25_stage import muse_video2_toapis as muse
     with open(os.path.join(BASE_DIR, "webapp_kling.html"), "r", encoding="utf-8") as f:
-        content = f.read()
+        content = f.read().replace('"__NABEX_MUSE_VIDEO2_PRICES__"', json.dumps(muse.PRICES if muse.enabled() else None))
         if dubbing_enabled():
             content = content.replace('id="videoDubbingBtn" hidden', 'id="videoDubbingBtn"', 1)
         return HTMLResponse(

@@ -66,8 +66,11 @@ def _export_size(video: dict, resolution: str) -> tuple[int, int] | None:
     return max(2, int(width * factor / 2) * 2), max(2, int(height * factor / 2) * 2)
 
 
-async def fit_duration(source: Path, output: Path, duration: int, *, resolution: str = "1080p") -> Path:
+async def fit_duration(source: Path, output: Path, duration: int, *, resolution: str = "1080p",
+                       require_audio: bool = False) -> Path:
     container, video, has_audio = await _probe(source)
+    if require_audio and not has_audio:
+        raise InvalidMagi2Video("Provider result has no audio stream")
     size = _export_size(video, resolution)
     needs_scale = size is not None and size != (video.get("width"), video.get("height"))
     if not needs_scale and source.suffix.lower() == ".mp4" and _is_exact(container, video, duration):
