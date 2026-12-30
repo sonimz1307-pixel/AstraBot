@@ -16,6 +16,7 @@ from queue_redis import get_redis
 
 MENU_LABEL = "🎬 MAGI‑2"
 _PROMPT_PREFIX = "MAGI‑2 · запрос на "
+_PROMPT_PREFIX_25 = "MAGI‑2.5 · запрос на "
 _DRAFT_TTL = 3600
 _INSTRUCTIONS = (
     "MAGI‑2 создаёт видео из текста или стартового кадра. Выберите длительность. "
@@ -51,6 +52,14 @@ async def handle_message(message, send):
         if isinstance(settings, dict) and settings.get("action") == "open_magi2":
             user_id = _private_ids(message, message.get("from") or {})
             if user_id is not None:
+                model = settings.get("model", magi.MODEL)
+                if model not in (magi.MODEL, magi.MODEL_25):
+                    await send(user_id, "Выберите версию MAGI в панели.")
+                    return True
+                if model == magi.MODEL_25:
+                    if not workspace.magi25_enabled():
+                        await send(user_id, "MAGI‑2.5 пока недоступен.")
+                        return True
                 try:
                     seconds = settings.get("duration")
                     resolution = settings.get("resolution")
@@ -59,23 +68,36 @@ async def handle_message(message, send):
                 except ValueError:
                     await send(user_id, "Выберите длительность от 4 до 30 секунд и разрешение 720p, 1080p или 4K.")
                 else:
-                    await _ask_for_prompt(send, user_id, seconds, resolution)
+                    await _ask_for_prompt(send, user_id, seconds, resolution, model)
             return True
     text = str(message.get("text") or message.get("caption") or "").strip()
     parts = text.split(maxsplit=1)
-    command = bool(parts and parts[0].split("@", 1)[0] == "/magi2")
-    start_magi2 = parts == ["/start", "magi2"]
+    command_name = parts[0].split("@", 1)[0] if parts else ""
+    command = command_name in ("/magi2", "/magi25")
+    model = magi.MODEL_25 if command_name == "/magi25" or parts == ["/start", "magi25"] else magi.MODEL
+    start_magi2 = parts in (["/start", "magi2"], ["/start", "magi25"])
     reply = message.get("reply_to_message") or {}
     reply_text = str(reply.get("text") or "")
+    prefix = _PROMPT_PREFIX_25 if reply_text.startswith(_PROMPT_PREFIX_25) else _PROMPT_PREFIX
     reply_prompt = (reply.get("from") or {}).get("is_bot") and re.match(
-        re.escape(_PROMPT_PREFIX) + r"(\d+) сек\.(?: · (720p|1080p|4K))?", reply_text,
+        re.escape(prefix) + r"(\d+) сек\.(?: · (720p|1080p|4K))?", reply_text,
     )
+    if reply_prompt and not command and not start_magi2 and prefix == _PROMPT_PREFIX_25:
+        model = magi.MODEL_25
+    label = "MAGI‑2.5" if model == magi.MODEL_25 else "MAGI‑2"
     if not (command or start_magi2 or reply_prompt or text == MENU_LABEL):
         return False
     user_id = _private_ids(message, message.get("from") or {})
     if user_id is None:
         return True
+    if model == magi.MODEL_25 and not workspace.magi25_enabled():
+        await send(user_id, "MAGI‑2.5 пока недоступен.")
+        return True
     if start_magi2 or text == MENU_LABEL or (command and len(parts) == 1):
+        if model == magi.MODEL_25:
+            await send(user_id, "MAGI‑2.5 · 720p, 1080p, 4K (апскейл). Отправьте /magi25 5 и описание видео. "
+                                "Выберите от 4 до 30 секунд. Можно приложить стартовый кадр.")
+            return True
         await send(user_id, _INSTRUCTIONS, reply_markup=_choice_keyboard())
         return True
     try:
@@ -93,7 +115,7 @@ async def handle_message(message, send):
             prompt = text
         photo = (message.get("photo") or [None])[-1]
         mode = "image_to_video" if photo else "text_to_video"
-        magi.validate_options(prompt, mode, seconds, "9:16")
+        magi.validate_options(prompt, mode, seconds, "9:16", model=model)
         if photo and int(photo.get("file_size") or 0) > 10 * 1024 * 1024:
             raise ValueError("Стартовый кадр должен быть до 10 МБ.")
     except (IndexError, ValueError):
@@ -103,15 +125,17 @@ async def handle_message(message, send):
     price = magi.token_price(seconds)
     balance = await asyncio.to_thread(get_balance, user_id)
     if balance < price:
-        await send(user_id, f"MAGI‑2 · {seconds} сек. · {resolution}\n"
+        await send(user_id, f"{label} · {seconds} сек. · {resolution}\n"
                             f"Стоимость: {price} ток. Баланс NABEX: {balance} ток. Недостаточно токенов.")
         return True
     nonce = uuid5(NAMESPACE_URL, f"nabex:magi2:telegram:{user_id}:{message['message_id']}").hex
     draft = {"duration": seconds, "prompt": prompt, "resolution": resolution,
              "price": price, "photo": photo.get("file_id") if photo else None}
+    if model == magi.MODEL_25:
+        draft["model"] = model
     redis = await get_redis()
     await redis.set(_draft_key(user_id, nonce), json.dumps(draft), ex=_DRAFT_TTL, nx=True)
-    await send(user_id, f"MAGI‑2 · {seconds} сек. · {resolution}\n"
+    await send(user_id, f"{label} · {seconds} сек. · {resolution}\n"
                         f"Стоимость: {price} ток.\nБаланс NABEX: {balance} ток.",
                reply_markup={"inline_keyboard": [[
                    {"text": f"Запустить за {price} ток.", "callback_data": f"magi2:run:{nonce}"},
@@ -119,8 +143,9 @@ async def handle_message(message, send):
     return True
 
 
-async def _ask_for_prompt(send, user_id, seconds, resolution):
-    await send(user_id, f"{_PROMPT_PREFIX}{seconds} сек. · {resolution}\n"
+async def _ask_for_prompt(send, user_id, seconds, resolution, model=magi.MODEL):
+    prefix = _PROMPT_PREFIX_25 if model == magi.MODEL_25 else _PROMPT_PREFIX
+    await send(user_id, f"{prefix}{seconds} сек. · {resolution}\n"
                         f"Стоимость: {magi.token_price(seconds)} ток.\n"
                         "Ответьте описанием видео или пришлите стартовый кадр с описанием.",
                reply_markup={"force_reply": True})
@@ -147,11 +172,13 @@ async def handle_callback(callback, send, download_photo):
         await send(user_id, "Время подтверждения истекло. Откройте /magi2 и создайте новый запрос.")
         return True
     draft = json.loads(raw)
+    model = draft.get("model", magi.MODEL)
+    label = "MAGI‑2.5" if model == magi.MODEL_25 else "MAGI‑2"
     if magi.token_price(draft["duration"]) != draft["price"]:
         await send(user_id, "Цена изменилась. Откройте /magi2, чтобы получить новую стоимость.")
         return True
     fields = {
-        "model": magi.MODEL, "mode": "text_to_video", "duration": str(draft["duration"]),
+        "model": model, "mode": "text_to_video", "duration": str(draft["duration"]),
         "prompt": draft["prompt"], "resolution": draft["resolution"], "aspect_ratio": "9:16",
         "enable_audio": "1", "max_tokens": str(draft["price"]), "client_request_id": nonce,
     }
@@ -171,7 +198,7 @@ async def handle_callback(callback, send, download_photo):
         if file:
             await file.close()
     if result.get("idempotent_replay"):
-        await send(user_id, "Этот запрос MAGI‑2 уже принят.")
+        await send(user_id, f"Этот запрос {label} уже принят.")
     else:
-        await send(user_id, "MAGI‑2 принял заявку. Результат появится в этом чате.")
+        await send(user_id, f"{label} принял заявку. Результат появится в этом чате.")
     return True
