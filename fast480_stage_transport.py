@@ -21,7 +21,10 @@ async def fixture(request):
         payload = json.loads(request.content)
         prompt = payload.get("prompt")
         if payload.get("model") == "magi-2.5":
-            if (payload.get("resolution"), payload.get("duration"), payload.get("video_generation_mode")) != ("1080p", 5, "text_to_video"):
+            if (payload.get("resolution"), payload.get("duration")) != ("1080p", 5):
+                return httpx.Response(422)
+            mode = payload.get("video_generation_mode")
+            if mode not in {"text_to_video", "reference_to_video"} or (mode == "reference_to_video" and not payload.get("video_urls")):
                 return httpx.Response(422)
             if prompt not in {"NABEX MAGI25 ROBOT", "NABEX MAGI25 FAILURE"}:
                 return httpx.Response(422)

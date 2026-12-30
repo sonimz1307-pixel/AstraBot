@@ -238,7 +238,8 @@ async def process(job):
         if type(job.get("cost_tokens")) is not int or job["cost_tokens"] != tokens:
             raise ValueError("Invalid Muse Video 2 queued price")
     else:
-        tokens = magi2.queued_token_price(request["duration"], job.get("cost_tokens"), model=model)
+        tokens = magi2.queued_token_price(request["duration"], job.get("cost_tokens"), model=model,
+                                         reference_ms=request.get("reference_ms", 0))
     refund_message = f" Возврат на баланс: {tokens} ток."
     fingerprint = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
     charge = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "charge")
