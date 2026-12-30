@@ -163,6 +163,11 @@ def create_app():
             raise HTTPException(404)
         return FileResponse(Path(__file__).parent / "tests" / "fixtures" / f"robot-stage25-{resolution[:-1]}.mp4", media_type="video/mp4")
 
+    @app.get("/staging/fixtures/magi2-15s-4k.mp4")
+    def magi2_4k_fixture():
+        path = Path(__file__).parent / "tests" / "fixtures" / "magi2-15s-4k-stage.mp4"
+        return FileResponse(path, media_type="video/mp4")
+
     @app.get("/staging/fixtures/standard-1080p.mp4")
     def standard_hd_fixture():
         path = Path(__file__).parent / "tests" / "fixtures" / "standard-1080p-stage.mp4"
@@ -433,7 +438,10 @@ document.querySelector('#tests').addEventListener('click', async event => {
                         and magi_chat_info.get("type") == "private" and magi_chat_info.get("id") == actor.get("id")):
                     from main import tg_send_message
                     from magi25_stage import magi2_telegram as magi_chat
-                    if message.get("text") in {"/magi25", "/magi25 5 NABEX MAGI25 ROBOT", "/magi25 5 NABEX MAGI25 FAILURE"}:
+                    if message.get("text") in {
+                        "/magi25", "/magi25 5 NABEX MAGI25 ROBOT", "/magi25 5 NABEX MAGI25 FAILURE",
+                        "/magi2 15 4K NABEX MAGI2 OFFLINE 4K",
+                    } and not message.get("photo"):
                         await magi_chat.handle_message(message, tg_send_message)
                         return JSONResponse({"ok": True})
                     import re
@@ -443,9 +451,12 @@ document.querySelector('#tests').addEventListener('click', async event => {
                         client = await get_redis()
                         value = await client.get(magi_chat._draft_key(actor["id"], confirmation[1]))
                         draft = json.loads(value) if value else {}
-                        if (draft.get("model") == "magi-2.5" and draft.get("duration") == 5
-                                and draft.get("prompt") in {"NABEX MAGI25 ROBOT", "NABEX MAGI25 FAILURE"}
-                                and not draft.get("photo")):
+                        fixture = (draft.get("model"), draft.get("duration"), draft.get("resolution"), draft.get("prompt"))
+                        if not draft.get("photo") and fixture in {
+                            ("magi-2.5", 5, "1080p", "NABEX MAGI25 ROBOT"),
+                            ("magi-2.5", 5, "1080p", "NABEX MAGI25 FAILURE"),
+                            ("magi-2", 15, "4K", "NABEX MAGI2 OFFLINE 4K"),
+                        }:
                             await magi_chat.handle_callback(callback, tg_send_message, None)
                             return JSONResponse({"ok": True})
                 if pilot and command in {"/happywan", "/happywan_refund"}:
