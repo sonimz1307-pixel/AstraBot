@@ -2,7 +2,8 @@ BEGIN;
 
 ALTER TABLE public.workspace_video_generations
     ADD COLUMN IF NOT EXISTS magi25_reference_quote_tokens integer
-    CHECK (magi25_reference_quote_tokens > 0 AND model = 'magi-2.5' AND provider = 'magi2');
+    CHECK (magi25_reference_quote_tokens IS NULL OR
+           (magi25_reference_quote_tokens > 0 AND model = 'magi-2.5' AND provider = 'magi2'));
 
 -- Preserve the historical tariff guard for already accepted jobs and other MAGI requests.
 DO $migration$
