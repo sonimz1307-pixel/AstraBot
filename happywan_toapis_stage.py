@@ -244,6 +244,16 @@ async def process(redis, channel, case):
     print(f"HAPPYWAN_ACCEPT {channel} delivered bytes={len(data)} sha256={hashlib.sha256(data).hexdigest()}",flush=True)
 
 
+async def confirmed_fixture_video(case):
+    if case == "failure":
+        return None
+    path = Path(__file__).with_name("tests") / "fixtures" / "robot-stage25-720.mp4"
+    data = await asyncio.to_thread(path.read_bytes)
+    if data[4:8] != b"ftyp":
+        raise ValueError("Invalid HappyWan MP4 fixture")
+    return data
+
+
 async def process_confirmed(redis, job):
     ref = job["job_id"]
     state = ui_state(ref)
@@ -258,8 +268,8 @@ async def process_confirmed(redis, job):
         await asyncio.to_thread(settle, ref)
         await redis.hset(state, "charged_tokens", TEST_COST)
         try:
-            data = await fixture_video(ref, job["case"])
-        except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+            data = await confirmed_fixture_video(job["case"])
+        except (OSError, ValueError) as exc:
             print(f"HAPPYWAN_CONFIRMATION {ref} fixture_error={type(exc).__name__}", flush=True)
             data = None
         if data is not None:
