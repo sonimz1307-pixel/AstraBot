@@ -231,6 +231,7 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
             "aspect_ratio": "16:9",
             "enable_audio": "true",
             "client_request_id": client_request_id,
+            "max_tokens": "10",
         })
 
         from contextlib import ExitStack

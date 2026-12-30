@@ -74,7 +74,12 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("if not HAPPYWAN_GENERATION_ENABLED and not task_id:", happywan)
         self.assertIn("if not HAPPYWAN_GENERATION_ENABLED:", main)
         self.assertIn("if not HAPPYWAN_GENERATION_ENABLED:", workspace_api)
-        self.assertIn("const HAPPYWAN_PREVIEW = true", frontend)
+        for workspace_frontend in (frontend, _read("production/timeweb/site/app.js")):
+            self.assertIn(
+                "state.me?.happywan_workspace_text_to_video_enabled === true && state.video.mode === 'text_to_video'",
+                workspace_frontend,
+            )
+            self.assertIn("state.video.provider === 'happywan' && !happyWanTextToVideoAllowed()", workspace_frontend)
 
 
     def test_happywan_worker_is_started_by_existing_media_worker(self):
@@ -154,7 +159,7 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("Math.ceil((30 + outputSeconds) * omniRate) + 1", frontend)
         self.assertIn("const outputSeconds = duration === -1 ? 30 :", frontend)
         self.assertIn("form.append('max_tokens', String(authorizedCost.tokens))", frontend)
-        self.assertIn("if (['seedance', 'seedance_kie', 'seedance25'].includes(state.video.provider))", frontend)
+        self.assertIn("if (['seedance', 'seedance_kie', 'seedance25', 'happywan'].includes(state.video.provider))", frontend)
         self.assertIn('_workspace_seedance_price_limit(provider, form.get("max_tokens"))', workspace_api)
         self.assertIn('if seedance_price_limit is not None and cost_tokens > seedance_price_limit', workspace_api)
         self.assertIn("SEEDANCE25_WORKSPACE_GENERATION_ENABLED = _seedance25_workspace_generation_enabled()", workspace_api)
