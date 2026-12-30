@@ -1,17 +1,19 @@
 --- a/production/timeweb/site/app.js
 +++ b/production/timeweb/site/app.js
-@@ -2366,6 +2366,10 @@
+@@ -2366,6 +2366,12 @@
  
  
  function videoProviderConfig() {
 +  if (state.video.provider === 'magi2' && state.me?.magi25_workspace_enabled === true) {
 +    const family = VIDEO_REGISTRY.magi2;
-+    return { ...family, models: { ...family.models, 'magi-2.5': { ...family.models['magi-2'], name: 'MAGI-2.5 · 1080p' } } };
++    const models = state.me?.magi2_workspace_enabled === true ? { ...family.models } : {};
++    models['magi-2.5'] = { ...family.models['magi-2'], name: 'MAGI-2.5 · 1080p' };
++    return { ...family, models };
 +  }
    return VIDEO_REGISTRY[state.video.provider] || VIDEO_REGISTRY.kling;
  }
  
-@@ -2807,7 +2811,7 @@
+@@ -2807,7 +2813,7 @@
    const provider = VIDEO_REGISTRY[state.video.provider] ? state.video.provider : 'kling';
    state.video.provider = provider;
    if (provider === 'kling45' && state.me?.kling45_pilot_enabled === true) { state.video.duration = '5'; state.video.resolution = state.me.kling45_1080p_enabled === true && state.video.resolution === '1080p' ? '1080p' : '480p'; }
@@ -20,7 +22,7 @@
    if (!providerConfig.models[state.video.model]) {
      state.video.model = Object.keys(providerConfig.models)[0];
    }
-@@ -2843,6 +2847,7 @@
+@@ -2843,6 +2849,7 @@
      }
    }
    if (provider === 'magi2') {
@@ -28,7 +30,7 @@
      const seconds = Number(state.video.duration);
      state.video.duration = Number.isInteger(seconds) && seconds >= 4 && seconds <= 30 ? String(seconds) : '5';
      if (!magi2ExportOptions().some(([value]) => value === state.video.resolution)) state.video.resolution = '1080p';
-@@ -3324,6 +3329,7 @@
+@@ -3324,6 +3331,7 @@
  }
  
  function magi2ExportOptions() {
@@ -36,7 +38,7 @@
    const available = state.me?.magi2_export_resolutions;
    const options = [['720p', '720p'], ['1080p', '1080p'], ['4K', '4K · апскейл']];
    return Array.isArray(available) ? options.filter(([value]) => available.includes(value)) : [['1080p', '1080p']];
-@@ -3332,9 +3338,11 @@
+@@ -3332,9 +3340,11 @@
  function getVideoRunCost() {
    if (state.video.provider === 'magi2') {
      const seconds = Number(state.video.duration);
@@ -50,7 +52,16 @@
    }
    syncVideoSelection();
    if (state.video.provider === 'kling45') {
-@@ -8445,7 +8453,9 @@
+@@ -8267,7 +8277,7 @@
+ 
+ function renderVideoInspector() {
+   syncVideoSelection();
+-  const providerOptions = Object.entries(VIDEO_REGISTRY).filter(([id]) => id !== 'magi2' || state.me?.magi2_workspace_enabled === true || state.video.provider === id).map(([id, provider]) => `<option value="${escapeHtml(id)}" ${state.video.provider === id ? 'selected' : ''}>${escapeHtml(provider.name)}</option>`).join('');
++  const providerOptions = Object.entries(VIDEO_REGISTRY).filter(([id]) => id !== 'magi2' || state.me?.magi25_workspace_enabled === true || state.me?.magi2_workspace_enabled === true || state.video.provider === id).map(([id, provider]) => `<option value="${escapeHtml(id)}" ${state.video.provider === id ? 'selected' : ''}>${escapeHtml(provider.name)}</option>`).join('');
+   const modelOptions = Object.entries(videoProviderConfig().models).map(([id, model]) => `<option value="${escapeHtml(id)}" ${state.video.model === id ? 'selected' : ''}>${escapeHtml(model.name)}</option>`).join('');
+   const modeOptions = Object.entries(videoModelConfig().modes).map(([id, mode]) => `<option value="${escapeHtml(id)}" ${state.video.mode === id ? 'selected' : ''}>${escapeHtml(mode.name)}</option>`).join('');
+ 
+@@ -8445,7 +8455,9 @@
        addUpload('Аудио', 'video_referenceAudios', 'До 5 файлов MP3 или WAV.', true, 'audio/mpeg,audio/wav,audio/x-wav');
      }
      const durations = Array.from({ length: 27 }, (_, index) => String(index + 4)).map((value) => [value, `${value} сек.`]);
@@ -61,7 +72,7 @@
      const exportOptions = magi2ExportOptions();
      addFields(fieldSelect('Длительность', 'video_duration', state.video.duration, durations)
        + fieldSelect('Формат', 'video_aspectRatio', state.video.aspectRatio, ratios)
-@@ -10343,7 +10353,11 @@
+@@ -10343,7 +10355,11 @@
      return;
    }
    const form = new FormData();
