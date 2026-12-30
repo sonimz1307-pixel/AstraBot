@@ -20,12 +20,14 @@ LOG = logging.getLogger(__name__)
 
 
 class Pilot:
-    def __init__(self, store, *, origin=ORIGIN, path='/staging/pilot', bot_name=BOT_NAME, staging_limit=None):
+    def __init__(self, store, *, origin=ORIGIN, path='/staging/pilot', bot_name=BOT_NAME,
+                 staging_limit=None, happywan_path=None):
         self.store = store
         self.origin = origin
         self.path = path
         self.bot_name = bot_name
         self.staging_limit = staging_limit
+        self.happywan_path = happywan_path
 
     def key(self, purpose, value):
         digest = hashlib.sha256(value.encode()).hexdigest()
@@ -55,6 +57,8 @@ class Pilot:
             if signed_in and self.staging_limit is not None:
                 content += (f'<form method="post" action="{self.path}/attempt">'
                             '<button>Проверить лимит · 480p · 5 секунд</button></form>')
+            if signed_in and self.happywan_path:
+                content += f'<p><a href="{self.happywan_path}">Открыть HappyWan Standard</a></p>'
             return HTMLResponse(
                 '<!doctype html><html lang="ru"><meta charset="utf-8">'
                 '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -122,9 +126,12 @@ if (code) {
         if not parts or message.get('chat', {}).get('type') != 'private':
             return
         command = parts[0].lower()
+        happywan_command = self.happywan_path is not None and command in (
+            '/happywan_confirm', f'/happywan_confirm@{self.bot_name.lower()}')
         limit_command = self.staging_limit is not None and command in (
             '/kling45_pilot', f'/kling45_pilot@{self.bot_name.lower()}')
-        if not limit_command and command not in ('/kling45', f'/kling45@{self.bot_name.lower()}') and parts != ['/start', 'kling45']:
+        if not (happywan_command or limit_command or command in ('/kling45', f'/kling45@{self.bot_name.lower()}')
+                or parts == ['/start', 'kling45']):
             return
         sender = message.get('from', {})
         chat = message['chat'].get('id')
@@ -136,9 +143,15 @@ if (code) {
             await call('sendMessage', data={**params, 'text': result})
             return
         if str(chat) != str(self.store.account_id):
-            await call('sendMessage', data={**params, 'text': 'Доступ к закрытому пилоту Kling 4.5 запрещён.'})
+            model = 'HappyWan' if happywan_command else 'Kling 4.5'
+            await call('sendMessage', data={**params, 'text': f'Доступ к закрытому пилоту {model} запрещён.'})
             return
         code = self.grant('pilot-login', 300)
+        if happywan_command:
+            await call('sendMessage', data={**params, 'text': 'Тест HappyWan. Одноразовый вход, 5 минут:\n'
+                                           + self.origin + self.path + '#' + code,
+                                           'disable_web_page_preview': 'true'})
+            return
         with FIXTURE.open('rb') as video:
             await call('sendVideo', data={**params, 'caption': 'Kling 4.5 · тестовый MP4. Без списаний.'},
                        files={'video': ('kling45-test.mp4', video, 'video/mp4')})

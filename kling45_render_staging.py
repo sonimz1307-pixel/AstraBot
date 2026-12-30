@@ -12,6 +12,7 @@ import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from redis import Redis
+from starlette.routing import Match
 
 from kling45_pilot_access import kling45_pilot_account_id
 from kling45_pricing import KLING45_TOKENS_PER_SEC, calculate_kling45_price
@@ -154,8 +155,26 @@ def create_app():
     store = RenderStore()
     app = make_app(store, verify_env=False, account_id=store.account_id)
     app.router.routes[:] = [r for r in app.router.routes if r.path not in ('/health', '/staging/process/{job_id}')]
-    pilot = Pilot(store, staging_limit=StagingPilotLimit(store))
+    happywan_enabled = os.environ.get('HAPPYWAN_CONFIRMATION_STAGING') == '1'
+    pilot = Pilot(store, staging_limit=StagingPilotLimit(store),
+                  happywan_path='/staging/happywan' if happywan_enabled else None)
     pilot.mount(app)
+    happywan_routes = ()
+    if happywan_enabled:
+        from happywan_confirmation_staging import routes as mount_happywan
+        from kling45_staging_pilot import COOKIE
+
+        if str(store.account_id) != os.environ.get('KLING45_PILOT_TELEGRAM_ID'):
+            raise RuntimeError('HappyWan and the staging bot must use the same pilot account')
+
+        def authenticate_happywan(request):
+            if pilot.allowed('pilot-session', request.cookies.get(COOKIE)):
+                return {'telegram_user_id': store.account_id}
+            return None
+
+        first_route = len(app.router.routes)
+        mount_happywan(app, authenticate_happywan)
+        happywan_routes = tuple(app.router.routes[first_route:])
 
     @app.on_event('startup')
     async def start_telegram():
@@ -178,7 +197,8 @@ def create_app():
             ('POST', '/staging/pilot/session'), ('GET', '/staging/pilot/video'),
             ('POST', '/staging/pilot/attempt'),
         }
-        if not (read_only_preview or (request.method, request.url.path) in pilot_routes) and not hmac.compare_digest(
+        happywan_request = any(route.matches(request.scope)[0] == Match.FULL for route in happywan_routes)
+        if not (read_only_preview or happywan_request or (request.method, request.url.path) in pilot_routes) and not hmac.compare_digest(
                 request.headers.get('authorization', '').encode(), f'Bearer {secret}'.encode()):
             return JSONResponse({'detail': 'Acceptance token required'}, status_code=401)
         return await call_next(request)
@@ -243,11 +263,10 @@ form{{display:grid;gap:.8rem}} label{{display:grid;gap:.25rem}} input,select,but
     return app
 
 
-async def worker():
-    store = RenderStore()
+async def run_kling_worker(store):
     while True:
         store.redis.set(store.key('worker', 'heartbeat'), '1', ex=30)
-        item = store.redis.brpop(store.queue, timeout=4)
+        item = await asyncio.to_thread(store.redis.brpop, store.queue, timeout=4)
         if not item:
             continue
         task = json.loads(item[1])
@@ -258,6 +277,20 @@ async def worker():
             print(f'Synthetic worker error: {type(exc).__name__}', file=sys.stderr, flush=True)
             result = {'status': 'worker_error'}
         store.put('result', task['ticket'], result)
+
+
+async def worker():
+    store = RenderStore()
+    if os.environ.get('HAPPYWAN_CONFIRMATION_STAGING') != '1':
+        await run_kling_worker(store)
+        return
+
+    from happywan_confirmation_staging import consume_confirmed, require_staging
+
+    require_staging()
+    async with asyncio.TaskGroup() as workers:
+        workers.create_task(run_kling_worker(store))
+        workers.create_task(consume_confirmed())
 
 
 if __name__ == '__main__':
