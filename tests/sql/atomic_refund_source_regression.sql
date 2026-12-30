@@ -11,6 +11,9 @@ DECLARE
     meta jsonb := '{"provider":"kie","model":"fixture"}';
     source_meta jsonb;
     kling_ref uuid;
+    happywan_origin text;
+    first_charge jsonb;
+    repeated_charge jsonb;
 BEGIN
     INSERT INTO public.bot_user_balance(telegram_user_id,balance_tokens,updated_at)
     VALUES(uid,100,now()),(other_uid,100,now());
@@ -23,6 +26,33 @@ BEGIN
     ASSERT NOT public.nabex_seedance25_refund_once(uid,20,'kling45_video_refund',kling_ref,source_meta,gen_random_uuid());
     ASSERT (SELECT balance_tokens FROM public.bot_user_balance WHERE telegram_user_id=uid)=100;
     ASSERT (SELECT count(*) FROM public.bot_balance_ledger WHERE ref_id=kling_ref)=2;
+
+    FOREACH happywan_origin IN ARRAY ARRAY['telegram_video', 'workspace_video'] LOOP
+        rid := gen_random_uuid();
+        source_meta := jsonb_build_object(
+            'provider', 'kie', 'model', 'happywan/video', 'origin', happywan_origin,
+            'resolution', '720P', 'request_fingerprint', repeat('a', 64)
+        );
+        first_charge := public.nabex_wan3_charge_once(
+            uid,8,'happywan_video',rid,source_meta,gen_random_uuid());
+        repeated_charge := public.nabex_wan3_charge_once(
+            uid,8,'happywan_video',rid,source_meta,gen_random_uuid());
+        ASSERT (first_charge->>'charged')::boolean;
+        ASSERT (repeated_charge->>'already_charged')::boolean;
+        ASSERT first_charge->>'ledger_id' = repeated_charge->>'ledger_id';
+        ASSERT (SELECT balance_tokens FROM public.bot_user_balance WHERE telegram_user_id=uid)=92;
+        ASSERT public.nabex_seedance25_refund_once(
+            uid,8,'happywan_video_refund',rid,source_meta,gen_random_uuid());
+        ASSERT NOT public.nabex_seedance25_refund_once(
+            uid,8,'happywan_video_refund',rid,source_meta,gen_random_uuid());
+        ASSERT (SELECT balance_tokens FROM public.bot_user_balance WHERE telegram_user_id=uid)=100;
+        ASSERT (SELECT count(*) FROM public.bot_balance_ledger
+                WHERE ref_id=rid AND reason='happywan_video' AND delta_tokens=-8)=1;
+        ASSERT (SELECT count(*) FROM public.bot_balance_ledger
+                WHERE ref_id=rid AND reason='happywan_video_refund' AND delta_tokens=8)=1;
+        ASSERT (SELECT count(*) FROM public.bot_balance_ledger WHERE ref_id=rid)=2;
+    END LOOP;
+
     FOREACH reason_code IN ARRAY ARRAY[
         'seedance25_video','wan3_video','happywan_video','nano_banana_3',
         'gpt_image_26_flare','gpt_image_26_sunburst','kling45_video'
