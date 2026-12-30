@@ -1,5 +1,23 @@
 --- a/production/timeweb/site/app.js
 +++ b/production/timeweb/site/app.js
+@@ -2306,7 +2306,7 @@
+ }
+ 
+ function getCurrentVideoModel() {
+-  const provider = VIDEO_REGISTRY[state.video.provider];
++  const provider = videoProviderConfig();
+   return provider?.models?.[state.video.model] || null;
+ }
+ 
+@@ -2338,7 +2338,7 @@
+     case 'chat':
+       return { studio: 'AI Chat', provider: state.chat.model === GPT_CHAT_MODEL ? 'Kie.ai' : (String(state.chat.model || '').startsWith('claude-') ? 'KIE Claude' : 'Chat GPT'), model: state.chat.model, mode: state.chat.mode === 'prompt_builder' ? 'Prompt Builder' : 'Chat' };
+     case 'video': {
+-      const provider = VIDEO_REGISTRY[state.video.provider];
++      const provider = videoProviderConfig();
+       const model = provider?.models?.[state.video.model];
+       const mode = model?.modes?.[state.video.mode];
+       return { studio: 'Video', provider: provider?.name || '—', model: model?.name || '—', mode: mode?.name || '—' };
 @@ -2366,6 +2366,12 @@
  
  
@@ -61,8 +79,25 @@
    const modelOptions = Object.entries(videoProviderConfig().models).map(([id, model]) => `<option value="${escapeHtml(id)}" ${state.video.model === id ? 'selected' : ''}>${escapeHtml(model.name)}</option>`).join('');
    const modeOptions = Object.entries(videoModelConfig().modes).map(([id, mode]) => `<option value="${escapeHtml(id)}" ${state.video.mode === id ? 'selected' : ''}>${escapeHtml(mode.name)}</option>`).join('');
  
-@@ -8445,7 +8455,9 @@
-       addUpload('Аудио', 'video_referenceAudios', 'До 5 файлов MP3 или WAV.', true, 'audio/mpeg,audio/wav,audio/x-wav');
+@@ -8305,7 +8315,7 @@
+           <label class="label">Семейство</label>
+           <select id="video_provider">${providerOptions}</select>
+         </div>
+-        ${Object.keys(VIDEO_REGISTRY[state.video.provider]?.models || {}).length > 1 ? `
++        ${Object.keys(videoProviderConfig().models).length > 1 ? `
+         <div class="input-group">
+           <label class="label">Модель</label>
+           <select id="video_model">${modelOptions}</select>
+@@ -8440,12 +8450,14 @@
+       addUpload('Последний кадр', 'video_lastFrame', 'Необязательное изображение до 10 МБ.');
+     }
+     if (mode === 'omni_reference') {
+-      addUpload('Изображения', 'video_referenceImages', 'До 10 изображений, каждое до 10 МБ.', true);
+-      addUpload('Видео', 'video_referenceVideos', 'До 5 файлов MP4 или MOV.', true, 'video/mp4,video/quicktime');
+-      addUpload('Аудио', 'video_referenceAudios', 'До 5 файлов MP3 или WAV.', true, 'audio/mpeg,audio/wav,audio/x-wav');
++      addUpload('Изображения', 'video_referenceImages', `До ${state.video.model === 'magi-2.5' ? 50 : 10} изображений, каждое до 10 МБ.`, true);
++      addUpload('Видео', 'video_referenceVideos', `До ${state.video.model === 'magi-2.5' ? 10 : 5} файлов MP4 или MOV.`, true, 'video/mp4,video/quicktime');
++      addUpload('Аудио', 'video_referenceAudios', `До ${state.video.model === 'magi-2.5' ? 10 : 5} файлов MP3 или WAV.`, true, 'audio/mpeg,audio/wav,audio/x-wav');
      }
      const durations = Array.from({ length: 27 }, (_, index) => String(index + 4)).map((value) => [value, `${value} сек.`]);
 -    const ratios = ['21:9','16:9','4:3','1:1','3:4','9:16'].map((value) => [value, value]);
@@ -85,3 +120,40 @@
    form.append('provider', state.video.provider);
    form.append('model', state.video.model);
    form.append('mode', state.video.mode);
+@@ -12119,14 +12135,14 @@
+       state.video.provider = value;
+       state.video.clientRequestId = '';
+       if (value === 'happywan') { state.video.duration = '5'; state.video.resolution = '720P'; state.video.aspectRatio = 'adaptive'; state.video.enableAudio = true; }
+-      state.video.model = Object.keys(VIDEO_REGISTRY[value].models)[0];
+-      state.video.mode = Object.keys(VIDEO_REGISTRY[value].models[state.video.model].modes)[0];
++      state.video.model = Object.keys(videoProviderConfig().models)[0];
++      state.video.mode = Object.keys(videoModelConfig().modes)[0];
+       state.video.panel = 'params';
+       resetVideoTransientState({ keepPrompt: false, keepFiles: false });
+       break;
+     case 'video_model':
+       state.video.model = value;
+-      state.video.mode = Object.keys(VIDEO_REGISTRY[state.video.provider].models[value].modes)[0];
++      state.video.mode = Object.keys(videoModelConfig().modes)[0];
+       state.video.panel = 'params';
+       resetVideoTransientState({ keepPrompt: false, keepFiles: false });
+       break;
+@@ -12589,15 +12605,15 @@
+       break;
+     case 'set-video-provider':
+       state.video.provider = dataset.provider || 'kling';
+-      state.video.model = Object.keys(VIDEO_REGISTRY[state.video.provider].models)[0];
+-      state.video.mode = Object.keys(VIDEO_REGISTRY[state.video.provider].models[state.video.model].modes)[0];
++      state.video.model = Object.keys(videoProviderConfig().models)[0];
++      state.video.mode = Object.keys(videoModelConfig().modes)[0];
+       state.video.panel = 'params';
+       saveState();
+       render();
+       break;
+     case 'set-video-model':
+       state.video.model = dataset.model || state.video.model;
+-      state.video.mode = Object.keys(VIDEO_REGISTRY[state.video.provider].models[state.video.model].modes)[0];
++      state.video.mode = Object.keys(videoModelConfig().modes)[0];
+       state.video.panel = 'params';
+       saveState();
+       render();
