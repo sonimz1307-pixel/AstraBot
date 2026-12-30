@@ -40,7 +40,7 @@
     const url=new URL(frame.dataset.catalogSrc,location.origin);
     if (!['http:','https:'].includes(url.protocol)) return null;
     const video=document.createElement('video');
-    video.controls=true;video.playsInline=true;video.muted=true;video.preload='none';
+    video.controls=true;video.playsInline=true;video.muted=!frame.hasAttribute('data-detail-preview');video.preload='none';
     video.className='tw-catalog-video';
     video.setAttribute('aria-label',frame.dataset.catalogTitle || 'Видеотренд');
     const poster=frame.querySelector('.tw-catalog-poster img');

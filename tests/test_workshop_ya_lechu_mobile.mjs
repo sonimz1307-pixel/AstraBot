@@ -90,10 +90,8 @@ try {
   await page.getByText('Стоимость одного запуска — 13 токенов', {exact: true}).waitFor();
   await page.getByText('Запуск доступен только участникам пилота.', {exact: true}).waitFor();
   assert.equal(await page.locator('#tw-generate').count(), 0);
-  await page.waitForFunction(() => document.querySelector('video')?.poster.includes('/api/trends/media/cover'));
-  const player = page.locator('video');
-  await player.waitFor();
-  await player.evaluate(video => video.play());
+  assert.equal(await page.locator('video').count(), 0);
+  await page.getByRole('button', {name: 'Смотреть видео: Я лечу'}).tap();
   await checkPlayback();
   await page.waitForFunction(() => document.querySelector('video')?.ended);
   releasePoster();
