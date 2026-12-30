@@ -517,8 +517,8 @@ document.querySelector('#tests').addEventListener('click', async event => {
                                         and settings.get("model") == "magi-2.5")
                     magi25_reply = ((reply.get("from") or {}).get("is_bot")
                                     and str(reply.get("text") or "").startswith(magi_chat._PROMPT_PREFIX_25)
-                                    and message.get("text") in {"NABEX MAGI25 ROBOT", "NABEX MAGI25 FAILURE"})
-                    if (magi25_selection or magi25_reply or muse_selection or muse_reply or message.get("text") in {
+                                    and (message.get("text") or message.get("caption")) in {"NABEX MAGI25 ROBOT", "NABEX MAGI25 FAILURE"})
+                    if (magi25_selection or magi25_reply or muse_selection or muse_reply or (message.get("text") or message.get("caption")) in {
                         "/start muse2", "/muse2", "/muse2 5 NABEX MUSE ROBOT", "/muse2 10 NABEX MUSE ROBOT",
                         "/muse2 5 NABEX MUSE FAILURE", "/muse2 10 NABEX MUSE FAILURE",
                         "/magi25", "/magi25 5 NABEX MAGI25 ROBOT", "/magi25 5 NABEX MAGI25 FAILURE",

@@ -70,3 +70,32 @@ class ReferencePricing(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(error.exception.status_code, 422)
         self.enqueue.assert_not_awaited()
         self.ledger.assert_not_called()
+
+class TelegramReferenceButton(unittest.IsolatedAsyncioTestCase):
+    async def test_five_second_quotes_without_starting(self):
+        from magi25_stage import magi2_telegram as chat
+
+        actor = {"id": 4242}
+        message = {"message_id": 101, "from": actor, "chat": dict(actor, type="private"),
+                   "text": "/magi25 5 NABEX MAGI25 ROBOT"}
+        send, redis = AsyncMock(), AsyncMock()
+        self.enterContext(patch.object(chat, "get_balance", return_value=30))
+        self.enterContext(patch.object(chat, "get_redis", AsyncMock(return_value=redis)))
+        self.enterContext(patch.object(workspace, "magi25_enabled", return_value=True))
+        submit = self.enterContext(patch.object(workspace, "submit", new_callable=AsyncMock))
+        await chat.handle_message(message, send)
+        def button():
+            return send.await_args.kwargs["reply_markup"]["inline_keyboard"][0][0]["text"]
+        self.assertEqual(button(), "Запустить за 7 ток.")
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "reference.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=16x16:rate=1",
+                            "-t", "5", "-c:v", "mpeg4", str(path)], check=True, timeout=20)
+            attachment = UploadFile(BytesIO(path.read_bytes()), filename=path.name)
+            self.enterContext(patch.object(chat, "_video_file", AsyncMock(return_value=attachment)))
+            message.update(message_id=102, caption=message.pop("text"), video={"file_id": "test-video"})
+            await chat.handle_message(message, send)
+        self.assertEqual(button(), "Запустить за 12 ток.")
+        import json
+        self.assertEqual(json.loads(redis.set.await_args.args[1])["reference_ms"], 5000)
+        submit.assert_not_awaited()
