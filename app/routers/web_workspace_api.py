@@ -286,6 +286,8 @@ def _workspace_auth_payload(response: Response, *, account: Dict[str, Any]) -> D
             **token_user,
             **_workspace_kling45_capabilities(token_user.get("linked_telegram_user_id")),
             "magi2_workspace_enabled": magi2_workspace.enabled(),
+            "magi25_workspace_enabled": magi2_workspace.magi25_enabled(),
+            "magi25_tokens_per_five_seconds": magi2_workspace.magi2.TOKENS_PER_FIVE_SECONDS,
         },
         "balance_tokens": int(get_balance(int(account["id"])) or 0),
         "subscription": _workspace_subscription_payload(int(account["id"])),
@@ -1407,6 +1409,8 @@ def _workspace_user_payload(user: Dict[str, Any]) -> Dict[str, Any]:
     return {
         **_workspace_kling45_capabilities(linked_tg),
         "magi2_workspace_enabled": magi2_workspace.enabled(),
+        "magi25_workspace_enabled": magi2_workspace.magi25_enabled(),
+        "magi25_tokens_per_five_seconds": magi2_workspace.magi2.TOKENS_PER_FIVE_SECONDS,
         "workspace_user_id": account_id,
         "telegram_user_id": account_id,
         "linked_telegram_user_id": linked_tg,

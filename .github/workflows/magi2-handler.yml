@@ -9,10 +9,34 @@ on:
       - worker_gen.py
       - seedance_standard_toapis.py
       - 'tests/test_magi2*.py'
+      - 'sql/magi*.sql'
+      - 'tests/sql/magi25*.sql'
       - .github/workflows/magi2-handler.yml
 permissions:
   contents: read
 jobs:
+  ledger:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: fixture
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify charge and refund replays for both MAGI versions
+        env:
+          PGPASSWORD: fixture
+        run: |
+          psql -X -h localhost -U postgres -v ON_ERROR_STOP=1 \
+            -f tests/sql/magi25_fixture.sql \
+            -f sql/magi2_workspace_billing.sql \
+            -f sql/magi2_workspace_price_v2.sql \
+            -f sql/magi25_workspace_ledger_model.sql \
+            -f sql/magi25_workspace_ledger_model.sql \
+            -f tests/sql/magi25_settlement.sql
   offline:
     runs-on: ubuntu-latest
     steps:

@@ -2054,6 +2054,9 @@ async def _handle_toapis_job(job: Dict[str, Any], queue_name: str) -> None:
 
 
 async def _deliver_magi2_telegram(job: Dict[str, Any]) -> None:
+    is_magi25 = job.get("model") == "magi-2.5"
+    label = "MAGI‑2.5" if is_magi25 else "MAGI‑2"
+    filename = "magi2-5.mp4" if is_magi25 else "magi2.mp4"
     from pathlib import Path
     from app.routers import web_workspace_api as workspace
     from billing_db import get_balance
@@ -2074,18 +2077,18 @@ async def _deliver_magi2_telegram(job: Dict[str, Any]) -> None:
             path, downloaded_bytes, _ = await workspace._download_video_to_tempfile(url)
             try:
                 if downloaded_bytes >= 50_000_000:
-                    if not await tg_send_message(chat_id, f"🎬 MAGI‑2 готово. Скачать MP4: {url}"):
+                    if not await tg_send_message(chat_id, f"🎬 {label} готово. Скачать MP4: {url}"):
                         raise RuntimeError("Telegram did not confirm the MAGI-2 link")
                 else:
                     with Path(path).open("rb") as content:
-                        await tg_send_video_bytes(chat_id, content, filename="magi2.mp4", caption="🎬 MAGI‑2 готово")
+                        await tg_send_video_bytes(chat_id, content, filename=filename, caption=f"🎬 {label} готово")
             finally:
                 Path(path).unlink(missing_ok=True)
-        elif not await tg_send_message(chat_id, f"🎬 MAGI‑2 готово. Скачать MP4: {url}"):
+        elif not await tg_send_message(chat_id, f"🎬 {label} готово. Скачать MP4: {url}"):
             raise RuntimeError("Telegram did not confirm the MAGI-2 link")
     elif row and row["status"] == "failed":
         balance = await asyncio.to_thread(get_balance, chat_id)
-        message = row.get("error_message") or "MAGI‑2 завершился с ошибкой."
+        message = row.get("error_message") or f"{label} завершился с ошибкой."
         if not await tg_send_message(chat_id, f"{message}\nБаланс NABEX: {balance} ток."):
             raise RuntimeError("Telegram did not confirm the MAGI-2 error message")
     else:

@@ -10,6 +10,71 @@ import magi2_telegram as bot
 
 
 class Magi2TelegramTest(unittest.IsolatedAsyncioTestCase):
+    async def test_site_25_worker_failure_refunds_once_on_replay(self):
+        row = {}
+        enqueue = AsyncMock()
+        router = SimpleNamespace(
+            supabase=object(), get_workspace_generation_row=lambda user, key: row or None,
+            _insert_workspace_generation=row.update, _normalize_workspace_video_client_request_id=str,
+            _parse_form_bool=bool, _update_workspace_generation=Mock(),
+            _mark_workspace_generation_failed=lambda *args, **kwargs: row.update(status="failed"),
+        )
+        form = FormData({"model": "magi-2.5", "mode": "text_to_video", "duration": "5",
+                         "resolution": "1080p", "prompt": "NABEX robot", "max_tokens": "7",
+                         "client_request_id": "site-magi25"})
+        provider = AsyncMock(side_effect=bot.workspace.transport.ToAPIsFailed("simulated rejection"))
+        with patch("app.routers.web_workspace_api", router, create=True), \
+             patch.dict("os.environ", {"NABEX_MAGI25_ENABLED": "1", "TOAPIS_MAGI25_KEY": "stub"}), \
+             patch.object(bot.workspace.transport, "enqueue", enqueue), \
+             patch.object(bot.workspace.transport, "run", provider), \
+             patch.object(bot.workspace.shutil, "which", return_value="fixture"), \
+             patch.object(bot.workspace, "_settle", side_effect=["charged", "refunded"]) as settle:
+            await bot.workspace.submit(form, 42)
+            job = enqueue.await_args.args[0]
+            await bot.workspace.process(job)
+            await bot.workspace.process(job)
+        self.assertEqual(row["status"], "failed")
+        self.assertEqual(provider.await_count, 1)
+        self.assertEqual(provider.await_args.kwargs["model"], "magi-2.5")
+        self.assertEqual([(c.args[3], c.args[-1]) for c in settle.call_args_list],
+                         [(7, "charge"), (7, "refund")])
+
+    async def test_magi25_telegram_confirmation_preserves_model_through_queue(self):
+        drafts = {}
+        redis = AsyncMock()
+        redis.set.side_effect = lambda key, value, **kwargs: drafts.setdefault(key, value)
+        redis.get.side_effect = drafts.get
+        enqueue = AsyncMock()
+        router = SimpleNamespace(
+            supabase=object(), get_workspace_generation_row=Mock(return_value=None),
+            _insert_workspace_generation=Mock(), _normalize_workspace_video_client_request_id=str,
+            _parse_form_bool=bool,
+        )
+        user = {"id": 123}
+        message = {"from": user, "chat": {"type": "private", "id": 123}, "message_id": 19,
+                   "text": "/magi25 5 NABEX robot"}
+        send = AsyncMock()
+        with patch.object(bot.workspace, "magi25_enabled", return_value=True), \
+             patch.object(bot, "get_redis", AsyncMock(return_value=redis)), \
+             patch.object(bot, "get_balance", return_value=99), \
+             patch("app.routers.web_workspace_api", router, create=True), \
+             patch.object(bot.workspace.transport, "enqueue", enqueue):
+            self.assertTrue(await bot.handle_message(message, send))
+            self.assertIn("MAGI‑2.5", send.call_args.args[1])
+            enqueue.assert_not_awaited()
+            button = send.call_args.kwargs["reply_markup"]["inline_keyboard"][0][0]
+            await bot.handle_callback({"from": user, "message": message, "data": button["callback_data"]},
+                                      send, AsyncMock())
+        enqueue.assert_awaited_once()
+        job, queue = enqueue.await_args.args
+        self.assertEqual(queue, bot.workspace.transport.WEB_QUEUE)
+        self.assertEqual(job["model"], "magi-2.5")
+        self.assertEqual(job["telegram_chat_id"], 123)
+        self.assertEqual(router._insert_workspace_generation.call_args.args[0]["model"], job["model"])
+        self.assertIn(str(job["cost_tokens"]), button["text"])
+        payload = bot.workspace.transport._payload(job["request"], "test", job["model"])
+        self.assertEqual((payload["model"], payload["resolution"]), ("magi-2.5", "1080p"))
+
     async def test_insert_error_reconciles_same_site_job_without_enqueue(self):
         lookup = Mock(side_effect=[None, httpx.ReadError("read failed"), {"status": "completed"}])
         router = SimpleNamespace(
