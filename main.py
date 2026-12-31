@@ -15880,6 +15880,21 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     raise RuntimeError("empty_video_url")
                 await video_review.review_delivery(video_url)
             except Exception as e:
+                if detail := video_review.failure_reason(e):
+                    tokens = int(ch.total_tokens) if veo_charged else 0
+                    if tokens:
+                        try:
+                            await asyncio.to_thread(
+                                video_review.refund_legacy_denial, add_tokens, user_id, tokens,
+                                reason="veo_video_refund", ref_id=f"veo:{chat_id}:{message.get('message_id')}",
+                                meta={"stage": "moderation_denied"},
+                            )
+                        except Exception:
+                            await tg_send_message(chat_id, f"❌ {detail} Возврат пока не подтверждён.", reply_markup=_help_menu_for(user_id))
+                            return {"ok": True}
+                    notice = await video_review.telegram_refund_notice(f"❌ {detail}", tokens, user_id)
+                    await tg_send_message(chat_id, notice, reply_markup=_help_menu_for(user_id))
+                    return {"ok": True}
                 try:
                     if veo_charged:
                         try:
@@ -16094,6 +16109,21 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         raise RuntimeError("empty_video_url")
                     await video_review.review_delivery(video_url)
                 except Exception as e:
+                    if detail := video_review.failure_reason(e):
+                        tokens = int(ch.total_tokens) if veo_charged else 0
+                        if tokens:
+                            try:
+                                await asyncio.to_thread(
+                                    video_review.refund_legacy_denial, add_tokens, user_id, tokens,
+                                    reason="veo_video_refund", ref_id=f"veo:{chat_id}:{message.get('message_id')}",
+                                    meta={"stage": "moderation_denied"},
+                                )
+                            except Exception:
+                                await tg_send_message(chat_id, f"❌ {detail} Возврат пока не подтверждён.", reply_markup=_help_menu_for(user_id))
+                                return {"ok": True}
+                        notice = await video_review.telegram_refund_notice(f"❌ {detail}", tokens, user_id)
+                        await tg_send_message(chat_id, notice, reply_markup=_help_menu_for(user_id))
+                        return {"ok": True}
                     try:
                         if veo_charged:
                             try:

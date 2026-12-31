@@ -20,6 +20,9 @@ class VideoModerationDenied(RuntimeError):
 
 
 _DENIED = "Проверка NABEX отклонила содержимое. Измените описание или референсы."
+_FACE_DENIED = "Проверка NABEX отклонила запрос: интимный дипфейк. Измените описание или референсы."
+_PROMPT_DENIED = "Проверка NABEX отклонила запрос: откровенный сексуальный контент. Измените описание."
+_VISUAL_DENIED = "Проверка NABEX отклонила материал: обнаружена откровенная нагота. Измените описание или референсы."
 _UNAVAILABLE = "Проверка содержимого NABEX недоступна. Задача остановлена."
 _FACE_EDIT = re.compile(r"deep[ -]?fake|face[ -]?swap|дипфейк|замен\w* лиц|чуж\w* лиц", re.I)
 _SEXUAL_CONTEXT = re.compile(r"porn|explicit|nude|undress|intimate|sexual|порн|обнаж|раздеть|интим|сексуаль", re.I)
@@ -54,13 +57,13 @@ def all_models_enabled() -> bool:
 async def review_prompt(prompt: str) -> None:
     text = unicodedata.normalize("NFKC", prompt).strip()
     if _FACE_EDIT.search(text) and _SEXUAL_CONTEXT.search(text):
-        raise VideoModerationDenied(_DENIED)
+        raise VideoModerationDenied(_FACE_DENIED)
     if not text:
         return
     mode = os.getenv("NABEX_MODERATION_TEXT_MODE", "local_rules").strip().lower()
     if mode == "local_rules":
         if _LOCAL_PORN.search(text):
-            raise VideoModerationDenied(_DENIED)
+            raise VideoModerationDenied(_PROMPT_DENIED)
         return
     if mode != "openai":
         raise VideoModerationDenied(_UNAVAILABLE)
@@ -119,7 +122,7 @@ def _review_frames(path: Path, directory: Path, *, video: bool) -> None:
     for frame in frames:
         if any(item["class"] in _INTIMATE_LABELS and item["score"] >= 0.5
                for item in detector.detect(str(frame))):
-            raise VideoModerationDenied(_DENIED)
+            raise VideoModerationDenied(_VISUAL_DENIED)
 
 
 async def review_media(url: str, *, video: bool) -> None:
@@ -218,13 +221,13 @@ async def review_toapis_submission(redis, state_key: str, payload: dict) -> None
         return
     try:
         await review_request(payload)
-    except VideoModerationDenied:
+    except VideoModerationDenied as exc:
         rejected = await redis.eval("""
             local state = redis.call('GET', KEYS[1])
             if state and state ~= 'prepared' then return 0 end
-            redis.call('SET', KEYS[1], 'rejected:moderation')
+            redis.call('SET', KEYS[1], 'rejected:moderation:' .. ARGV[1])
             return 1
-        """, 1, state_key)
+        """, 1, state_key, str(exc))
         if rejected:
             raise
 
@@ -245,3 +248,30 @@ def refund_legacy_denial(add_tokens, user_id: int, tokens: int, *, reason: str, 
         raise ValueError("A moderation refund requires the original charge reference")
     ledger_id = str(uuid5(NAMESPACE_URL, f"nabex:video-moderation-refund:{user_id}:{ref_id}"))
     return add_tokens(user_id, tokens, reason=reason, ref_id=ref_id, meta=meta, ledger_id=ledger_id)
+
+
+def failure_reason(error: BaseException | str) -> str | None:
+    """Recover the policy reason through provider adapters and durable retries."""
+    while isinstance(error, BaseException):
+        if isinstance(error, VideoModerationDenied):
+            return str(error) or _DENIED
+        message = str(error)
+        if message.startswith("Проверка NABEX отклонила") or message.startswith("Проверка содержимого NABEX"):
+            return message
+        error = error.__cause__ or ""
+    if error.startswith("Проверка NABEX отклонила") or error.startswith("Проверка содержимого NABEX"):
+        return error
+    return None
+
+
+def with_confirmed_refund(reason: str, tokens: int) -> str:
+    return f"{reason}\nВозвращено токенов: {tokens}." if tokens > 0 else reason
+
+
+async def telegram_refund_notice(reason: str, tokens: int, user_id: int) -> str:
+    message = with_confirmed_refund(reason, tokens)
+    if tokens > 0:
+        from billing_db import get_balance
+        balance = await asyncio.to_thread(get_balance, user_id)
+        message += f"\nБаланс NABEX: {balance} ток."
+    return message
