@@ -1191,7 +1191,9 @@
     if ((key === 'collection' || key === 'launchable') && value) params.set('type', 'photo');
     if (value) params.set(key, value);
     else params.delete(key);
-    history.pushState({}, '', `/trends${params.size ? `?${params}` : ''}`);
+    // Older iOS WebViews support serialization but do not expose URLSearchParams.size.
+    const query = params.toString();
+    history.pushState({}, '', query ? `/trends?${query}` : '/trends');
     await route();
   }
   async function action(button) {
