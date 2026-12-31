@@ -16,6 +16,7 @@ from media_files import MediaFiles
 from typing import BinaryIO, Optional, Literal, Dict, Any, Tuple, List, Union
 
 import httpx
+import video_moderation as video_review
 from telegram_http_client import telegram_http_client
 from telegram_seo_attribution import record_seo_start, seo_start_source
 from telegram_seo_counters import count_seo_start
@@ -15863,6 +15864,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             await tg_send_message(chat_id, info, reply_markup=_help_menu_for(user_id))
 
             try:
+                await video_review.review_input(incoming_text)
                 video_url = await run_veo_text_to_video(
                     user_id=int(user_id),
                     model=model_slug,
@@ -15876,6 +15878,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 )
                 if not video_url:
                     raise RuntimeError("empty_video_url")
+                await video_review.review_delivery(video_url)
             except Exception as e:
                 try:
                     if veo_charged:
@@ -16073,6 +16076,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 await tg_send_message(chat_id, info, reply_markup=_help_menu_for(user_id))
 
                 try:
+                    await video_review.review_input(incoming_text, images=(image_bytes, last_frame_bytes, *(ref_bytes or ())))
                     video_url = await run_veo_image_to_video(
                         user_id=int(user_id),
                         model=model_slug,
@@ -16088,6 +16092,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     )
                     if not video_url:
                         raise RuntimeError("empty_video_url")
+                    await video_review.review_delivery(video_url)
                 except Exception as e:
                     try:
                         if veo_charged:
