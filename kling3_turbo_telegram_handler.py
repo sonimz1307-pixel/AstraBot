@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import time
 from typing import Any, Dict, Optional
 from uuid import uuid4
 
@@ -36,6 +35,17 @@ async def handle_kling3_turbo_wait_prompt(
     _now = deps["_now"]
     sb_clear_user_state = deps["sb_clear_user_state"]
     queue_name = str(deps.get("queue_name") or "workspace_media")
+
+    def finish_prompt() -> None:
+        # Stop accepting the same prompt after an attempted financial operation.
+        # This is a local state cleanup, not a distributed replay lock.
+        st.pop("kling3_turbo_settings", None)
+        _set_mode(chat_id, user_id, "chat")
+        st["ts"] = _now()
+        try:
+            sb_clear_user_state(user_id)
+        except Exception:
+            pass
 
     text = str(incoming_text or "").strip()
     if not text or _is_nav_or_menu_text(text):
@@ -78,31 +88,37 @@ async def handle_kling3_turbo_wait_prompt(
             await tg_send_message(chat_id, f"⚠️ Не удалось загрузить фото для Kling 3.0 Turbo: {exc}", reply_markup=_main_menu_for(user_id))
             return True
 
-    ref_id = f"kling3_turbo_{user_id}_{int(time.time() * 1000)}"
+    # billing_db preserves canonical UUIDs; legacy string tags are remapped on each call.
+    ref_id = str(uuid4())
     try:
-        try:
-            add_tokens(
-                user_id,
-                -tokens_required,
-                reason="kling3_turbo_create",
-                ref_id=ref_id,
-                meta={
-                    "origin": "telegram",
-                    "model": KLING3_TURBO_DISPLAY_NAME,
-                    "provider_model": "kling-3.0-turbo",
-                    "generation_mode": gen_mode,
-                    "duration": duration,
-                    "resolution": resolution,
-                    "aspect_ratio": aspect_ratio,
-                },
-            )
+        add_tokens(
+            user_id,
+            -tokens_required,
+            reason="kling3_turbo_create",
+            ref_id=ref_id,
+            meta={
+                "origin": "telegram",
+                "model": KLING3_TURBO_DISPLAY_NAME,
+                "provider_model": "kling-3.0-turbo",
+                "generation_mode": gen_mode,
+                "duration": duration,
+                "resolution": resolution,
+                "aspect_ratio": aspect_ratio,
+            },
+        )
     except Exception as exc:
         # A TypeError may be raised after the billing RPC committed. Never retry
         # with a fresh implicit ledger reference: that can create a second debit.
+        print(
+            f"[kling3_turbo] charge unconfirmed ref_id={ref_id} "
+            f"error_type={type(exc).__name__}",
+            flush=True,
+        )
+        finish_prompt()
         await tg_send_message(
             chat_id,
             "❌ Не удалось подтвердить списание токенов. Не запускай задачу повторно; "
-            "сначала проверь историю баланса или обратись в поддержку.",
+            f"сначала проверь историю баланса или обратись в поддержку.\nКод операции: {ref_id}",
             reply_markup=_main_menu_for(user_id),
         )
         return True
@@ -129,45 +145,26 @@ async def handle_kling3_turbo_wait_prompt(
     try:
         await enqueue_job(job, queue_name=queue_name)
     except Exception as exc:
-        refund_confirmed = False
-        try:
-            add_tokens(
-                user_id,
-                tokens_required,
-                reason="kling3_turbo_refund",
-                ref_id=ref_id,
-                meta={"stage": "enqueue_failed", "error": type(exc).__name__},
-            )
-            refund_confirmed = True
-        except Exception as refund_exc:
-            # Do not retry with a new implicit reference and never claim a
-            # refund until the exact original charge reference is confirmed.
-            print(
-                f"[kling3_turbo] refund unconfirmed ref_id={ref_id} "
-                f"error_type={type(refund_exc).__name__}",
-                flush=True,
-            )
-        if refund_confirmed:
-            message = (
-                "❌ Не удалось поставить Kling 3.0 Turbo в очередь. "
-                "Токены возвращены."
-            )
-        else:
-            message = (
-                "⚠️ Не удалось поставить Kling 3.0 Turbo в очередь, "
-                "и возврат токенов пока не подтверждён. "
-                "Не запускай задачу повторно; обратись в поддержку для сверки."
-            )
-        await tg_send_message(chat_id, message, reply_markup=_main_menu_for(user_id))
+        # Legacy RPUSH can commit before its response is lost. An exception
+        # cannot prove the job is absent, so a compensating credit here could
+        # refund a still-running paid generation. Reconcile the original
+        # charge and job first; never retry billing with an implicit reference.
+        print(
+            f"[kling3_turbo] enqueue unconfirmed ref_id={ref_id} "
+            f"job_id={job['job_id']} error_type={type(exc).__name__}",
+            flush=True,
+        )
+        finish_prompt()
+        await tg_send_message(
+            chat_id,
+            "⚠️ Статус постановки Kling 3.0 Turbo в очередь не подтверждён. "
+            "Задача могла быть принята. Не запускай её повторно; "
+            f"обратись в поддержку для сверки списания и статуса задачи.\nКод операции: {ref_id}",
+            reply_markup=_main_menu_for(user_id),
+        )
         return True
 
-    st.pop("kling3_turbo_settings", None)
-    _set_mode(chat_id, user_id, "chat")
-    st["ts"] = _now()
-    try:
-        sb_clear_user_state(user_id)
-    except Exception:
-        pass
+    finish_prompt()
 
     await tg_send_message(
         chat_id,
