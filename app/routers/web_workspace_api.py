@@ -20,7 +20,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlparse
-from uuid import NAMESPACE_URL, uuid4, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import httpx
 
@@ -114,8 +114,9 @@ from happywan_config import (
 )
 from happywan_queue_guard import happywan_queue_conflicts
 from happywan_billing import (
-    HappyWanBillingUnconfirmed, HappyWanInsufficientBalance,
-    charge_happywan_once, prepare_happywan_charge, refund_happywan_once,
+    HappyWanBillingConflict, HappyWanBillingUnconfirmed, HappyWanInsufficientBalance,
+    charge_happywan_once, get_happywan_workspace_charge_duration, get_happywan_workspace_charge_meta,
+    prepare_happywan_charge, refund_happywan_once,
 )
 from happywan_kie import (
     HAPPYWAN_GENERATION_ENABLED,
@@ -1918,6 +1919,13 @@ def _serialize_workspace_generation(
         if include_access_urls
         else {"video_url": None, "download_url": None, "signed_url": None}
     )
+    error_message = row.get("error_message")
+    if row.get("provider") == "happywan" and row.get("status") == "processing" and row.get("error_code") == "provider_pending":
+        error_message = (
+            "HappyWan проверяет статус видео. Не запускайте заявку повторно."
+            if row.get("task_id") else
+            "Приём задачи HappyWan не подтверждён. Заявка требует проверки. Не запускайте её повторно."
+        )
     payload = {
         "id": row.get("id"),
         "user_id": row.get("user_id"),
@@ -1937,7 +1945,7 @@ def _serialize_workspace_generation(
         "file_size_bytes": row.get("file_size_bytes"),
         "mime_type": row.get("mime_type"),
         "error_code": row.get("error_code"),
-        "error_message": row.get("error_message"),
+        "error_message": error_message,
         "origin": row.get("origin"),
         "is_favorite": row.get("is_favorite"),
         "created_at": row.get("created_at"),
@@ -2309,6 +2317,65 @@ def _normalize_workspace_video_client_request_id(value: Any) -> str:
     return request_id
 
 
+def _workspace_happywan_billing_request_id(request_id: str) -> str:
+    try:
+        return str(UUID(request_id))
+    except ValueError:
+        # Older Workspace browsers without crypto.randomUUID use this stable client ID.
+        if re.fullmatch(r"workspace-video-[0-9]+-[0-9a-f]*", request_id):
+            return str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:client-request:{request_id}"))
+        raise HTTPException(status_code=400, detail="Invalid HappyWan client_request_id") from None
+
+
+async def _workspace_happywan_find_previous_generation(
+    user_id: int, client_request_id: str, billing_request_id: str, canonical_generation_id: str,
+) -> Optional[Dict[str, Any]]:
+    canonical = get_workspace_generation_row(user_id, canonical_generation_id)
+    if canonical and canonical.get("error_code") != "billing_conflict":
+        return canonical
+
+    if client_request_id != billing_request_id:
+        legacy_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:generation:{user_id}:{client_request_id}"))
+        legacy = get_workspace_generation_row(user_id, legacy_id)
+        if legacy and legacy.get("error_code") != "billing_conflict":
+            return legacy
+
+    try:
+        debit = await asyncio.to_thread(get_happywan_workspace_charge_meta, user_id, billing_request_id)
+    except HappyWanBillingUnconfirmed as exc:
+        raise HTTPException(status_code=503, detail="Не удалось проверить предыдущую заявку HappyWan.") from exc
+    if debit is None:
+        return canonical
+
+    # Older submissions derived both IDs from the original spelling of the UUID.
+    # Verify the old queue ID against the debit before accepting its companion history row.
+    compact = billing_request_id.replace("-", "")
+    for spelling in (billing_request_id, billing_request_id.upper(), compact, compact.upper()):
+        job_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:job:{user_id}:{spelling}"))
+        if job_id == debit.get("happywan_job_id"):
+            generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:generation:{user_id}:{spelling}"))
+            legacy = get_workspace_generation_row(user_id, generation_id)
+            if legacy and legacy.get("error_code") != "billing_conflict":
+                return legacy
+            break
+
+    # Arbitrary mixed-case legacy UUIDs can be matched by the provider task
+    # shared by the debit and the user's video history.
+    task_id = debit.get("happywan_task_id")
+    if task_id and supabase is not None:
+        lookup = (supabase.table(_WORKSPACE_VIDEO_GENERATIONS_TABLE).select("*")
+                  .eq("user_id", str(user_id)).eq("provider", "happywan").eq("task_id", task_id).limit(2))
+        try:
+            response = await asyncio.to_thread(lookup.execute)
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="Не удалось проверить историю HappyWan.") from exc
+        rows = response.data or []
+        if len(rows) == 1:
+            return rows[0]
+
+    raise HTTPException(status_code=503, detail="Не удалось найти предыдущую заявку HappyWan. Проверьте историю генераций.")
+
+
 def _workspace_wan3_submission_ids(user_id: int, client_request_id: str) -> tuple[str, str, str]:
     """Build deterministic generation, queue and charge IDs for one Wan 3.0 request."""
     identity = f"{int(user_id)}:{str(client_request_id or '').strip()}"
@@ -2350,6 +2417,36 @@ def _workspace_video_idempotent_replay(
         "reference_image_url": None,
         "idempotent_replay": True,
     }
+
+
+async def _workspace_happywan_idempotent_replay(
+    user_id: int, request_id: str, row: Dict[str, Any], expected_settings: Dict[str, Any], expected_duration: int,
+) -> Dict[str, Any]:
+    conflict = row.get("error_code") == "billing_conflict" or any(
+        row.get(field) != value for field, value in expected_settings.items()
+    )
+    if not conflict:
+        requested_duration = row.get("happywan_requested_duration_sec")
+        if requested_duration is None:
+            requested_duration = row.get("duration_sec")
+            if requested_duration == 45 and expected_duration in {-1, 45}:
+                # Older rows recorded the reserve, which was 45 for both automatic and fixed duration.
+                try:
+                    requested_duration = await asyncio.to_thread(get_happywan_workspace_charge_duration, user_id, request_id)
+                except (HappyWanBillingUnconfirmed, ValueError):
+                    requested_duration = None
+                if requested_duration is None:
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Не удалось подтвердить длительность предыдущей заявки HappyWan. Проверьте историю генераций.",
+                    )
+        conflict = requested_duration != expected_duration
+    if conflict:
+        raise HTTPException(
+            status_code=409,
+            detail="Этот ID уже использован для заявки HappyWan с другими параметрами. Проверьте историю генераций.",
+        )
+    return _workspace_video_idempotent_replay(user_id, row, provider_label="HappyWan")
 
 
 def _update_workspace_generation(generation_id: Optional[str], patch: Dict[str, Any]) -> None:
@@ -6939,6 +7036,7 @@ async def workspace_video_run(
         raise HTTPException(status_code=400, detail=f"Provider {provider} is not supported in /video/run yet")
     seedance_price_limit = _workspace_seedance_price_limit(provider, form.get("max_tokens"))
     happywan_price_limit = None
+    happywan_replay_settings: Dict[str, Any] = {}
     if provider == "happywan":
         blocker = _workspace_happywan_launch_blocker()
         if blocker:
@@ -6950,6 +7048,15 @@ async def workspace_video_run(
             happywan_tokens_for_seconds(resolution=resolution, duration=duration, input_video_seconds=0.0, tier="standard")
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from None
+        duration = normalize_happywan_duration(duration)
+        resolution = normalize_happywan_resolution(resolution or "720P")
+        aspect_ratio = normalize_happywan_aspect_ratio(aspect_ratio or "adaptive")
+        happywan_replay_settings = {
+            "prompt": prompt,
+            "resolution": resolution,
+            "aspect_ratio": aspect_ratio,
+            "enable_audio": enable_audio,
+        }
     if provider == "wan3":
         queue_conflicts = _wan3_queue_conflicts()
         if queue_conflicts:
@@ -6967,13 +7074,20 @@ async def workspace_video_run(
     requested_happywan_job_id = ""
     requested_seedance25_job_id = ""
     requested_charge_ref_id = ""
+    happywan_billing_request_id = ""
     if provider == "happywan":
         client_request_id = client_request_id or str(uuid4())
-        requested_generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:generation:{uid}:{client_request_id}"))
-        requested_happywan_job_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:job:{uid}:{client_request_id}"))
-        existing_generation = get_workspace_generation_row(uid, requested_generation_id)
+        happywan_billing_request_id = _workspace_happywan_billing_request_id(client_request_id)
+        request_identity = f"{uid}:{happywan_billing_request_id}"
+        requested_generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:generation:{request_identity}"))
+        requested_happywan_job_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:job:{request_identity}"))
+        existing_generation = await _workspace_happywan_find_previous_generation(
+            uid, client_request_id, happywan_billing_request_id, requested_generation_id,
+        )
         if existing_generation:
-            return _workspace_video_idempotent_replay(uid, existing_generation, provider_label="HappyWan")
+            return await _workspace_happywan_idempotent_replay(
+                uid, happywan_billing_request_id, existing_generation, happywan_replay_settings, duration,
+            )
     if provider == "wan3" and client_request_id:
         requested_generation_id, requested_wan3_job_id, requested_charge_ref_id = _workspace_wan3_submission_ids(
             uid,
@@ -7628,7 +7742,7 @@ async def workspace_video_run(
             "reference_audio_durations_sec": list(reference_audio_durations_sec),
         }
         happywan_charge = prepare_happywan_charge(
-            uid, client_request_id or str(uuid4()), int(cost_tokens), billing_payload,
+            uid, happywan_billing_request_id, int(cost_tokens), billing_payload,
             origin="workspace_video",
         )
         charge_ref_id = str(happywan_charge["ref_id"])
@@ -7752,7 +7866,11 @@ async def workspace_video_run(
             if provider in {"wan3", "happywan", "seedance25"} and requested_generation_id:
                 existing_generation = get_workspace_generation_row(uid, requested_generation_id)
                 if existing_generation:
-                    provider_label = {"wan3": "Wan 3.0", "happywan": "HappyWan", "seedance25": "Seedance 2.5"}[provider]
+                    if provider == "happywan":
+                        return await _workspace_happywan_idempotent_replay(
+                            uid, happywan_billing_request_id, existing_generation, happywan_replay_settings, duration,
+                        )
+                    provider_label = "Wan 3.0" if provider == "wan3" else "Seedance 2.5"
                     return _workspace_video_idempotent_replay(
                         uid, existing_generation, provider_label=provider_label
                     )
@@ -7967,6 +8085,12 @@ async def workspace_video_run(
                 if cost_tokens > 0 and charge_reason:
                     try:
                         await asyncio.to_thread(charge_happywan_once, happywan_charge, meta=charge_meta)
+                    except HappyWanBillingConflict as charge_exc:
+                        _mark_workspace_generation_failed(generation_id, str(charge_exc), error_code="billing_conflict")
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Этот ID уже связан с другой заявкой HappyWan. Проверьте историю генераций.",
+                        ) from charge_exc
                     except HappyWanInsufficientBalance as charge_exc:
                         _mark_workspace_generation_failed(generation_id, str(charge_exc), error_code="insufficient_balance")
                         raise HTTPException(

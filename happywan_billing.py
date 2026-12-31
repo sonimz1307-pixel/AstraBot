@@ -39,6 +39,11 @@ class HappyWanInsufficientBalance(RuntimeError):
         super().__init__(f"Insufficient balance: have {self.balance}, need {self.required}")
 
 
+def _happywan_charge_ref(user_id: int, request_id: str, origin: str) -> str:
+    request_uuid = uuid.UUID(str(request_id))
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"nabex:happywan:{origin}:{user_id}:{request_uuid}"))
+
+
 def prepare_happywan_charge(
     user_id: int,
     request_id: str,
@@ -55,17 +60,15 @@ def prepare_happywan_charge(
         raise ValueError("HappyWan request payload must be an object")
     if origin not in HAPPYWAN_ORIGINS:
         raise ValueError("Invalid HappyWan billing origin")
-    request_uuid = uuid.UUID(str(request_id))
     model = str(payload.get("model") or "").strip()
     resolution = str(payload.get("resolution") or "").strip().upper()
     if model not in HAPPYWAN_MODEL_IDS or resolution not in HAPPYWAN_RESOLUTIONS:
         raise ValueError("Invalid HappyWan model or resolution")
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-    ref = uuid.uuid5(uuid.NAMESPACE_URL, f"nabex:happywan:{origin}:{user_id}:{request_uuid}")
     return {
         "user_id": user_id,
-        "ref_id": str(ref),
+        "ref_id": _happywan_charge_ref(user_id, request_id, origin),
         "amount": amount,
         "fingerprint": fingerprint,
         "model": model,
@@ -93,7 +96,7 @@ def _rows(db, charge: Dict[str, Any], reason: str) -> List[Dict[str, Any]]:
     return [dict(row) for row in rows if isinstance(row, dict)]
 
 
-def _verified_charge(db, charge: Dict[str, Any]) -> bool:
+def _verified_charge(db, charge: Dict[str, Any], *, workspace_job_id: str = "") -> bool:
     rows = _rows(db, charge, HAPPYWAN_CHARGE_REASON)
     if not rows:
         return False
@@ -109,6 +112,8 @@ def _verified_charge(db, charge: Dict[str, Any]) -> bool:
         or meta.get("origin") != charge["origin"]
     ):
         raise HappyWanBillingConflict("HappyWan charge does not match the stable request")
+    if workspace_job_id and meta.get("happywan_job_id") != workspace_job_id:
+        raise HappyWanBillingConflict("HappyWan debit belongs to a different Workspace job")
     return True
 
 
@@ -181,9 +186,10 @@ def charge_happywan_once(charge: Dict[str, Any], *, meta: Optional[Dict[str, Any
     if db is None:
         raise HappyWanBillingUnconfirmed("Billing database unavailable")
     effective = _resolved_charge(charge)
+    workspace_job_id = str((meta or {}).get("happywan_job_id") or "") if effective["origin"] == "workspace_video" else ""
     if _verified_refund(db, effective):
         raise HappyWanBillingConflict("This HappyWan request has already been refunded")
-    if _verified_charge(db, effective):
+    if _verified_charge(db, effective, workspace_job_id=workspace_job_id):
         return charge["ref_id"]
 
     uid = effective["user_id"]
@@ -200,7 +206,7 @@ def charge_happywan_once(charge: Dict[str, Any], *, meta: Optional[Dict[str, Any
         }).execute()
     except Exception as exc:
         message = str(exc)
-        if _verified_charge(db, effective):
+        if _verified_charge(db, effective, workspace_job_id=workspace_job_id):
             if _verified_refund(db, effective):
                 raise HappyWanBillingConflict("This HappyWan request has already been refunded") from exc
             return charge["ref_id"]
@@ -212,7 +218,7 @@ def charge_happywan_once(charge: Dict[str, Any], *, meta: Optional[Dict[str, Any
         raise HappyWanBillingUnconfirmed("HappyWan debit outcome is unknown; do not generate or retry") from exc
 
     result = _rpc_payload(getattr(response, "data", response))
-    if not result.get("ok") or not _verified_charge(db, effective):
+    if not result.get("ok") or not _verified_charge(db, effective, workspace_job_id=workspace_job_id):
         raise HappyWanBillingUnconfirmed("HappyWan debit was not confirmed in the ledger")
     if _verified_refund(db, effective):
         raise HappyWanBillingConflict("This HappyWan request has already been refunded")
@@ -283,6 +289,36 @@ def get_happywan_charge_amount(user_id: int, *, ref_id: str) -> Optional[int]:
     if delta >= 0:
         raise HappyWanBillingUnconfirmed("HappyWan ledger row is not a debit")
     return abs(delta)
+
+
+def get_happywan_workspace_charge_meta(user_id: int, request_id: str) -> Optional[Dict[str, Any]]:
+    """Read the verified Workspace debit associated with a stable client request."""
+    if supabase is None:
+        raise HappyWanBillingUnconfirmed("Billing database unavailable")
+    charge = _resolved_charge({
+        "user_id": user_id,
+        "ref_id": _happywan_charge_ref(user_id, request_id, "workspace_video"),
+    })
+    rows = _rows(supabase, charge, HAPPYWAN_CHARGE_REASON)
+    if not rows:
+        return None
+    row = rows[0]
+    meta = row.get("meta")
+    delta = row.get("delta_tokens")
+    if type(delta) is not int or delta >= 0 or not isinstance(meta, dict) or meta.get("origin") != "workspace_video":
+        raise HappyWanBillingUnconfirmed("Unexpected HappyWan Workspace charge metadata")
+    return meta
+
+
+def get_happywan_workspace_charge_duration(user_id: int, request_id: str) -> Optional[int]:
+    """Recover the requested duration for a Workspace row saved before it was stored separately."""
+    meta = get_happywan_workspace_charge_meta(user_id, request_id)
+    if meta is None:
+        return None
+    duration = meta.get("duration")
+    if type(duration) is not int or (duration != -1 and not 2 <= duration <= 45):
+        raise HappyWanBillingUnconfirmed("HappyWan requested duration is unknown")
+    return duration
 
 
 def patch_happywan_charge_meta(ref_id: str, updates: Dict[str, Any]) -> bool:
