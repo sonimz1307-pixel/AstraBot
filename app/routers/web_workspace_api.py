@@ -112,7 +112,7 @@ from happywan_config import HAPPYWAN_QUEUE_NAME, happywan_queue_redis_url_allowe
 from happywan_queue_guard import happywan_queue_conflicts
 from happywan_billing import (
     HappyWanBillingUnconfirmed, HappyWanInsufficientBalance,
-    charge_happywan_once, prepare_happywan_charge, refund_happywan_once,
+    charge_happywan_once, get_happywan_workspace_charge_duration, prepare_happywan_charge, refund_happywan_once,
 )
 from happywan_kie import (
     HAPPYWAN_GENERATION_ENABLED,
@@ -2345,6 +2345,34 @@ def _workspace_video_idempotent_replay(
         "reference_image_url": None,
         "idempotent_replay": True,
     }
+
+
+async def _workspace_happywan_idempotent_replay(
+    user_id: int, request_id: str, row: Dict[str, Any], expected_settings: Dict[str, Any], expected_duration: int,
+) -> Dict[str, Any]:
+    conflict = any(row.get(field) != value for field, value in expected_settings.items())
+    if not conflict:
+        requested_duration = row.get("happywan_requested_duration_sec")
+        if requested_duration is None:
+            requested_duration = row.get("duration_sec")
+            if requested_duration == 45 and expected_duration in {-1, 45}:
+                # Older rows recorded the reserve, which was 45 for both automatic and fixed duration.
+                try:
+                    requested_duration = await asyncio.to_thread(get_happywan_workspace_charge_duration, user_id, request_id)
+                except (HappyWanBillingUnconfirmed, ValueError):
+                    requested_duration = None
+                if requested_duration is None:
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Не удалось подтвердить длительность предыдущей заявки HappyWan. Проверьте историю генераций.",
+                    )
+        conflict = requested_duration != expected_duration
+    if conflict:
+        raise HTTPException(
+            status_code=409,
+            detail="Этот ID уже использован для заявки HappyWan с другими параметрами. Проверьте историю генераций.",
+        )
+    return _workspace_video_idempotent_replay(user_id, row, provider_label="HappyWan")
 
 
 def _update_workspace_generation(generation_id: Optional[str], patch: Dict[str, Any]) -> None:
@@ -6814,6 +6842,7 @@ async def workspace_video_run(
         raise HTTPException(status_code=400, detail=f"Provider {provider} is not supported in /video/run yet")
     seedance_price_limit = _workspace_seedance_price_limit(provider, form.get("max_tokens"))
     happywan_price_limit = None
+    happywan_replay_settings: Dict[str, Any] = {}
     if provider == "happywan":
         blocker = _workspace_happywan_launch_blocker()
         if blocker:
@@ -6825,6 +6854,15 @@ async def workspace_video_run(
             happywan_tokens_for_seconds(resolution=resolution, duration=duration, input_video_seconds=0.0, tier="standard")
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from None
+        duration = normalize_happywan_duration(duration)
+        resolution = normalize_happywan_resolution(resolution or "720P")
+        aspect_ratio = normalize_happywan_aspect_ratio(aspect_ratio or "adaptive")
+        happywan_replay_settings = {
+            "prompt": prompt,
+            "resolution": resolution,
+            "aspect_ratio": aspect_ratio,
+            "enable_audio": enable_audio,
+        }
     if provider == "wan3":
         queue_conflicts = _wan3_queue_conflicts()
         if queue_conflicts:
@@ -6848,7 +6886,9 @@ async def workspace_video_run(
         requested_happywan_job_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:job:{uid}:{client_request_id}"))
         existing_generation = get_workspace_generation_row(uid, requested_generation_id)
         if existing_generation:
-            return _workspace_video_idempotent_replay(uid, existing_generation, provider_label="HappyWan")
+            return await _workspace_happywan_idempotent_replay(
+                uid, client_request_id, existing_generation, happywan_replay_settings, duration,
+            )
     if provider == "wan3" and client_request_id:
         requested_generation_id, requested_wan3_job_id, requested_charge_ref_id = _workspace_wan3_submission_ids(
             uid,
@@ -7616,6 +7656,8 @@ async def workspace_video_run(
         }
         if generation_id:
             generation_row["id"] = generation_id
+        if provider == "happywan":
+            generation_row["happywan_requested_duration_sec"] = duration
         try:
             generation_id = _insert_workspace_generation(generation_row)
             generation_inserted = True
@@ -7627,7 +7669,11 @@ async def workspace_video_run(
             if provider in {"wan3", "happywan", "seedance25"} and requested_generation_id:
                 existing_generation = get_workspace_generation_row(uid, requested_generation_id)
                 if existing_generation:
-                    provider_label = {"wan3": "Wan 3.0", "happywan": "HappyWan", "seedance25": "Seedance 2.5"}[provider]
+                    if provider == "happywan":
+                        return await _workspace_happywan_idempotent_replay(
+                            uid, client_request_id, existing_generation, happywan_replay_settings, duration,
+                        )
+                    provider_label = "Wan 3.0" if provider == "wan3" else "Seedance 2.5"
                     return _workspace_video_idempotent_replay(
                         uid, existing_generation, provider_label=provider_label
                     )

@@ -110,6 +110,40 @@ class WorkspaceArchiveRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class HappyWanWorkspaceReleaseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_legacy_45_second_replay_uses_original_ledger_duration(self):
+        request_id = str(uuid4())
+        generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:generation:42:{request_id}"))
+        settings = {
+            "provider": "happywan", "model": "happywan/video", "mode": "text_to_video",
+            "prompt": "Test scene", "resolution": "720P", "max_tokens": "90", "client_request_id": request_id,
+        }
+        row = dict(id=generation_id, status="queued", duration_sec=45, prompt=settings["prompt"],
+                   resolution="720P", aspect_ratio="adaptive", enable_audio=True)
+        user = {"telegram_user_id": 42}
+        with (
+            patch.object(workspace_api, "_workspace_happywan_launch_blocker", return_value=None),
+            patch.object(workspace_api, "get_workspace_generation_row", return_value=row),
+            patch.object(workspace_api, "get_balance", return_value=0),
+            patch.object(workspace_api, "get_happywan_workspace_charge_duration") as charge_duration,
+            patch.object(workspace_api, "charge_happywan_once") as charge,
+            patch.object(workspace_api, "enqueue_reliable_job", new_callable=AsyncMock) as enqueue,
+        ):
+            for original, changed in ((-1, 45), (45, -1)):
+                charge_duration.return_value = original
+                replay = await workspace_api.workspace_video_run(_Request(dict(settings, duration=original)), user)
+                self.assertEqual(replay["generation_id"], generation_id)
+                self.assertEqual(replay["cost_tokens"], 0)
+                with self.assertRaises(workspace_api.HTTPException) as raised:
+                    await workspace_api.workspace_video_run(_Request(dict(settings, duration=changed)), user)
+                self.assertEqual(raised.exception.status_code, 409)
+            charge_duration.assert_called_with(42, request_id)
+            charge_duration.return_value = None
+            with self.assertRaises(workspace_api.HTTPException) as raised:
+                await workspace_api.workspace_video_run(_Request(dict(settings, duration=45)), user)
+            self.assertEqual(raised.exception.status_code, 503)
+            charge.assert_not_called()
+            enqueue.assert_not_awaited()
+
     async def test_production_workspace_requires_its_own_opt_in_before_charging(self):
         request = _Request({
             "provider": "happywan", "model": "happywan/video", "mode": "text_to_video",
@@ -249,8 +283,15 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
     async def test_workspace_production_release_uses_real_redis_and_fake_kie(self):
         await self._verify_workspace_pipeline(production=True)
 
-    async def _verify_workspace_pipeline(self, *, production: bool):
+    async def test_workspace_retries_distinguish_automatic_and_fixed_45_second_duration(self):
+        for duration in (-1, 45):
+            with self.subTest(duration=duration):
+                await self._verify_workspace_pipeline(production=True, duration=duration)
+
+    async def _verify_workspace_pipeline(self, *, production: bool, duration: int = 5):
         user_id = 4242
+        reserved_seconds = 45 if duration == -1 else duration
+        tokens = 2 * reserved_seconds
         client_request_id = str(uuid4())
         generation_id = str(uuid5(
             NAMESPACE_URL,
@@ -265,7 +306,7 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.created_jobs.append((queue_name, job_id))
         charge = {
             "user_id": user_id,
-            "amount": 10,
+            "amount": tokens,
             "ref_id": charge_ref_id,
             "fingerprint": "a" * 64,
             "model": "happywan/video",
@@ -278,12 +319,12 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
             "model": "happywan/video",
             "mode": "text_to_video",
             "prompt": "CI-only mock provider pipeline",
-            "duration": "5",
+            "duration": str(duration),
             "resolution": "720P",
             "aspect_ratio": "16:9",
             "enable_audio": "true",
             "client_request_id": client_request_id,
-            "max_tokens": "10",
+            "max_tokens": str(tokens),
         })
 
         from contextlib import ExitStack
@@ -352,7 +393,9 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertTrue(result["ok"])
             self.assertEqual(result["generation_id"], generation_id)
-            self.assertEqual(result["cost_tokens"], 10)
+            self.assertEqual(result["cost_tokens"], tokens)
+            self.assertEqual(stored_generations[generation_id]["duration_sec"], reserved_seconds)
+            self.assertEqual(stored_generations[generation_id]["happywan_requested_duration_sec"], duration)
             self.assertTrue(await queue_redis.reliable_job_was_enqueued(
                 queue_name=queue_name, job_id=job_id
             ))
@@ -365,7 +408,39 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(replay.get("idempotent_replay"))
             self.assertEqual(replay["generation_id"], generation_id)
             self.assertEqual(replay["cost_tokens"], 0)
+
+            other_duration = {-1: "45", 45: "-1"}.get(duration, "2")
+            for field, value in (
+                ("prompt", "A different scene"), ("duration", other_duration), ("resolution", "1080P"),
+                ("aspect_ratio", "adaptive"), ("enable_audio", "false"),
+            ):
+                with self.subTest(field=field):
+                    with self.assertRaises(workspace_api.HTTPException) as raised:
+                        await workspace_api.workspace_video_run(
+                            _Request({**request.values, field: value}), {"telegram_user_id": user_id},
+                        )
+                    self.assertEqual(raised.exception.status_code, 409)
+
+            # Simulate another request inserting the row after our first lookup.
+            for retry_duration in (str(duration), other_duration):
+                with (
+                    patch.object(workspace_api, "get_workspace_generation_row",
+                                 side_effect=[None, stored_generations[generation_id]]),
+                    patch.object(workspace_api, "_insert_workspace_generation",
+                                 side_effect=RuntimeError("Duplicate generation ID")),
+                ):
+                    competing = _Request({**request.values, "duration": retry_duration})
+                    if retry_duration == str(duration):
+                        replay = await workspace_api.workspace_video_run(competing, {"telegram_user_id": user_id})
+                        self.assertEqual(replay["generation_id"], generation_id)
+                        self.assertEqual(replay["cost_tokens"], 0)
+                    else:
+                        with self.assertRaises(workspace_api.HTTPException) as raised:
+                            await workspace_api.workspace_video_run(competing, {"telegram_user_id": user_id})
+                        self.assertEqual(raised.exception.status_code, 409)
             charge_mock.assert_called_once()
+            self.assertEqual(len(stored_generations), 1)
+            self.assertEqual(await self.redis.xlen(queue_redis._reliable_stream_key(queue_name)), 1)
 
             state = await self._run_worker_until_terminal(queue_name, job_id)
             self.assertEqual(state.get("task_id"), _FakeKieAsyncClient.task_id)
@@ -385,7 +460,7 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(client.posts[0][1]["json"]["model"], "happywan/video")
         self.assertEqual(client.posts[0][1]["json"]["input"]["resolution"], "720P")
-        self.assertEqual(client.posts[0][1]["json"]["input"]["duration"], 5)
+        self.assertEqual(client.posts[0][1]["json"]["input"]["duration"], duration)
 
     async def test_workspace_worker_resumes_persisted_task_id_without_new_submission(self):
         existing_task_id = "happywan-already-created-task"

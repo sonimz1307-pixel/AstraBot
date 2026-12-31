@@ -118,6 +118,19 @@ class HappyWanBillingTests(unittest.TestCase):
         self.patcher_db.start(); self.patcher_user.start(); self.patcher_ref.start()
         self.addCleanup(self.patcher_db.stop); self.addCleanup(self.patcher_user.stop); self.addCleanup(self.patcher_ref.stop)
 
+    def test_workspace_charge_duration_reads_original_debit_without_creating_a_charge(self):
+        self.assertIsNone(billing.get_happywan_workspace_charge_duration(42, REQUEST))
+        for duration in (-1, 45):
+            with self.subTest(duration=duration):
+                request = str(uuid.uuid4())
+                charge = billing.prepare_happywan_charge(42, request, 20, dict(PAYLOAD, duration=duration),
+                                                         origin="workspace_video")
+                billing.charge_happywan_once(charge, meta={"duration": duration})
+                before = len(self.db.calls)
+                self.assertEqual(billing.get_happywan_workspace_charge_duration(42, request), duration)
+                self.assertIsNone(billing.get_happywan_workspace_charge_duration(43, request))
+                self.assertEqual(len(self.db.calls), before)
+
     def test_request_identity_and_origin_are_scoped(self):
         same = billing.prepare_happywan_charge(42, REQUEST, 20, dict(reversed(list(PAYLOAD.items()))), origin="workspace_video")
         self.assertEqual(self.charge, same)
