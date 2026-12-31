@@ -365,7 +365,38 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(replay.get("idempotent_replay"))
             self.assertEqual(replay["generation_id"], generation_id)
             self.assertEqual(replay["cost_tokens"], 0)
+
+            for field, value in (
+                ("prompt", "A different scene"), ("duration", "7"), ("resolution", "1080P"),
+                ("aspect_ratio", "adaptive"), ("enable_audio", "false"),
+            ):
+                with self.subTest(field=field):
+                    with self.assertRaises(workspace_api.HTTPException) as raised:
+                        await workspace_api.workspace_video_run(
+                            _Request({**request.values, field: value}), {"telegram_user_id": user_id},
+                        )
+                    self.assertEqual(raised.exception.status_code, 409)
+
+            # Simulate another request inserting the row after our first lookup.
+            for prompt in (request.values["prompt"], "A competing scene"):
+                with (
+                    patch.object(workspace_api, "get_workspace_generation_row",
+                                 side_effect=[None, stored_generations[generation_id]]),
+                    patch.object(workspace_api, "_insert_workspace_generation",
+                                 side_effect=RuntimeError("Duplicate generation ID")),
+                ):
+                    competing = _Request({**request.values, "prompt": prompt})
+                    if prompt == request.values["prompt"]:
+                        replay = await workspace_api.workspace_video_run(competing, {"telegram_user_id": user_id})
+                        self.assertEqual(replay["generation_id"], generation_id)
+                        self.assertEqual(replay["cost_tokens"], 0)
+                    else:
+                        with self.assertRaises(workspace_api.HTTPException) as raised:
+                            await workspace_api.workspace_video_run(competing, {"telegram_user_id": user_id})
+                        self.assertEqual(raised.exception.status_code, 409)
             charge_mock.assert_called_once()
+            self.assertEqual(len(stored_generations), 1)
+            self.assertEqual(await self.redis.xlen(queue_redis._reliable_stream_key(queue_name)), 1)
 
             state = await self._run_worker_until_terminal(queue_name, job_id)
             self.assertEqual(state.get("task_id"), _FakeKieAsyncClient.task_id)

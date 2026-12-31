@@ -2347,6 +2347,17 @@ def _workspace_video_idempotent_replay(
     }
 
 
+def _workspace_happywan_idempotent_replay(
+    user_id: int, row: Dict[str, Any], expected_settings: Dict[str, Any],
+) -> Dict[str, Any]:
+    if any(row.get(field) != value for field, value in expected_settings.items()):
+        raise HTTPException(
+            status_code=409,
+            detail="Этот ID уже использован для заявки HappyWan с другими параметрами. Проверьте историю генераций.",
+        )
+    return _workspace_video_idempotent_replay(user_id, row, provider_label="HappyWan")
+
+
 def _update_workspace_generation(generation_id: Optional[str], patch: Dict[str, Any]) -> None:
     if not generation_id or not patch or supabase is None:
         return
@@ -6814,6 +6825,7 @@ async def workspace_video_run(
         raise HTTPException(status_code=400, detail=f"Provider {provider} is not supported in /video/run yet")
     seedance_price_limit = _workspace_seedance_price_limit(provider, form.get("max_tokens"))
     happywan_price_limit = None
+    happywan_replay_settings: Dict[str, Any] = {}
     if provider == "happywan":
         blocker = _workspace_happywan_launch_blocker()
         if blocker:
@@ -6825,6 +6837,16 @@ async def workspace_video_run(
             happywan_tokens_for_seconds(resolution=resolution, duration=duration, input_video_seconds=0.0, tier="standard")
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from None
+        duration = normalize_happywan_duration(duration)
+        resolution = normalize_happywan_resolution(resolution or "720P")
+        aspect_ratio = normalize_happywan_aspect_ratio(aspect_ratio or "adaptive")
+        happywan_replay_settings = {
+            "prompt": prompt,
+            "duration_sec": 45 if duration == -1 else duration,
+            "resolution": resolution,
+            "aspect_ratio": aspect_ratio,
+            "enable_audio": enable_audio,
+        }
     if provider == "wan3":
         queue_conflicts = _wan3_queue_conflicts()
         if queue_conflicts:
@@ -6848,7 +6870,7 @@ async def workspace_video_run(
         requested_happywan_job_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:job:{uid}:{client_request_id}"))
         existing_generation = get_workspace_generation_row(uid, requested_generation_id)
         if existing_generation:
-            return _workspace_video_idempotent_replay(uid, existing_generation, provider_label="HappyWan")
+            return _workspace_happywan_idempotent_replay(uid, existing_generation, happywan_replay_settings)
     if provider == "wan3" and client_request_id:
         requested_generation_id, requested_wan3_job_id, requested_charge_ref_id = _workspace_wan3_submission_ids(
             uid,
@@ -7627,7 +7649,9 @@ async def workspace_video_run(
             if provider in {"wan3", "happywan", "seedance25"} and requested_generation_id:
                 existing_generation = get_workspace_generation_row(uid, requested_generation_id)
                 if existing_generation:
-                    provider_label = {"wan3": "Wan 3.0", "happywan": "HappyWan", "seedance25": "Seedance 2.5"}[provider]
+                    if provider == "happywan":
+                        return _workspace_happywan_idempotent_replay(uid, existing_generation, happywan_replay_settings)
+                    provider_label = "Wan 3.0" if provider == "wan3" else "Seedance 2.5"
                     return _workspace_video_idempotent_replay(
                         uid, existing_generation, provider_label=provider_label
                     )
