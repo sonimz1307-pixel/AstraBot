@@ -118,6 +118,14 @@ class HappyWanBillingTests(unittest.TestCase):
         self.patcher_db.start(); self.patcher_user.start(); self.patcher_ref.start()
         self.addCleanup(self.patcher_db.stop); self.addCleanup(self.patcher_user.stop); self.addCleanup(self.patcher_ref.stop)
 
+    def test_an_existing_workspace_debit_cannot_authorize_another_job(self):
+        self.assertEqual(billing.charge_happywan_once(self.charge, meta={"happywan_job_id": "original"}),
+                         self.charge["ref_id"])
+        with self.assertRaises(billing.HappyWanBillingConflict):
+            billing.charge_happywan_once(self.charge, meta={"happywan_job_id": "duplicate"})
+        self.assertEqual(len(self.db.calls), 1)
+        self.assertEqual(self.db.balance[42], 80)
+
     def test_workspace_charge_duration_reads_original_debit_without_creating_a_charge(self):
         self.assertIsNone(billing.get_happywan_workspace_charge_duration(42, REQUEST))
         for duration in (-1, 45):

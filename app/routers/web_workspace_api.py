@@ -111,7 +111,7 @@ import magi2_workspace
 from happywan_config import HAPPYWAN_QUEUE_NAME, happywan_queue_redis_url_allowed, happywan_staging_queue_redis_url_allowed
 from happywan_queue_guard import happywan_queue_conflicts
 from happywan_billing import (
-    HappyWanBillingUnconfirmed, HappyWanInsufficientBalance,
+    HappyWanBillingConflict, HappyWanBillingUnconfirmed, HappyWanInsufficientBalance,
     charge_happywan_once, get_happywan_workspace_charge_duration, prepare_happywan_charge, refund_happywan_once,
 )
 from happywan_kie import (
@@ -2360,7 +2360,9 @@ def _workspace_video_idempotent_replay(
 async def _workspace_happywan_idempotent_replay(
     user_id: int, request_id: str, row: Dict[str, Any], expected_settings: Dict[str, Any], expected_duration: int,
 ) -> Dict[str, Any]:
-    conflict = any(row.get(field) != value for field, value in expected_settings.items())
+    conflict = row.get("error_code") == "billing_conflict" or any(
+        row.get(field) != value for field, value in expected_settings.items()
+    )
     if not conflict:
         requested_duration = row.get("happywan_requested_duration_sec")
         if requested_duration is None:
@@ -6899,9 +6901,13 @@ async def workspace_video_run(
     if provider == "happywan":
         client_request_id = client_request_id or str(uuid4())
         happywan_billing_request_id = _workspace_happywan_billing_request_id(client_request_id)
-        requested_generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:generation:{uid}:{client_request_id}"))
-        requested_happywan_job_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:job:{uid}:{client_request_id}"))
+        request_identity = f"{uid}:{happywan_billing_request_id}"
+        requested_generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:generation:{request_identity}"))
+        requested_happywan_job_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:job:{request_identity}"))
         existing_generation = get_workspace_generation_row(uid, requested_generation_id)
+        if not existing_generation and client_request_id != happywan_billing_request_id:
+            legacy_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:generation:{uid}:{client_request_id}"))
+            existing_generation = get_workspace_generation_row(uid, legacy_id)
         if existing_generation:
             return await _workspace_happywan_idempotent_replay(
                 uid, happywan_billing_request_id, existing_generation, happywan_replay_settings, duration,
@@ -7905,6 +7911,12 @@ async def workspace_video_run(
                 if cost_tokens > 0 and charge_reason:
                     try:
                         await asyncio.to_thread(charge_happywan_once, happywan_charge, meta=charge_meta)
+                    except HappyWanBillingConflict as charge_exc:
+                        _mark_workspace_generation_failed(generation_id, str(charge_exc), error_code="billing_conflict")
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Этот ID уже связан с другой заявкой HappyWan. Проверьте историю генераций.",
+                        ) from charge_exc
                     except HappyWanInsufficientBalance as charge_exc:
                         _mark_workspace_generation_failed(generation_id, str(charge_exc), error_code="insufficient_balance")
                         raise HTTPException(
