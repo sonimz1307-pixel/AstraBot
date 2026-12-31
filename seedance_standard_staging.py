@@ -188,7 +188,7 @@ def create_app():
 <label><input id="personal" type="checkbox" required> Даю <a href="https://nabex.ru/consent-personal-data.html" target="_blank" rel="noopener">согласие на обработку персональных данных</a>.</label>
 <button disabled>Подтвердить согласия на staging</button></form><p role="status">Проверяем вход через Telegram…</p>
 <section id="tests" hidden><a href="/staging/image-studio/#workspace">Открыть Image Studio</a><h2>Video Studio · Seedance</h2>
-<label>Модель <select id="model"><option value="muse-video-2:5">Muse Video 2 · 720p · 5 сек. · 2 токена</option><option value="muse-video-2:10">Muse Video 2 · 720p · 10 сек. · 4 токена</option><option value="" selected>Выберите модель</option><option value="seedance-kie-480p">Seedance 2.0 Fast · 480p · 4 секунды</option><option value="seedance-kie-1080p">Seedance 2.0 Standard · 1080p · 4 s</option><option value="seedance25-480p">Seedance 2.5 · 480p · 4 s</option><option value="seedance25-720p">Seedance 2.5 · 720p · 4 s</option></select></label><button type="button" data-test="failure">Проверить возврат</button>
+<label>Модель <select id="model"><option value="muse-video-2:5">Muse Video 2 · 720p · 5 сек. · 2 токена</option><option value="muse-video-2:10">Muse Video 2 · 720p · 10 сек. · 4 токена</option><option value="" selected>Выберите модель</option><option value="kling-3.0-new">Kling 3.0 New · 5 секунд</option><option value="seedance-kie-480p">Seedance 2.0 Fast · 480p · 4 секунды</option><option value="seedance-kie-1080p">Seedance 2.0 Standard · 1080p · 4 s</option><option value="seedance25-480p">Seedance 2.5 · 480p · 4 s</option><option value="seedance25-720p">Seedance 2.5 · 720p · 4 s</option></select></label><button type="button" data-test="failure">Проверить возврат</button>
 <button type="button" data-test="video">Создать видео с роботом</button>
 <p><a href="/staging/happywan">HappyWan Standard · тестовое видео</a></p>
 <form id="magi25-price"><h2>MAGI 2.5 · 5 секунд</h2>
@@ -335,6 +335,8 @@ document.querySelector('#tests').addEventListener('click', async event => {
   try {
     const model = document.querySelector('#model').value;
     const is25 = model.startsWith('seedance25-');
+    const kling = model === 'kling-3.0-new';
+    if (kling && intent !== 'video') throw Error('Для Kling доступна проверка восстановления.');
     const hd = document.querySelector('#model').value === 'seedance-kie-1080p';
     const museDuration = model.startsWith('muse-video-2:') ? Number(model.split(':')[1]) : 0;
     const intentId = crypto.randomUUID();
@@ -344,9 +346,9 @@ document.querySelector('#tests').addEventListener('click', async event => {
       duration:String(museDuration),resolution:'720p',aspect_ratio:'9:16',
       max_tokens:String(museDuration === 5 ? 2 : 4),client_request_id:intentId,
     }) : new URLSearchParams({
-      provider:is25?'seedance25':'seedance_kie',model,mode:'text_to_video',
-      prompt:intent==='video'?'nabex fast website robot':'nabex fast simulated failure',
-      duration:'4',resolution:model.split('-').pop(),aspect_ratio:'16:9',max_tokens:is25?'30':hd?'30':'6',client_request_id:crypto.randomUUID()
+      provider:kling?'kling':is25?'seedance25':'seedance_kie',model,mode:'text_to_video',
+      prompt:kling?'nabex kling restart robot':intent==='video'?'nabex fast website robot':'nabex fast simulated failure',
+      duration:kling?'5':'4',resolution:kling?'std':model.split('-').pop(),aspect_ratio:'16:9',max_tokens:kling||is25||hd?'30':'6',client_request_id:crypto.randomUUID()
     });
     const response = await fetch('/api/workspace/video/run',{method:'POST',body:fields});
     const job = await response.json();
@@ -396,6 +398,16 @@ document.querySelector('#tests').addEventListener('click', async event => {
         if str(user.get("id")) != os.environ["KLING45_PILOT_TELEGRAM_ID"] or chat.get("type") != "private":
             return False
         text = str(message.get("text") or "").strip().casefold()
+        if text == "/kling_new_stage":
+            message.pop("text", None)
+            message["web_app_data"] = {"data": json.dumps({
+                "type": "kling3_kie_settings", "mode": "std", "duration": 5,
+                "gen_mode": "text_to_video", "aspect_ratio": "16:9",
+            })}
+            return str(chat.get("id")) == str(user.get("id"))
+        if text == "nabex kling restart robot" and str(chat.get("id")) == str(user.get("id")):
+            uid = int(user["id"])
+            return _ensure_state(uid, uid).get("mode") == "kling3_kie_wait_prompt"
         if str(chat.get("id")) == str(user.get("id")) and (
             text in {"/translate_video", "/start translate_video"}
             or ((message.get("video") or message.get("document")) and str((message.get("reply_to_message") or {}).get("text") or "").startswith("Перевести видео · "))
@@ -610,6 +622,14 @@ document.querySelector('#tests').addEventListener('click', async event => {
             await request.body()
             form = await request.form()
             prompt = str(form.get("prompt") or "").strip().casefold()
+            if (form.get("provider"), form.get("model")) == ("kling", "kling-3.0-new"):
+                fields = {"provider", "model", "mode", "prompt", "duration", "resolution",
+                          "aspect_ratio", "max_tokens", "client_request_id"}
+                if (set(form) <= fields and form.get("mode") == "text_to_video"
+                        and str(form.get("duration")) == "5" and form.get("resolution") == "std"
+                        and prompt == "nabex kling restart robot"):
+                    return await call_next(request)
+                return JSONResponse({"detail": "Kling staging fixture required"}, status_code=400)
             if form.get("provider") == "magi2" and form.get("model") == "muse-video-2":
                 if (request.headers.get("origin") != stage_origin
                         or form.get("duration") not in {"5", "10"}

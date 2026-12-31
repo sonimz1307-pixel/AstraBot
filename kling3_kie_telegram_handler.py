@@ -143,7 +143,7 @@ async def handle_kling3_kie_wait_prompt(
         )
         return True
 
-    ref_id = f"kling3_kie_{user_id}_{int(time.time() * 1000)}"
+    ref_id = str(uuid4())
     try:
         if start_image_bytes and not start_image_url:
             start_image_url = upload_kling3_kie_input_bytes(

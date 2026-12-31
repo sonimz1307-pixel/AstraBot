@@ -300,6 +300,7 @@ async def create_kling3_kie_task(
     multi_shots: Optional[List[Dict[str, Any]]] = None,
     kling_elements: Optional[List[Dict[str, Any]]] = None,
     request_id: Optional[str] = None,
+    callback_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     normalized_mode = normalize_kling3_kie_mode(mode)
     normalized_aspect = normalize_kling3_kie_aspect_ratio(aspect_ratio)
@@ -352,12 +353,15 @@ async def create_kling3_kie_task(
         input_obj["kling_elements"] = elements
 
     payload = {"model": KIE_KLING3_MODEL, "input": input_obj}
+    if callback_url:
+        payload["callBackUrl"] = callback_url
     headers = _headers()
     if request_id:
         headers["x-request-id"] = str(request_id)
 
     try:
         safe = json.loads(json.dumps(payload, ensure_ascii=False))
+        safe.pop("callBackUrl", None)
         if safe.get("input", {}).get("image_urls"):
             safe["input"]["image_urls"] = ["<url>" for _ in safe["input"]["image_urls"]]
         if safe.get("input", {}).get("kling_elements"):
