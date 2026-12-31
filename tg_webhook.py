@@ -1,16 +1,18 @@
+import logging
 import os
 import time
-import traceback
 from typing import Any, Dict
 from uuid import uuid4
 
 from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse
 
 from tg_update_queue import enqueue_tg_update_job, get_tg_update_queue_stats
 from telegram_update_metrics import format_webhook_enqueue_timing
 
 
 app = FastAPI(title="AstraBot Telegram Webhook")
+logger = logging.getLogger(__name__)
 
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 TG_UPDATE_QUEUE_NAME = (os.getenv("TG_UPDATE_QUEUE_NAME", "tg_update") or "tg_update").strip()
@@ -27,7 +29,14 @@ async def queue_health() -> Dict[str, Any]:
     try:
         return await get_tg_update_queue_stats(queue_name=TG_UPDATE_QUEUE_NAME)
     except Exception as exc:
-        return {"ok": False, "error": repr(exc), "queue_name": TG_UPDATE_QUEUE_NAME}
+        logger.error(
+            "Telegram queue health check failed error_type=%s",
+            type(exc).__name__,
+        )
+        return JSONResponse(
+            status_code=503,
+            content={"ok": False, "error": "queue_unavailable", "queue_name": TG_UPDATE_QUEUE_NAME},
+        )
 
 
 @app.post("/webhook/{secret}")
@@ -62,8 +71,11 @@ async def telegram_webhook(secret: str, request: Request):
     except Exception as exc:
         enqueue_ms = (time.perf_counter() - enqueue_started) * 1000.0
         print(format_webhook_enqueue_timing(update, enqueue_ms, "error"), flush=True)
-        print(f"[tg_webhook] Redis enqueue failed job_id={job_id}: {exc!r}", flush=True)
-        traceback.print_exc()
+        logger.error(
+            "Telegram webhook enqueue failed job_id=%s error_type=%s",
+            job_id,
+            type(exc).__name__,
+        )
         # Telegram will retry when webhook returns a 5xx response.
         return Response(status_code=503)
 
