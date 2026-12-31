@@ -433,7 +433,7 @@ def unlike(trend_id: str, request: Request, user: dict = Depends(get_current_wor
 
 @router.post("/api/trends/{trend_id}/view", dependencies=[Depends(mutation_guard)])
 def view(trend_id: str, payload: dict, request: Request, response: Response, user: dict | None = Depends(get_optional_workspace_user)):
-    svc.config(required=True)
+    svc.public_read("view_config", lambda: svc.config(required=True))
     ua = request.headers.get("user-agent", "").lower()
     if any(word in ua for word in ("bot", "crawler", "spider", "preview", "headless")):
         return {"recorded": False}
@@ -444,7 +444,10 @@ def view(trend_id: str, payload: dict, request: Request, response: Response, use
     owner = svc.uid(user) if user else None
     session_hash, ip_hash = svc.event_fingerprint(owner, session, request.client.host if request.client else "")
     source, meta = svc.traffic_source(payload_object(payload), str(payload.get("referrer") or "")[:1000])
-    return svc.rpc("view", trend_id=svc.entity_id(trend_id), user_id=owner, session_hash=session_hash, ip_hash=ip_hash, source=source, metadata=meta)
+    return svc.record_view(
+        trend_id=svc.entity_id(trend_id), user_id=owner, session_hash=session_hash,
+        ip_hash=ip_hash, source=source, metadata=meta,
+    )
 
 
 @router.post("/api/trends/{trend_id}/reports", dependencies=[Depends(mutation_guard)])

@@ -138,6 +138,9 @@ def check_wan3_pilot(single=False):
     # The published pair is available to any signed-in buyer. Use unpublished
     # fixture identifiers when testing closed-pilot cohort rules.
     cards = PRIVATE_WAN3_CARDS
+    assert cards.keys().isdisjoint(routes._WAN3_SIGNED_IN_VERSIONS), (
+        "Closed-pilot fixtures must not use released Wan 3.0 card IDs"
+    )
     participants = (A,) if single else (A, B)
     config = {"workspace_account_ids": list(map(str, participants)), "cards": cards}
     if single:
@@ -797,7 +800,56 @@ def check_creator_token_summary():
     print("Workshop author token summary: owner only, optional, list preserved after a read failure")
 
 
+def check_view_retry():
+    path = f"/api/trends/{TREND}/view"
+    headers = {"Origin": "https://testserver", "User-Agent": "Mozilla/5.0"}
+
+    for response_lost_after_commit in (False, True):
+        recorded_sessions = set()
+        executions = []
+        db = Mock()
+
+        def execute_view(name, params):
+            assert name == "nabex_trend_view"
+
+            def execute():
+                key = (params["p_trend_id"], params["p_session_hash"])
+                executions.append(key)
+                first_attempt = len(executions) == 1
+                if first_attempt and not response_lost_after_commit:
+                    raise ReadError("test connection dropped before write")
+                recorded = key not in recorded_sessions
+                recorded_sessions.add(key)
+                if first_attempt:
+                    raise ReadError("test response lost after commit")
+                return Mock(data={"recorded": recorded})
+
+            return Mock(execute=execute)
+
+        db.rpc.side_effect = execute_view
+        fresh = routes.svc.fresh_workshop_connection
+        settings_reads = [ReadError("test settings read"), {"config": flags}, {"config": flags}]
+        with (
+            patch.object(routes.svc, "one", side_effect=settings_reads),
+            patch.object(routes.svc, "db", return_value=db),
+            patch.object(routes.svc, "fresh_workshop_connection", wraps=fresh) as reconnect,
+            patch.object(routes.svc, "sleep"),
+            TestClient(app, base_url="https://testserver") as client,
+        ):
+            response = client.post(path, json={}, headers=headers)
+            assert response.status_code == 200, response.text
+            assert response.json() == {"recorded": not response_lost_after_commit}
+            assert client.cookies.get("nabex_trend_session")
+            repeated = client.post(path, json={}, headers=headers)
+            assert repeated.status_code == 200 and repeated.json() == {"recorded": False}
+            assert len(executions) == 3 and executions[0] == executions[1] == executions[2]
+            assert len(recorded_sessions) == 1
+            assert reconnect.call_count == 2
+    print("Workshop view: settings retry, lost RPC response before and after commit, one guest view")
+
+
 if __name__ == "__main__":
+    check_view_retry()
     check_fresh_read_sessions()
     check_public_mp4_sign_retry()
     check_creator_token_summary()

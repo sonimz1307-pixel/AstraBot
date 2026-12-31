@@ -141,13 +141,19 @@ def _transport_failure(error: BaseException | None) -> TransportError | None:
 
 def public_read(operation: str, read: Callable[[], _ReadResult]) -> _ReadResult:
     """Retry transient public reads with a longer budget for concurrent thumbnails."""
+    return _retry_workshop_transport(operation, read, "public read")
+
+
+def _retry_workshop_transport(
+    operation: str, request: Callable[[], _ReadResult], diagnostic: str,
+) -> _ReadResult:
     staggered = operation in {"catalog", "detail", "thumbnail"}
     max_attempts = 4 if operation == "thumbnail" else 3
     for attempt in range(1, max_attempts + 1):
         try:
             connection = fresh_workshop_connection(supabase) if attempt > 1 else nullcontext()
             with connection:
-                return read()
+                return request()
         except Exception as exc:
             if isinstance(exc, TrendError) and exc.status < 500:
                 raise
@@ -160,8 +166,9 @@ def public_read(operation: str, read: Callable[[], _ReadResult]) -> _ReadResult:
             code = str(getattr(cause, "code", "") or "")
             code = code if re.fullmatch(r"PGRST[0-9]{3}|[A-Z0-9]{5}", code) else "-"
             LOG.warning(
-                "Workshop public read failed operation=%s error_type=%s error_code=%s attempt=%d retry=%s transport=%s",
-                operation, type(cause).__name__, code, attempt, retry, "shared" if attempt == 1 else "fresh",
+                "Workshop %s failed operation=%s error_type=%s error_code=%s attempt=%d retry=%s transport=%s",
+                diagnostic, operation, type(cause).__name__, code, attempt, retry,
+                "shared" if attempt == 1 else "fresh",
             )
             if not retry:
                 raise
@@ -169,7 +176,22 @@ def public_read(operation: str, read: Callable[[], _ReadResult]) -> _ReadResult:
                 sleep(0.25 * attempt + uniform(0, 0.2))
             else:
                 sleep(0.15 * attempt)
-    raise AssertionError("Public read retry exhausted")
+    raise AssertionError("Workshop retry exhausted")
+
+
+def record_view(
+    *, trend_id: str, user_id: int | None, session_hash: str, ip_hash: str,
+    source: str, metadata: dict,
+) -> dict:
+    # The RPC locks and deduplicates the trend/session pair. Reuse the same
+    # fingerprints if the response is lost after PostgreSQL commits the view.
+    return _retry_workshop_transport(
+        "view", lambda: rpc(
+            "view", trend_id=trend_id, user_id=user_id, session_hash=session_hash,
+            ip_hash=ip_hash, source=source, metadata=metadata,
+        ),
+        "view write",
+    )
 
 
 def public_config() -> dict:
