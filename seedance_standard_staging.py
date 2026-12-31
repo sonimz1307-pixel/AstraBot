@@ -199,14 +199,19 @@ def create_app():
 <button>Отправить кадр в тестовую очередь</button><output></output></form>
 <label>ID готовой заявки Kling <input id="kling-result" type="text" maxlength="36"></label>
 <button type="button" id="open-kling-result">Открыть готовый Kling</button>
+<a id="download-kling-result" hidden>Скачать MP4</a>
 <p id="generation" aria-live="polite"></p><video controls playsinline hidden style="width:100%"></video></section></main>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script>
 const statusBox = document.querySelector('[role=status]');
 const submit = document.querySelector('button');
 async function playKlingFixture(generationId) {
-  const response = await fetch('/api/workspace/history/'+encodeURIComponent(generationId)+'/download');
+  const url = '/api/workspace/history/'+encodeURIComponent(generationId)+'/download';
+  const response = await fetch(url);
   if (!response.ok) throw Error('MP4 недоступен ('+response.status+').');
+  const download = document.querySelector('#download-kling-result');
+  download.href = url;
+  download.hidden = false;
   const blob = await response.blob();
   const player = document.querySelector('#tests video');
   if (player.src.startsWith('blob:')) URL.revokeObjectURL(player.src);
