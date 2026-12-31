@@ -507,7 +507,7 @@ async def wait_seedance25_task(task_id: str) -> str:
                 result = data.get("resultJson") or data.get("result") or data.get("output")
                 video_url = _extract_video_url(result)
                 if video_url:
-                    return video_url
+                    return await _moderated_result(video_url)
                 # A success state without a downloadable URL is already a paid
                 # provider success, so it must never be auto-refunded. Give KIE
                 # time to finish publishing resultJson and then resume later.
@@ -528,8 +528,24 @@ async def wait_seedance25_task(task_id: str) -> str:
             await asyncio.sleep(max(1.0, SEEDANCE25_POLL_SECONDS))
 
 
+async def _moderated_result(url: str) -> str:
+    from video_moderation import VideoModerationDenied, review_result
+
+    try:
+        return await review_result(url)
+    except VideoModerationDenied as exc:
+        raise Seedance25TaskFailedError(str(exc)) from exc
+
+
 async def _run_task(*, input_payload: Dict[str, Any], on_task_id: Optional[Callable[[str], Any]] = None, resume_task_id: str = "") -> str:
     task_id = str(resume_task_id or "").strip()
+    if not task_id:
+        from video_moderation import VideoModerationDenied, review_request
+
+        try:
+            await review_request(input_payload)
+        except VideoModerationDenied as exc:
+            raise Seedance25TaskFailedError(str(exc)) from exc
     if not task_id:
         body: Dict[str, Any] = {"model": SEEDANCE25_MODEL_ID, "input": input_payload}
         if SEEDANCE25_CALLBACK_URL:

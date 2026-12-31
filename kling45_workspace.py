@@ -154,6 +154,8 @@ async def submit(fields, uid, ports: Ports):
 
 
 async def process(job, *, on_task_id, refund, update, finalize, runner=None):
+    import video_moderation as moderation
+
     if job.get('kind') != 'workspace_kling45_video_run' or not job.get('generation_id'):
         raise ValueError('Invalid Kling 4.5 Workspace job')
     uid, tokens = int(job['user_id']), int(job['charge_tokens'])
@@ -161,14 +163,19 @@ async def process(job, *, on_task_id, refund, update, finalize, runner=None):
         raise ValueError('Kling 4.5 requires a verified source debit')
     run = run_kling45_task_and_wait if runner is None else runner
     try:
+        if not job.get('resume_task_id'):
+            await moderation.review_input(
+                job['prompt'], image_urls=(job.get('start_frame_url'), job.get('end_frame_url')),
+            )
         task, raw, url = await run(prompt=job['prompt'], duration=job['duration'],
                                   resolution=job['resolution'], aspect_ratio=job['aspect_ratio'],
                                   start_frame_url=job.get('start_frame_url') or None,
                                   end_frame_url=job.get('end_frame_url') or None,
                                   resume_task_id=job.get('resume_task_id') or '', on_task_id=on_task_id)
+        await moderation.review_delivery(url)
     except Kling45TaskPendingError:
         raise
-    except (Kling45TaskFailedError, Kling45KieError):
+    except (Kling45TaskFailedError, Kling45KieError, moderation.VideoModerationDenied):
         if not await call(refund, uid, tokens, ref_id=job['charge_ref_id'],
                           meta={'origin': 'workspace', 'job_id': job['job_id'], 'stage': 'provider_failed'}):
             raise RuntimeError('Kling 4.5 refund was not confirmed')
