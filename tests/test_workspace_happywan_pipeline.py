@@ -110,6 +110,34 @@ class WorkspaceArchiveRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class HappyWanWorkspaceReleaseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_invalid_workspace_request_id_is_rejected_before_storage_or_billing(self):
+        request = _Request({
+            "provider": "happywan", "model": "happywan/video", "mode": "text_to_video",
+            "prompt": "Invalid request ID fixture", "max_tokens": "10", "client_request_id": "invalid-request-id",
+        })
+        with (
+            patch.object(workspace_api, "_workspace_happywan_launch_blocker", return_value=None),
+            patch.object(workspace_api, "get_workspace_generation_row") as get_generation,
+            patch.object(workspace_api, "ensure_user_row") as ensure_user,
+            patch.object(workspace_api, "charge_happywan_once") as charge,
+            patch.object(workspace_api, "enqueue_reliable_job", new_callable=AsyncMock) as enqueue,
+        ):
+            with self.assertRaises(workspace_api.HTTPException) as raised:
+                await workspace_api.workspace_video_run(request, {"telegram_user_id": 42})
+        self.assertEqual(raised.exception.status_code, 400)
+        get_generation.assert_not_called()
+        ensure_user.assert_not_called()
+        charge.assert_not_called()
+        enqueue.assert_not_awaited()
+
+    def test_workspace_browser_fallback_id_has_a_stable_billing_uuid(self):
+        legacy = "workspace-video-1767150000000-abc123"
+        other = "workspace-video-1767150000000-abc124"
+        expected = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:client-request:{legacy}"))
+        self.assertEqual(workspace_api._workspace_happywan_billing_request_id(legacy), expected)
+        self.assertEqual(workspace_api._workspace_happywan_billing_request_id(expected), expected)
+        self.assertNotEqual(workspace_api._workspace_happywan_billing_request_id(other), expected)
+
     async def test_legacy_45_second_replay_uses_original_ledger_duration(self):
         request_id = str(uuid4())
         generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:generation:42:{request_id}"))

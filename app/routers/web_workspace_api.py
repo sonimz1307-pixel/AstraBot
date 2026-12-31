@@ -20,7 +20,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlparse
-from uuid import NAMESPACE_URL, uuid4, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import httpx
 
@@ -2304,6 +2304,16 @@ def _normalize_workspace_video_client_request_id(value: Any) -> str:
     return request_id
 
 
+def _workspace_happywan_billing_request_id(request_id: str) -> str:
+    try:
+        return str(UUID(request_id))
+    except ValueError:
+        # Older Workspace browsers without crypto.randomUUID use this stable client ID.
+        if re.fullmatch(r"workspace-video-[0-9]+-[0-9a-f]*", request_id):
+            return str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:client-request:{request_id}"))
+        raise HTTPException(status_code=400, detail="Invalid HappyWan client_request_id") from None
+
+
 def _workspace_wan3_submission_ids(user_id: int, client_request_id: str) -> tuple[str, str, str]:
     """Build deterministic generation, queue and charge IDs for one Wan 3.0 request."""
     identity = f"{int(user_id)}:{str(client_request_id or '').strip()}"
@@ -3726,10 +3736,15 @@ async def _run_workspace_video_job(
         # The result was generated, so refunding it would be incorrect. Reliable
         # queues may retry; the DB scanner also recovers its persisted URL.
         raise
-    except HappyWanTaskPendingError as e:
+    except HappyWanTaskPendingError:
         if provider == "happywan":
             try:
-                patch = {"status": "processing", "error_code": "provider_pending", "error_message": str(e)[:1000]}
+                message = (
+                    "HappyWan проверяет статус видео. Не запускайте заявку повторно."
+                    if seedance25_task_id else
+                    "Приём задачи HappyWan не подтверждён. Заявка требует проверки. Не запускайте её повторно."
+                )
+                patch = {"status": "processing", "error_code": "provider_pending", "error_message": message}
                 if seedance25_task_id:
                     patch["task_id"] = seedance25_task_id
                 if provider_video_url:
@@ -6880,14 +6895,16 @@ async def workspace_video_run(
     requested_happywan_job_id = ""
     requested_seedance25_job_id = ""
     requested_charge_ref_id = ""
+    happywan_billing_request_id = ""
     if provider == "happywan":
         client_request_id = client_request_id or str(uuid4())
+        happywan_billing_request_id = _workspace_happywan_billing_request_id(client_request_id)
         requested_generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:generation:{uid}:{client_request_id}"))
         requested_happywan_job_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:job:{uid}:{client_request_id}"))
         existing_generation = get_workspace_generation_row(uid, requested_generation_id)
         if existing_generation:
             return await _workspace_happywan_idempotent_replay(
-                uid, client_request_id, existing_generation, happywan_replay_settings, duration,
+                uid, happywan_billing_request_id, existing_generation, happywan_replay_settings, duration,
             )
     if provider == "wan3" and client_request_id:
         requested_generation_id, requested_wan3_job_id, requested_charge_ref_id = _workspace_wan3_submission_ids(
@@ -7543,7 +7560,7 @@ async def workspace_video_run(
             "reference_audio_durations_sec": list(reference_audio_durations_sec),
         }
         happywan_charge = prepare_happywan_charge(
-            uid, client_request_id or str(uuid4()), int(cost_tokens), billing_payload,
+            uid, happywan_billing_request_id, int(cost_tokens), billing_payload,
             origin="workspace_video",
         )
         charge_ref_id = str(happywan_charge["ref_id"])
@@ -7671,7 +7688,7 @@ async def workspace_video_run(
                 if existing_generation:
                     if provider == "happywan":
                         return await _workspace_happywan_idempotent_replay(
-                            uid, client_request_id, existing_generation, happywan_replay_settings, duration,
+                            uid, happywan_billing_request_id, existing_generation, happywan_replay_settings, duration,
                         )
                     provider_label = "Wan 3.0" if provider == "wan3" else "Seedance 2.5"
                     return _workspace_video_idempotent_replay(
