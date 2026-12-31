@@ -573,6 +573,10 @@ from app.services.video_editor_service import (
 )
 
 router = APIRouter(prefix="/api/workspace", tags=["workspace"])
+_HAPPYWAN_WORKSPACE_STANDARD_BACKEND = (
+    "toapis" if os.getenv("HAPPYWAN_WORKSPACE_STANDARD_BACKEND", "toapis").strip().lower() == "toapis" else "kie"
+)
+print(f"[happywan] workspace Standard text-to-video backend={_HAPPYWAN_WORKSPACE_STANDARD_BACKEND}", flush=True)
 PROMPT_BUILDER_MODEL = (os.getenv("PROMPT_BUILDER_MODEL", "gpt-5.4") or "gpt-5.4").strip()
 _tts_client: ElevenTTS | None = None
 
@@ -8047,6 +8051,9 @@ async def workspace_video_run(
         elif provider == "wan3":
             target_queue = WAN3_QUEUE_NAME
         elif provider == "happywan":
+            if mode == "text_to_video":
+                job["happywan_backend"] = _HAPPYWAN_WORKSPACE_STANDARD_BACKEND
+                charge_meta["happywan_backend"] = _HAPPYWAN_WORKSPACE_STANDARD_BACKEND
             target_queue = HAPPYWAN_QUEUE_NAME
         else:
             target_queue = WORKSPACE_MEDIA_QUEUE_NAME
