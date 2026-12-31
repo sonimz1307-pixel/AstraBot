@@ -91,12 +91,20 @@ async def fit_duration(source: Path, output: Path, duration: int, *, resolution:
     if needs_scale:
         width, height = size
         video_filter += f",scale={width}:{height}:flags=lanczos,setsar=1"
-    command = [
-        "ffmpeg", "-nostdin", "-v", "error", "-filter_threads", "2", "-i", str(source),
-        "-map", "0:v:0", "-vf", video_filter, "-c:v", "libx264",
+    # Keep the frame queues bounded when scaling to 4K.
+    bounded_4k = resolution == "4K" and needs_scale
+    threads = "1" if bounded_4k else "2"
+    command = ["ffmpeg", "-nostdin", "-v", "error", "-filter_threads", threads]
+    if bounded_4k:
+        command += ["-threads", "1"]
+    command += [
+        "-i", str(source), "-map", "0:v:0", "-vf", video_filter, "-c:v", "libx264",
         "-preset", "veryfast" if needs_scale else "fast",
-        "-crf", "18", "-threads:v", "2", "-pix_fmt", "yuv420p",
+        "-crf", "18", "-threads:v", threads,
     ]
+    if bounded_4k:
+        command += ["-tune", "zerolatency", "-x264-params", "ref=1"]
+    command += ["-pix_fmt", "yuv420p"]
     if has_audio:
         command += [
             "-map", "0:a:0", "-af", f"asetpts=PTS-STARTPTS,apad,atrim=duration={duration}",

@@ -2116,9 +2116,12 @@ async def _deliver_magi2_telegram(job: Dict[str, Any]) -> None:
         return
     row = workspace.get_workspace_generation_row(chat_id, generation_id)
     if row and row["status"] == "completed" and row.get("storage_path"):
-        url = workspace._build_workspace_video_access_urls(
+        access = workspace._build_workspace_video_access_urls(
             storage_path=row["storage_path"], fallback_url=None, expires_in=86400,
-        )["video_url"]
+        )
+        url = access["signed_url"]
+        if not url:
+            raise RuntimeError("MAGI-2 archive does not have a signed download URL yet")
         size = int(row.get("file_size_bytes") or 0)
         if 0 < size < 50_000_000:
             path, downloaded_bytes, _ = await workspace._download_video_to_tempfile(url)
