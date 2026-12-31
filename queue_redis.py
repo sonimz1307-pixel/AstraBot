@@ -364,6 +364,11 @@ async def enqueue_job(job: Dict[str, Any], queue_name: Optional[str] = None) -> 
         job_id = f"job_{int(time.time() * 1000)}"
         job["job_id"] = job_id
 
+    if job.get("kind") in {"workspace_kling3_kie_run", "tg_kling3_kie_run"} and os.getenv("NABEX_STAGE_TOAPIS_STANDARD") == "1":
+        from kling3_new_queue_stage import enqueue
+
+        return await enqueue(await get_redis(), job)
+
     payload = json.dumps(job, ensure_ascii=False)
     key = _queue_key(queue_name)
     last_exc: Optional[BaseException] = None

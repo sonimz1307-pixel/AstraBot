@@ -12,17 +12,21 @@ from kling3_kie_flow import (
 
 
 class Kling3Recovery:
-    def __init__(self, redis, prefix, callback_base):
+    def __init__(self, redis, prefix, callback_base, *, create=None, read_status=None):
         self.redis = redis
         self.prefix = prefix
         self.callback_base = callback_base.rstrip("/")
+        self.create = create or create_kling3_kie_task
+        self.read_status = read_status or get_kling3_kie_task
 
     def key(self, job_id):
         return f"{self.prefix}:{job_id}"
 
-    async def register(self, job_id, inputs):
+    async def register(self, job_id, inputs, *, metadata=None):
         # HSETNX stores the complete submission before a worker can send it.
         job = {"inputs": inputs, "callback_token": token_urlsafe(32)}
+        if metadata is not None:
+            job["metadata"] = metadata
         return await self.redis.hsetnx(self.key(job_id), "job", json.dumps(job))
 
     async def submit(self, job_id):
@@ -36,7 +40,7 @@ class Kling3Recovery:
             return await self.redis.hget(key, "task_id")
         callback_url = f"{self.callback_base}/{job_id}/{job['callback_token']}"
         try:
-            created = await create_kling3_kie_task(
+            created = await self.create(
                 **job["inputs"], request_id=job_id, callback_url=callback_url
             )
         except Kling3KieError:
@@ -77,7 +81,7 @@ class Kling3Recovery:
         if not task_id:
             # No provider response yet. Never resubmit or refund this state.
             return None
-        raw = await get_kling3_kie_task(task_id)
+        raw = await self.read_status(task_id)
         if extract_kling3_kie_task_id(raw) != task_id:
             return None
         task = normalize_kling3_kie_task(raw)
