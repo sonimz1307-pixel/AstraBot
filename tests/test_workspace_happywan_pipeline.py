@@ -68,6 +68,24 @@ class _FakeKieAsyncClient:
         })
 
 
+class _FakeToAPIsAsyncClient(_FakeKieAsyncClient):
+    instances = []
+    task_id = "tsk_vid_telegramfixture"
+    result_url = "https://files2.toapis.xyz/telegram-fixture.mp4"
+
+    async def post(self, url, **kwargs):
+        self.posts.append((url, kwargs))
+        return _FakeResponse({"id": self.task_id})
+
+    async def get(self, url, **kwargs):
+        self.gets.append((url, kwargs))
+        return _FakeResponse({
+            "id": self.task_id,
+            "status": "completed",
+            "result": {"data": [{"url": self.result_url}]},
+        })
+
+
 class _Form(dict):
     def getlist(self, key):
         return []
@@ -334,6 +352,12 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(run_provider.await_args.kwargs["initial_submission"])
 
     async def test_telegram_reliable_worker_to_fake_kie_and_video_delivery(self):
+        await self._check_telegram_provider_delivery(_FakeKieAsyncClient)
+
+    async def test_telegram_reliable_worker_to_fake_toapis_and_video_delivery(self):
+        await self._check_telegram_provider_delivery(_FakeToAPIsAsyncClient, backend="toapis")
+
+    async def _check_telegram_provider_delivery(self, client_class, backend=None):
         user_id = 5252
         chat_id = 5252
         job_id = "tg-happywan-" + uuid4().hex
@@ -366,6 +390,8 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
             "initial_submission": True,
             "tier": "standard",
         }
+        if backend:
+            job["happywan_backend"] = backend
         await queue_redis.enqueue_reliable_job(
             job, queue_name=queue_name, dedupe_ttl_sec=0
         )
@@ -376,22 +402,32 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
                 workspace_worker_jobs, "_tg_send_video_url", new=AsyncMock(return_value=None)
             ))
             self._worker_patches(stack, queue_name)
+            stack.enter_context(patch.object(httpx, "AsyncClient", client_class))
+            stack.enter_context(patch.dict(os.environ, {"TOAPIS_HAPPYWAN_KEY": "fixture"}))
             state = await self._run_worker_until_terminal(queue_name, job_id)
             send_video.assert_awaited_once_with(
-                chat_id, _FakeKieAsyncClient.result_url, caption="✅ HappyWan готов"
+                chat_id, client_class.result_url, caption="✅ HappyWan готов"
             )
-            self.assertEqual(state.get("task_id"), _FakeKieAsyncClient.task_id)
+            self.assertEqual(state.get("task_id"), client_class.task_id)
             self.assertEqual(
                 await RedisHappyWanJournal(self.redis).get_task_id(job_id),
-                _FakeKieAsyncClient.task_id,
+                client_class.task_id,
             )
 
-        client = _FakeKieAsyncClient.instances[-1]
+        client = client_class.instances[-1]
         self.assertEqual(len(client.posts), 1)
         self.assertEqual(len(client.gets), 1)
-        self.assertEqual(client.posts[0][1]["json"]["model"], "happywan/video")
-        self.assertEqual(client.posts[0][1]["json"]["input"]["resolution"], "720P")
-        self.assertEqual(client.posts[0][1]["json"]["input"]["duration"], 5)
+        url, request = client.posts[0]
+        payload = request["json"]
+        if backend == "toapis":
+            self.assertEqual(url, "https://api.toapis.com/v1/videos/generations")
+            self.assertEqual(payload["model"], "happywan")
+            self.assertEqual(payload["resolution"], "720p")
+            self.assertEqual(payload["duration"], 5)
+        else:
+            self.assertEqual(payload["model"], "happywan/video")
+            self.assertEqual(payload["input"]["resolution"], "720P")
+            self.assertEqual(payload["input"]["duration"], 5)
 
     async def test_workspace_edit_with_image_and_audio_references_reach_fake_kie(self):
         user_id = 6464

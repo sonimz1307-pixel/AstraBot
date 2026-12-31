@@ -688,6 +688,7 @@ async def process_tg_happywan_video_job(
                 prompt, images=(first_frame, last_frame), image_urls=image_urls, video_urls=video_urls,
             )
         video_url = await run_happywan_video(
+            backend=job.get("happywan_backend", "kie"),
             user_id=user_id,
             job_id=job_id,
             charge_ref_id=charge_ref_id,
