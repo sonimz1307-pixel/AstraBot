@@ -110,6 +110,16 @@ class WorkspaceArchiveRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class HappyWanWorkspaceReleaseTests(unittest.IsolatedAsyncioTestCase):
+    def test_pending_happywan_history_localizes_older_worker_status(self):
+        row = dict(provider="happywan", status="processing", error_code="provider_pending",
+                   error_message="createTask outcome unknown")
+        pending = workspace_api._serialize_workspace_generation(row, include_access_urls=False)
+        self.assertIn("Заявка требует проверки", pending["error_message"])
+        accepted = workspace_api._serialize_workspace_generation(dict(row, task_id="known"), include_access_urls=False)
+        self.assertIn("проверяет статус видео", accepted["error_message"])
+        other_provider = workspace_api._serialize_workspace_generation(dict(row, provider="kling"), include_access_urls=False)
+        self.assertEqual(other_provider["error_message"], row["error_message"])
+
     async def test_invalid_workspace_request_id_is_rejected_before_storage_or_billing(self):
         request = _Request({
             "provider": "happywan", "model": "happywan/video", "mode": "text_to_video",

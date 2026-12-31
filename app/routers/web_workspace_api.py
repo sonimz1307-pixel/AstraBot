@@ -1913,6 +1913,13 @@ def _serialize_workspace_generation(
         if include_access_urls
         else {"video_url": None, "download_url": None, "signed_url": None}
     )
+    error_message = row.get("error_message")
+    if row.get("provider") == "happywan" and row.get("status") == "processing" and row.get("error_code") == "provider_pending":
+        error_message = (
+            "HappyWan проверяет статус видео. Не запускайте заявку повторно."
+            if row.get("task_id") else
+            "Приём задачи HappyWan не подтверждён. Заявка требует проверки. Не запускайте её повторно."
+        )
     payload = {
         "id": row.get("id"),
         "user_id": row.get("user_id"),
@@ -1932,7 +1939,7 @@ def _serialize_workspace_generation(
         "file_size_bytes": row.get("file_size_bytes"),
         "mime_type": row.get("mime_type"),
         "error_code": row.get("error_code"),
-        "error_message": row.get("error_message"),
+        "error_message": error_message,
         "origin": row.get("origin"),
         "is_favorite": row.get("is_favorite"),
         "created_at": row.get("created_at"),
@@ -3738,15 +3745,10 @@ async def _run_workspace_video_job(
         # The result was generated, so refunding it would be incorrect. Reliable
         # queues may retry; the DB scanner also recovers its persisted URL.
         raise
-    except HappyWanTaskPendingError:
+    except HappyWanTaskPendingError as e:
         if provider == "happywan":
             try:
-                message = (
-                    "HappyWan проверяет статус видео. Не запускайте заявку повторно."
-                    if seedance25_task_id else
-                    "Приём задачи HappyWan не подтверждён. Заявка требует проверки. Не запускайте её повторно."
-                )
-                patch = {"status": "processing", "error_code": "provider_pending", "error_message": message}
+                patch = {"status": "processing", "error_code": "provider_pending", "error_message": str(e)[:1000]}
                 if seedance25_task_id:
                     patch["task_id"] = seedance25_task_id
                 if provider_video_url:
