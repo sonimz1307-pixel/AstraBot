@@ -1906,16 +1906,16 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
                     pass
                 return
 
-            if charge_tokens > 0 and charge_ref_id and any(
-                isinstance(error, moderation.VideoModerationDenied)
-                or isinstance(getattr(error, "__cause__", None), moderation.VideoModerationDenied)
-                for error in (e, recovery_error)
-            ):
+            detail = moderation.failure_reason(recovery_error or e) or moderation.failure_reason(e)
+            if detail and charge_tokens > 0:
                 await asyncio.to_thread(
                     moderation.refund_legacy_denial, add_tokens, user_id, int(charge_tokens),
                     reason="seedance_video_refund", ref_id=charge_ref_id,
                     meta={"task_id": task_id or "", "stage": "moderation_denied"},
                 )
+                final_error = await moderation.telegram_refund_notice(detail, charge_tokens, user_id)
+            elif detail:
+                final_error = detail
             elif charge_tokens > 0:
                 try:
                     add_tokens(
@@ -1998,6 +1998,12 @@ async def recover_seedance_deliveries() -> None:
                     int(pending["charge_tokens"]), reason="seedance_video_refund",
                     ref_id=pending["charge_ref_id"], meta={"task_id": task_id, "stage": "moderation_denied"},
                 )
+                note = await moderation.telegram_refund_notice(
+                    moderation.failure_reason(exc) or str(exc),
+                    int(pending["charge_tokens"]), int(pending["user_id"]),
+                )
+                await tg_send_message(int(pending["chat_id"]), f"❌ {note}")
+
             # Retain the record for billing reconciliation and stop automatic video retries.
             await redis.rename(key, f"nabex:{GEN_QUEUE_NAME}:seedance-kie-failed:{pending['task_id']}")
         except Exception as exc:

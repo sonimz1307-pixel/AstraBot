@@ -262,6 +262,14 @@ async def _archive_exact_video(ww, uid, generation_id, url, duration, resolution
 
 
 async def _refund(ww, uid, generation_id, tokens, fingerprint, error):
+    import video_moderation as moderation
+
+    detail = moderation.failure_reason(error)
+    if detail:
+        ww._update_workspace_generation(generation_id, {
+            "status": "processing", "error_code": "moderation_refund_pending",
+            "error_message": detail,
+        })
     refund = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "refund")
     if refund not in {"refunded", "already_refunded"}:
         raise RuntimeError("MAGI-2 refund was not confirmed")
@@ -270,9 +278,12 @@ async def _refund(ww, uid, generation_id, tokens, fingerprint, error):
     if isinstance(error, transport.ToAPIsFailed):
         message = "ToAPIs отклонил задачу."
         error_code = "provider_error"
-    ww._mark_workspace_generation_failed(
-        generation_id, f"{message} Возврат на баланс: {tokens} ток.", error_code=error_code,
-    )
+    if detail:
+        message = moderation.with_confirmed_refund(detail, tokens)
+        error_code = "content_policy_rejected"
+    else:
+        message = f"{message} Возврат на баланс: {tokens} ток."
+    ww._mark_workspace_generation_failed(generation_id, message, error_code=error_code)
 
 
 async def process(job):
@@ -312,6 +323,11 @@ async def process(job):
                                          reference_ms=request.get("reference_ms", 0))
     refund_message = f" Возврат на баланс: {tokens} ток."
     fingerprint = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
+    if row.get("error_code") == "moderation_refund_pending":
+        import video_moderation as moderation
+        await _refund(ww, uid, generation_id, tokens, fingerprint,
+                      moderation.VideoModerationDenied(row["error_message"]))
+        return False
     charge = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "charge")
     if charge == "insufficient_balance":
         ww._mark_workspace_generation_failed(generation_id, "Недостаточно токенов.", error_code="insufficient_balance")
@@ -362,6 +378,11 @@ async def process_export(job):
         return row["status"] != "cancelled"
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise transport.ToAPIsPending("MAGI-2 video tools are missing on the export worker")
+    if row.get("error_code") == "moderation_refund_pending":
+        import video_moderation as moderation
+        await _refund(ww, uid, generation_id, int(job["cost_tokens"]), job["billing_fingerprint"],
+                      moderation.VideoModerationDenied(row["error_message"]))
+        return True
     try:
         url = await transport.resume(row["task_id"], model=model)
         options = {"require_audio": True} if model == muse.MODEL else {}

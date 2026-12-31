@@ -360,8 +360,11 @@ async def run(source, *, job_id, on_task_id, model=STANDARD_MODEL):
             task_id = await redis.get(state_key)
             if isinstance(task_id, bytes):
                 task_id = task_id.decode()
-            if task_id == "rejected:moderation":
-                raise ToAPIsFailed("Проверка содержимого NABEX остановила задачу.")
+            if isinstance(task_id, str) and (task_id == "rejected:moderation" or task_id.startswith("rejected:moderation:")):
+                detail = task_id.removeprefix("rejected:moderation:") if task_id != "rejected:moderation" else (
+                    "Проверка содержимого NABEX остановила задачу."
+                )
+                raise ToAPIsFailed(detail) from VideoModerationDenied(detail)
             if isinstance(task_id, str) and task_id.startswith("rejected:"):
                 raise ToAPIsFailed(f"ToAPIs rejected the request ({task_id.split(':', 1)[1]})")
 

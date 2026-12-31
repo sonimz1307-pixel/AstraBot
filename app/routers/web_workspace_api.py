@@ -3750,7 +3750,9 @@ async def _run_workspace_video_job(
                 pass
         raise
     except HappyWanTaskFailedError as e:
-        _mark_workspace_generation_failed(generation_id, str(e), error_code="provider_error")
+        moderation_reason = moderation.failure_reason(e)
+        if not moderation_reason:
+            _mark_workspace_generation_failed(generation_id, str(e), error_code="provider_error")
         if int(charge_tokens or 0) > 0:
             try:
                 if not isinstance(happywan_charge, dict):
@@ -3773,6 +3775,11 @@ async def _run_workspace_video_job(
                 except Exception:
                     pass
                 raise HappyWanTaskPendingError(f"HappyWan terminal failure refund is pending: {refund_exc}") from refund_exc
+        if moderation_reason:
+            _mark_workspace_generation_failed(
+                generation_id, moderation.with_confirmed_refund(moderation_reason, int(charge_tokens or 0)),
+                error_code="content_policy_rejected",
+            )
         return False
     except Wan3TaskPendingError as e:
         if provider == "wan3":
@@ -3787,12 +3794,19 @@ async def _run_workspace_video_job(
                 pass
         raise
     except Wan3TaskFailedError as e:
-        _mark_workspace_generation_failed(generation_id, str(e), error_code="provider_error")
+        moderation_reason = moderation.failure_reason(e)
+        if not moderation_reason:
+            _mark_workspace_generation_failed(generation_id, str(e), error_code="provider_error")
         if int(charge_tokens or 0) > 0:
             await _workspace_wan3_refund_or_pending(
                 user_id=int(user_id), tokens=int(charge_tokens),
                 reason=str(refund_reason or "wan3_video_refund"), ref_id=charge_ref_id,
                 generation_id=generation_id, stage="provider_terminal_fail", error=e,
+            )
+        if moderation_reason:
+            _mark_workspace_generation_failed(
+                generation_id, moderation.with_confirmed_refund(moderation_reason, int(charge_tokens or 0)),
+                error_code="content_policy_rejected",
             )
         return False
     except Seedance25TaskPendingError as e:
@@ -3817,7 +3831,9 @@ async def _run_workspace_video_job(
     except Seedance25TaskFailedError as e:
         # Explicit terminal KIE failure: this is the one post-taskId condition
         # where an automatic refund is safe.
-        _mark_workspace_generation_failed(generation_id, str(e), error_code="provider_error")
+        moderation_reason = moderation.failure_reason(e)
+        if not moderation_reason:
+            _mark_workspace_generation_failed(generation_id, str(e), error_code="provider_error")
         if int(charge_tokens or 0) > 0:
             try:
                 await _workspace_seedance25_refund_once(
@@ -3826,16 +3842,25 @@ async def _run_workspace_video_job(
                     meta={"origin": "workspace_video", "generation_id": generation_id, "stage": "provider_terminal_fail", "error": str(e)[:300]},
                 )
             except Exception:
-                pass
+                if moderation_reason:
+                    raise
+        if moderation_reason:
+            _mark_workspace_generation_failed(
+                generation_id, moderation.with_confirmed_refund(moderation_reason, int(charge_tokens or 0)),
+                error_code="content_policy_rejected",
+            )
         return False
     except moderation.VideoModerationDenied as e:
-        _mark_workspace_generation_failed(generation_id, str(e), error_code="content_policy_rejected")
         if int(charge_tokens or 0) > 0:
             await asyncio.to_thread(
                 moderation.refund_legacy_denial, add_tokens, int(user_id), int(charge_tokens),
                 reason=str(refund_reason), ref_id=charge_ref_id,
                 meta={"origin": "workspace_video", "generation_id": generation_id, "stage": "moderation_denied"},
             )
+        _mark_workspace_generation_failed(
+            generation_id, moderation.with_confirmed_refund(str(e), int(charge_tokens or 0)),
+            error_code="content_policy_rejected",
+        )
         return False
     except (Kling3Error, KlingFlowError, VeoFlowError, Veo31FastRelaxError, GrokVideoError, PixVerseC1Error, SwitchXError, ValueError, RuntimeError, TimeoutError) as e:
         if provider == "happywan":

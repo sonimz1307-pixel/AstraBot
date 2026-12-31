@@ -24,6 +24,7 @@ class VideoModerationTests(unittest.IsolatedAsyncioTestCase):
             patch.object(jobs, "_tg_send_video_url", AsyncMock()) as deliver,
             patch.object(jobs, "_tg_send_message", AsyncMock()) as notice,
             patch.object(jobs, "add_tokens") as balance,
+            patch("billing_db.get_balance", return_value=30),
         ):
             job = {"prompt": "Сделай порнографический ролик", "chat_id": 42, "user_id": 42,
                    "resolution": "4k", "charge_tokens": 17, "charge_ref_id": "original-debit"}
@@ -219,7 +220,7 @@ class VideoModerationTests(unittest.IsolatedAsyncioTestCase):
                         charge_tokens=13, charge_ref_id="original-debit",
                     )
                 self.assertFalse(ok)
-                fail.assert_called_once_with("fixture", "blocked", error_code="content_policy_rejected")
+                fail.assert_called_once_with("fixture", "blocked\nВозвращено токенов: 13.", error_code="content_policy_rejected")
                 self.assertEqual(run.await_count, 0 if at_input else 1)
                 balance.assert_called_once()
                 self.assertEqual(balance.call_args.args, (42, 13))
@@ -250,6 +251,7 @@ class VideoModerationTests(unittest.IsolatedAsyncioTestCase):
             patch.object(jobs, "_tg_send_video_url", AsyncMock()) as deliver,
             patch.object(jobs, "_tg_send_message", AsyncMock()) as notice,
             patch.object(jobs, "add_tokens") as balance,
+            patch("billing_db.get_balance", return_value=30),
         ):
             await jobs.process_tg_omni_flash_video_job({
                 "prompt": "fixture", "chat_id": 42, "user_id": 42, "resolution": "4k",
@@ -258,4 +260,4 @@ class VideoModerationTests(unittest.IsolatedAsyncioTestCase):
         balance.assert_called_once()
         self.assertEqual(balance.call_args.args, (42, 17))
         deliver.assert_not_awaited()
-        notice.assert_awaited_once_with(42, "❌ blocked Возвращено токенов: 17.")
+        notice.assert_awaited_once_with(42, "❌ blocked\nВозвращено токенов: 17.\nБаланс NABEX: 30 ток.")
