@@ -599,7 +599,14 @@ async def _run_seedance_task(
     input_payload: Dict[str, Any],
     on_task_id: Optional[Callable[[str], Any]] = None,
 ) -> str:
+    import video_moderation as moderation
+
     timeout = httpx.Timeout(max(60.0, KIE_SEEDANCE_TIMEOUT_SECONDS + 120.0), connect=60.0)
+    try:
+        if moderation.all_models_enabled():
+            await moderation.review_request(input_payload)
+    except moderation.VideoModerationDenied as exc:
+        raise SeedanceKieTaskFailed(str(exc)) from exc
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
         created = await _create_task(client, model=model, input_payload=input_payload)
         task_id = _extract_task_id(created)
@@ -613,6 +620,16 @@ async def _run_seedance_task(
     video_url = _extract_video_url_from_result(result)
     if not video_url:
         raise SeedanceKieError(f"KIE Seedance task succeeded but no video URL was returned: {data}")
+    return await _review_seedance_result(video_url)
+
+
+async def _review_seedance_result(video_url: str) -> str:
+    import video_moderation as moderation
+
+    try:
+        await moderation.review_delivery(video_url)
+    except moderation.VideoModerationDenied as exc:
+        raise SeedanceKieTaskFailed(str(exc)) from exc
     return video_url
 
 
@@ -792,4 +809,4 @@ async def resume_seedance_kie_task(task_id: str) -> str:
     video_url = _extract_video_url_from_result(result)
     if not video_url:
         raise SeedanceKieError("Recovered task has no video URL")
-    return video_url
+    return await _review_seedance_result(video_url)
