@@ -55,6 +55,7 @@ from kie_claude_chat import (
     normalize_kie_claude_model,
 )
 from app.routers.tts import ALLOWED_VOICE_IDS, ALLOWED_VOICES
+from app.services import staging_video_parts
 from app.services.eleven_tts import ElevenTTS, KIE_TTS_VOICE_UNAVAILABLE
 from app.services.google_auth import GoogleAuthError, get_google_client_id, verify_google_id_token
 from app.services.telegram_webauth import TelegramWebAuthError, validate_telegram_login_data
@@ -553,6 +554,11 @@ from app.services.video_editor_service import (
 )
 
 router = APIRouter(prefix="/api/workspace", tags=["workspace"])
+if staging_video_parts.enabled():
+    router.add_api_route(
+        staging_video_parts.DOWNLOAD_ROUTE + "/{key}", staging_video_parts.download,
+        methods=["GET", "HEAD"], include_in_schema=False,
+    )
 PROMPT_BUILDER_MODEL = (os.getenv("PROMPT_BUILDER_MODEL", "gpt-5.4") or "gpt-5.4").strip()
 _tts_client: ElevenTTS | None = None
 
@@ -1866,6 +1872,9 @@ def _absolutize_supabase_url(url: Optional[str]) -> Optional[str]:
 def _build_workspace_video_access_urls(*, storage_path: Optional[str], fallback_url: Optional[str], expires_in: int = 3600) -> Dict[str, Optional[str]]:
     storage_path_text = str(storage_path or "").strip()
     fallback_text = str(fallback_url or "").strip() or None
+    if storage_path_text.startswith(staging_video_parts.PREFIX):
+        url = staging_video_parts.signed_url(storage_path_text, expires_in)
+        return {"video_url": url, "download_url": url, "signed_url": url}
     signed_url: Optional[str] = None
 
     if storage_path_text and supabase is not None:

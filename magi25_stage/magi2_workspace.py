@@ -197,11 +197,16 @@ async def _archive_exact_video(ww, uid, generation_id, url, duration, resolution
             if require_audio:
                 options["require_audio"] = True
             path = await fit_duration(Path(source), output, duration, **options)
-            uploaded = await asyncio.to_thread(
-                ww._upload_workspace_video_file,
-                local_path=str(path), user_id=uid, generation_id=generation_id,
-                content_type="video/mp4",
-            )
+            parts = ww.staging_video_parts
+            size = Path(path).stat().st_size
+            if resolution == "4K" and parts.enabled() and size > parts.SINGLE_OBJECT_LIMIT:
+                uploaded = await asyncio.to_thread(parts.upload, path, size)
+            else:
+                uploaded = await asyncio.to_thread(
+                    ww._upload_workspace_video_file,
+                    local_path=str(path), user_id=uid, generation_id=generation_id,
+                    content_type="video/mp4",
+                )
         if not uploaded.get("storage_path"):
             raise RuntimeError("MAGI-2 archive did not return a storage path")
         # Only the verified file is eligible for playback or download.
