@@ -241,6 +241,10 @@ from wan3_billing import (
 from wan3_queue_guard import wan3_queue_conflicts
 from happywan_config import HAPPYWAN_QUEUE_NAME, happywan_queue_redis_url_allowed
 from happywan_queue_guard import happywan_queue_conflicts
+_HAPPYWAN_TELEGRAM_STANDARD_BACKEND = (
+    "toapis" if os.getenv("HAPPYWAN_TELEGRAM_STANDARD_BACKEND", "toapis").strip().lower() == "toapis" else "kie"
+)
+print(f"[happywan] Telegram Standard text-to-video backend={_HAPPYWAN_TELEGRAM_STANDARD_BACKEND}", flush=True)
 from happywan_kie import (
     HAPPYWAN_GENERATION_ENABLED, happywan_tokens_for_seconds, happywan_tariff_summary,
     normalize_happywan_aspect_ratio, normalize_happywan_duration,
@@ -7491,6 +7495,9 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             job["happywan_charge"] = happywan_charge
             job["initial_submission"] = True
             job["tier"] = "standard"
+            if mode_now == "seedance_t2v":
+                job["happywan_backend"] = _HAPPYWAN_TELEGRAM_STANDARD_BACKEND
+                charge_meta["happywan_backend"] = _HAPPYWAN_TELEGRAM_STANDARD_BACKEND
 
         if mode_now == "seedance_i2v":
             si = st.get("seedance_i2v") or {}

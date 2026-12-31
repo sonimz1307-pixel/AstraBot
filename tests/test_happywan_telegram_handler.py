@@ -137,6 +137,7 @@ class HappyWanTelegramHandlerE2ETests(unittest.IsolatedAsyncioTestCase):
             "_now": time.time,
             "HAPPYWAN_GENERATION_ENABLED": True,
             "HAPPYWAN_QUEUE_NAME": self.queue_name,
+            "_HAPPYWAN_TELEGRAM_STANDARD_BACKEND": "toapis",
             "happywan_queue_conflicts": lambda _queue: [],
             "happywan_queue_redis_url_allowed": lambda: True,
             "happywan_tariff_summary": lambda: "480p — 1, 720p — 2, 1080p — 4 токена/сек",
@@ -167,6 +168,7 @@ class HappyWanTelegramHandlerE2ETests(unittest.IsolatedAsyncioTestCase):
             "tg_send_message": send_message,
             "_seedance25_send_required": send_required,
             "_seedance_clear_session_after_enqueue": clear_after_enqueue,
+            "_tg_index_confirmed_video_job": AsyncMock(return_value=None),
         }
         _extract_main_functions(
             {
@@ -231,11 +233,15 @@ class HappyWanTelegramHandlerE2ETests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(billing.debits), 1)
         self.assertIn(expected_ref, billing.debits)
         self.assertEqual(billing.debits[expected_ref]["amount"], quoted_tokens)
+        self.assertEqual(billing.calls[0][1]["happywan_backend"], "toapis")
         self.assertTrue(await queue_redis.reliable_job_was_enqueued(
             queue_name=self.queue_name, job_id=self.job_id,
         ))
         stream_key = queue_redis._reliable_stream_key(self.queue_name)
         self.assertEqual(await self.redis.xlen(stream_key), 1)
+        _, entry = (await self.redis.xrange(stream_key))[0]
+        payload = entry.get("payload") or entry[b"payload"]
+        self.assertEqual(json.loads(payload)["happywan_backend"], "toapis")
 
         # Step 3: a repeated callback with the same nonce is idempotent:
         # one debit and one Redis stream entry remain.
