@@ -1,3 +1,6 @@
+
+from io import BytesIO
+from starlette.datastructures import UploadFile
 import json
 import unittest
 from types import SimpleNamespace
@@ -243,3 +246,30 @@ class Magi2TelegramTest(unittest.IsolatedAsyncioTestCase):
         form, user_id = submit.call_args.args
         self.assertEqual((user_id, submit.call_args.kwargs["telegram_chat_id"]), (123, 123))
         self.assertEqual((form["max_tokens"], form["resolution"], form["duration"]), ("7", "4K", "5"))
+
+class TelegramReferenceButton(unittest.IsolatedAsyncioTestCase):
+    async def test_five_second_quotes_without_starting(self):
+        import magi2_telegram as chat
+        workspace = chat.workspace
+
+        actor = {"id": 4242}
+        message = {"message_id": 101, "from": actor, "chat": dict(actor, type="private"),
+                   "text": "/magi25 5 NABEX MAGI25 ROBOT"}
+        send, redis = AsyncMock(), AsyncMock()
+        self.enterContext(patch.object(chat, "get_balance", return_value=30))
+        self.enterContext(patch.object(chat, "get_redis", AsyncMock(return_value=redis)))
+        self.enterContext(patch.object(workspace, "magi25_enabled", return_value=True))
+        submit = self.enterContext(patch.object(workspace, "submit", new_callable=AsyncMock))
+        await chat.handle_message(message, send)
+        def button():
+            return send.await_args.kwargs["reply_markup"]["inline_keyboard"][0][0]["text"]
+        self.assertEqual(button(), "Запустить за 7 ток.")
+        attachment = UploadFile(BytesIO(b"test video"), filename="reference.mp4")
+        self.enterContext(patch.object(chat, "_video_file", AsyncMock(return_value=attachment)))
+        self.enterContext(patch.object(workspace, "_reference_duration_ms", AsyncMock(return_value=5000)))
+        message.update(message_id=102, caption=message.pop("text"), video={"file_id": "test-video"})
+        await chat.handle_message(message, send)
+        self.assertEqual(button(), "Запустить за 12 ток.")
+        import json
+        self.assertEqual(json.loads(redis.set.await_args.args[1])["reference_ms"], 5000)
+        submit.assert_not_awaited()

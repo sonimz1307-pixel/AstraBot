@@ -42,6 +42,15 @@ def _private_ids(message, actor):
     return user_id if chat.get("type") == "private" and chat.get("id") == user_id and user_id > 0 else None
 
 
+async def _video_file(file_id):
+    from main import tg_download_file_bytes, tg_get_file_path
+
+    raw = await tg_download_file_bytes(await tg_get_file_path(file_id))
+    if not 0 < len(raw) <= 20 * 1024 * 1024:
+        raise ValueError("Видеореференс должен быть до 20 МБ.")
+    return UploadFile(io.BytesIO(raw), filename="reference.mp4", headers=Headers({"content-type": "video/mp4"}))
+
+
 async def handle_message(message, send):
     web_data = (message.get("web_app_data") or {}).get("data")
     if isinstance(web_data, str):
@@ -122,7 +131,25 @@ async def handle_message(message, send):
         await send(user_id, "Укажите длительность от 4 до 30 секунд и промпт до 8000 символов. "
                             "Фото должно быть до 10 МБ.", reply_markup=_choice_keyboard())
         return True
-    price = magi.token_price(seconds)
+    video = message.get("video") or message.get("document")
+    reference_ms = 0
+    if video:
+        if model != magi.MODEL_25 or not str(video.get("mime_type", "video/mp4" if message.get("video") else "")).startswith("video/"):
+            await send(user_id, "Для видеореференса выберите MAGI-2.5 и приложите видео.")
+            return True
+        if not video.get("file_id") or video.get("file_size", 0) > 20 * 1024 * 1024:
+            await send(user_id, "Выберите видео до 20 МБ.")
+            return True
+        try:
+            attachment = await _video_file(video["file_id"])
+            try:
+                reference_ms = await workspace._reference_duration_ms(attachment)
+            finally:
+                await attachment.close()
+        except (ValueError, RuntimeError, HTTPException):
+            await send(user_id, "Не удалось прочитать видеореференс. Выберите другой файл.")
+            return True
+    price = magi.magi25_price(seconds, reference_ms) if model == magi.MODEL_25 else magi.token_price(seconds)
     balance = await asyncio.to_thread(get_balance, user_id)
     if balance < price:
         await send(user_id, f"{label} · {seconds} сек. · {resolution}\n"
@@ -131,6 +158,8 @@ async def handle_message(message, send):
     nonce = uuid5(NAMESPACE_URL, f"nabex:magi2:telegram:{user_id}:{message['message_id']}").hex
     draft = {"duration": seconds, "prompt": prompt, "resolution": resolution,
              "price": price, "photo": photo.get("file_id") if photo else None}
+    if video:
+        draft.update(video_file_id=video["file_id"], reference_ms=reference_ms)
     if model == magi.MODEL_25:
         draft["model"] = model
     redis = await get_redis()
@@ -174,7 +203,10 @@ async def handle_callback(callback, send, download_photo):
     draft = json.loads(raw)
     model = draft.get("model", magi.MODEL)
     label = "MAGI‑2.5" if model == magi.MODEL_25 else "MAGI‑2"
-    if magi.token_price(draft["duration"]) != draft["price"]:
+    price = magi.token_price(draft["duration"])
+    if model == magi.MODEL_25:
+        price = magi.magi25_price(draft["duration"], draft.get("reference_ms", 0))
+    if price != draft["price"]:
         await send(user_id, "Цена изменилась. Откройте /magi2, чтобы получить новую стоимость.")
         return True
     fields = {
@@ -184,7 +216,10 @@ async def handle_callback(callback, send, download_photo):
     }
     file = None
     try:
-        if draft["photo"]:
+        if draft.get("video_file_id") and model == magi.MODEL_25:
+            file = await _video_file(draft["video_file_id"])
+            fields.update(mode="omni_reference", reference_videos=file)
+        elif draft["photo"]:
             photo = await download_photo(draft["photo"])
             if not 0 < len(photo) <= 10 * 1024 * 1024:
                 raise HTTPException(422, "Стартовый кадр должен быть до 10 МБ.")
