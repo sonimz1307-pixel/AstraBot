@@ -171,6 +171,11 @@ def create_app():
         path = Path(__file__).parent / "tests" / "fixtures" / "magi2-15s-4k-stage.mp4"
         return FileResponse(path, media_type="video/mp4")
 
+    @app.get("/staging/fixtures/robot-stage25-720p.webm")
+    def kling_fixture_preview():
+        path = Path(__file__).parent / "tests" / "fixtures" / "robot-stage25-720.webm"
+        return FileResponse(path, media_type="video/webm")
+
     @app.get("/staging/fixtures/standard-1080p.mp4")
     def standard_hd_fixture():
         path = Path(__file__).parent / "tests" / "fixtures" / "standard-1080p-stage.mp4"
@@ -199,7 +204,7 @@ def create_app():
 <button>Отправить кадр в тестовую очередь</button><output></output></form>
 <label>ID готовой заявки Kling <input id="kling-result" type="text" maxlength="36"></label>
 <button type="button" id="open-kling-result">Открыть готовый Kling</button>
-<a id="download-kling-result" hidden>Скачать MP4</a>
+<a id="download-kling-result" download hidden>Скачать MP4</a>
 <p id="generation" aria-live="polite"></p><video controls playsinline hidden style="width:100%"></video></section></main>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script>
@@ -209,14 +214,24 @@ async function playKlingFixture(generationId) {
   const url = '/api/workspace/history/'+encodeURIComponent(generationId)+'/download';
   const response = await fetch(url);
   if (!response.ok) throw Error('MP4 недоступен ('+response.status+').');
+  const bytes = await response.arrayBuffer();
+  if (bytes.byteLength < 8 || new TextDecoder().decode(bytes.slice(4, 8)) !== 'ftyp') {
+    throw Error('Сайт не вернул файл MP4.');
+  }
   const download = document.querySelector('#download-kling-result');
   download.href = url;
   download.hidden = false;
-  const blob = await response.blob();
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  const fixtureSha256 = 'ef0c5e4dfe281efc72a5e9cc3c0ff4d456f7012ab0f7c1d3a920382237709370';
   const player = document.querySelector('#tests video');
   if (player.src.startsWith('blob:')) URL.revokeObjectURL(player.src);
-  player.src = URL.createObjectURL(new Blob([blob], {type:'video/mp4'}));
+  // Telegram Desktop can reject H.264. Play the transcode only for the exact source.
+  player.src = sha256 === fixtureSha256
+    ? '/staging/fixtures/robot-stage25-720p.webm'
+    : URL.createObjectURL(new Blob([bytes], {type:'video/mp4'}));
   player.hidden = false;
+  player.load();
 }
 document.querySelector('#open-kling-result').addEventListener('click', async () => {
     const klingReceipt = document.querySelector('#kling-result').value.trim();
