@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from kling3_kie_flow import Kling3KieError
 from kling3_kie_recovery import Kling3Recovery
@@ -11,6 +12,7 @@ PREFIX = "nabex:stage:kling3-new:v1"
 STAGE_API = "https://nabex-backend-stage.onrender.com"
 VIDEO_URL = STAGE_API + "/staging/fixtures/robot-stage25-720p.mp4"
 KINDS = {"tg_kling3_kie_run", "workspace_kling3_kie_run"}
+WORKER_BOOT = uuid4().hex
 
 
 def enabled():
@@ -26,9 +28,11 @@ def enabled():
 
 def recovery(redis):
     async def create(*, request_id, callback_url, **inputs):
-        value = json.dumps({"task_id": f"fixture-{request_id}", "callback_url": callback_url})
+        value = json.dumps({"task_id": f"fixture-{request_id}", "callback_url": callback_url,
+                            "accepted_by": WORKER_BOOT})
         if not await redis.set(f"{PREFIX}:accepted:{request_id}", value, nx=True):
             raise AssertionError("Duplicate Kling create reached staging stub")
+        print(f"KLING3_STAGE_WAITING_FOR_RESTART job={request_id}", flush=True)
         # On every fixture request, acceptance is durable before the response is lost.
         raise Kling3KieError("Staging fixture accepted request and lost its response")
 
@@ -65,6 +69,8 @@ async def handle(redis, job_id):
     if not accepted:
         return
     fixture = json.loads(accepted)
+    if fixture.get("accepted_by") == WORKER_BOOT:
+        return
     token = fixture["callback_url"].rsplit("/", 1)[1]
     await journal.callback(job_id, token, {"data": {"taskId": fixture["task_id"]}})
     outcome = await journal.reconcile(job_id)
