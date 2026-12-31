@@ -175,6 +175,7 @@ async function telegramCatalogDuringSignIn() {
   const creatorReads = [];
   try {
     await page.addInitScript(() => {
+      delete URLSearchParams.prototype.size;
       window.webkit = {messageHandlers: {performAction: {postMessage() {}}}};
       window.Telegram = {WebApp: {}};
     });
@@ -212,6 +213,24 @@ async function telegramCatalogDuringSignIn() {
     releaseCatalog();
     await page.getByRole('heading', {name: 'Тренд в каталоге'}).waitFor({timeout: 6000});
     assert.equal(new URL(page.url()).searchParams.get('sort'), 'new');
+    assert.equal(await page.evaluate(() => new URLSearchParams('type=photo').size), undefined);
+
+    const filters = [
+      ['Фото', {type: 'photo'}],
+      ['Для двоих', {type: 'photo', collection: 'for-two'}],
+      ['Портреты', {type: 'photo', collection: 'portraits'}],
+      ['Зима', {type: 'photo', collection: 'winter'}],
+      ['Можно запустить', {type: 'photo', collection: 'winter', launchable: '1'}],
+      ['Все', {}],
+    ];
+    for (const [name, expected] of filters) {
+      const nextCatalogRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/trends');
+      await page.getByRole('button', {name, exact: true}).tap();
+      const request = await nextCatalogRequest;
+      const url = new URL(request.url());
+      assert.deepEqual(Object.fromEntries(url.searchParams), {sort: 'new', ...expected}, name);
+      await page.locator('#tw-app[aria-busy="false"]').waitFor({timeout: 6000});
+    }
 
     await page.getByRole('link', {name: 'Мои тренды'}).click();
     await page.getByRole('heading', {name: 'Черновик автора'}).waitFor({timeout: 6000});
@@ -308,7 +327,7 @@ try {
     ['website author cards do not wait for settings', () => studioWithoutConfig(false)],
     ['iOS Telegram author cards do not wait for settings or require a new login', () => studioWithoutConfig(true)],
     ['iOS Telegram retries aborted author-list reads without signing in again', retryAbortedStudio],
-    ['Telegram sign-in preserves a catalog response in flight', telegramCatalogDuringSignIn],
+    ['Telegram sign-in and catalog filters work without URLSearchParams.size', telegramCatalogDuringSignIn],
     ['Telegram thumbnail retry without cookies', telegramThumbnail],
     ['Telegram private MP4 and blob cleanup', telegramPrivateVideo],
     ['Telegram back link after a new render', telegramBackLink],
