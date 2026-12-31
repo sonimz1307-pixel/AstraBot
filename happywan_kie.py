@@ -368,6 +368,7 @@ async def _notify_task_id(callback: Optional[Callable[[str], Any]], task_id: str
 
 async def run_happywan_video(
     *,
+    backend: str = "kie",
     user_id: int,
     job_id: str,
     charge_ref_id: str,
@@ -415,11 +416,16 @@ async def run_happywan_video(
         raise HappyWanKieError("HappyWan generation is disabled pending safety verification")
     if tier != "standard":
         raise HappyWanKieError("HappyWan Prime is disabled until its separate input/output rates are verified")
-    if not KIE_API_TOKEN:
+    if backend not in {"kie", "toapis"}:
+        raise HappyWanTaskPendingError("Unknown stored HappyWan backend")
+    token = os.getenv("TOAPIS_HAPPYWAN_KEY", "").strip() if backend == "toapis" else KIE_API_TOKEN
+    if backend == "toapis" and not token:
+        raise HappyWanTaskPendingError("HappyWan ToAPIs credentials unavailable")
+    if not token:
         raise HappyWanKieError("KIE API token is not configured")
     import httpx
     timeout = httpx.Timeout(max(60.0, HAPPYWAN_TIMEOUT_SECONDS + 120.0), connect=60.0)
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=backend == "kie") as client:
         if task_id:
             await _notify_task_id(on_task_id, task_id)
         else:
@@ -449,6 +455,9 @@ async def run_happywan_video(
                 measured_audio_seconds=measured_audio_seconds,
                 output_format=output_format, return_last_frame=bool(return_last_frame),
             )
+            if backend == "toapis":
+                from happywan_transport import toapis_text_request
+                request = toapis_text_request(request, job_id)
             from happywan_billing import mark_happywan_submission_started
             can_create = await asyncio.to_thread(
                 mark_happywan_submission_started, charge_ref_id, job_id=str(job_id)
@@ -456,7 +465,7 @@ async def run_happywan_video(
             try:
                 task_id = await submit_happywan(
                     client=client, journal=journal, job_id=job_id,
-                    payload=request, token=KIE_API_TOKEN, initial_submission=bool(can_create),
+                    payload=request, token=token, initial_submission=bool(can_create),
                 )
             except HappyWanFailed as exc:
                 raise HappyWanTaskFailedError(str(exc)) from exc
@@ -464,16 +473,20 @@ async def run_happywan_video(
                 raise HappyWanTaskPendingError(str(exc)) from exc
             await _notify_task_id(on_task_id, task_id)
 
+        poll_task = poll_happywan
+        if backend == "toapis":
+            from happywan_transport import poll_toapis
+            poll_task = poll_toapis
         started = time.monotonic()
         last_error = ""
         while True:
             try:
-                result = await poll_happywan(client=client, task_id=task_id, token=KIE_API_TOKEN)
+                result = await poll_task(client=client, task_id=task_id, token=token)
                 if result:
                     urls = result.get("result_urls") or []
                     if urls:
                         return str(urls[0])
-                    last_error = "KIE success response did not contain result URLs"
+                    last_error = "HappyWan success response did not contain result URLs"
             except HappyWanFailed as exc:
                 raise HappyWanTaskFailedError(str(exc)) from exc
             except HappyWanPending as exc:

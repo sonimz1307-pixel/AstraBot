@@ -6,6 +6,7 @@ Unknown submissions are quarantined; recovery polls a known task ID only.
 """
 import hashlib
 import json
+import re
 from urllib.parse import urlsplit
 
 
@@ -18,6 +19,57 @@ class HappyWanFailed(RuntimeError):
 
 
 _REJECTION_CODES = {"401", "402"}
+TOAPIS_URL = "https://api.toapis.com/v1/videos/generations"
+_TOAPIS_MEDIA_HOSTS = {"files.toapis.com", "files.toapis.xyz", "files2.toapis.xyz"}
+
+
+def _valid_toapis_task_id(value):
+    return isinstance(value, str) and re.fullmatch(r"tsk_vid_[A-Za-z0-9]+", value) is not None
+
+
+def toapis_text_request(request, job_id):
+    source = request["input"]
+    if (
+        request["model"] != "happywan/video" or source["reference_task_type"] != "auto"
+        or any(source.get(key) for key in (
+            "first_frame_url", "last_frame_url", "reference_image_urls",
+            "reference_video_urls", "reference_audio_urls",
+        ))
+    ):
+        raise ValueError("ToAPIs is enabled only for HappyWan Standard text-to-video")
+    payload = {key: source[key] for key in (
+        "prompt", "audio", "duration", "output_format", "return_last_frame", "reference_task_type",
+    )}
+    payload.update(model="happywan", ratio=source["aspect_ratio"],
+                   resolution=source["resolution"].lower(), client_business_id=job_id)
+    return payload
+
+
+async def poll_toapis(*, client, task_id, token):
+    if not _valid_toapis_task_id(task_id):
+        raise HappyWanPending("Invalid stored ToAPIs task ID")
+    try:
+        response = await client.get(f"{TOAPIS_URL}/{task_id}", headers={"Authorization": f"Bearer {token}"})
+        response.raise_for_status()
+        body = response.json()
+        if body.get("id") != task_id:
+            raise ValueError("Task identity mismatch")
+        if body.get("status") in {"failed", "canceled", "cancelled"}:
+            raise HappyWanFailed("ToAPIs confirmed terminal HappyWan failure")
+        if body.get("status") == "completed":
+            for item in (body.get("result") or {}).get("data") or []:
+                for field in ("fallback_url", "url"):
+                    url = item.get(field)
+                    if not isinstance(url, str):
+                        continue
+                    parsed = urlsplit(url)
+                    if parsed.scheme == "https" and parsed.hostname in _TOAPIS_MEDIA_HOSTS and not parsed.username:
+                        return {"result_urls": [url]}
+        return None
+    except HappyWanFailed:
+        raise
+    except Exception as exc:
+        raise HappyWanPending("ToAPIs status not confirmed") from exc
 
 
 def rejected_happywan(code):
@@ -110,7 +162,7 @@ return 1
 async def submit_happywan(*, client, journal, job_id, payload, token, initial_submission=False):
     """Make at most one POST per stable job ID; the HTTP client must not retry POST."""
     if not token or not isinstance(payload, dict) or payload.get("model") not in {
-        "happywan/video", "happywan/video-prime"
+        "happywan/video", "happywan/video-prime", "happywan"
     }:
         raise ValueError("Missing credentials or invalid HappyWan model")
     fingerprint = _fingerprint(payload)
@@ -125,9 +177,11 @@ async def submit_happywan(*, client, journal, job_id, payload, token, initial_su
     if decision != "new":
         raise HappyWanPending("Submission already started or unresolved; do not recreate")
     rejected = ""
+    toapis = payload["model"] == "happywan"
+    provider = "ToAPIs" if toapis else "KIE"
     try:
         response = await client.post(
-            "https://api.kie.ai/api/v1/jobs/createTask",
+            TOAPIS_URL if toapis else "https://api.kie.ai/api/v1/jobs/createTask",
             headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
             json=payload,
             follow_redirects=False,
@@ -144,10 +198,16 @@ async def submit_happywan(*, client, journal, job_id, payload, token, initial_su
         data = result.get("data") if isinstance(result, dict) else None
         task_id = data.get("taskId") if isinstance(data, dict) else None
         code = result.get("code") if isinstance(result, dict) else None
-        rejection_code = status if status in _REJECTION_CODES else str(code)
+        if toapis:
+            task_id = result.get("id") if isinstance(result, dict) else None
+        rejection_code = status if toapis or status in _REJECTION_CODES else str(code)
         if rejection_code in _REJECTION_CODES and not task_id:
             rejected = rejection_code
-        elif rejection_code in _REJECTION_CODES or code != 200 or not isinstance(task_id, str) or not task_id.strip():
+        elif rejection_code in _REJECTION_CODES:
+            raise ValueError(f"{provider} returned conflicting acceptance and rejection")
+        elif toapis and not _valid_toapis_task_id(task_id):
+            raise ValueError("ToAPIs did not confirm a task ID")
+        elif not toapis and (code != 200 or not isinstance(task_id, str) or not task_id.strip()):
             raise ValueError("KIE did not confirm a taskId")
     except Exception as exc:
         raise HappyWanPending("createTask outcome unknown; do not refund or submit again") from exc
@@ -155,16 +215,16 @@ async def submit_happywan(*, client, journal, job_id, payload, token, initial_su
         try:
             recorded = await journal.save_rejection(job_id, fingerprint, rejected)
         except Exception as exc:
-            raise HappyWanPending("KIE rejection could not be recorded; do not submit again") from exc
+            raise HappyWanPending(f"{provider} rejection could not be recorded; do not submit again") from exc
         if not recorded:
-            raise HappyWanPending("KIE rejection conflicts with the journal; do not submit again")
+            raise HappyWanPending(f"{provider} rejection conflicts with the journal; do not submit again")
         raise rejected_happywan(rejected)
     try:
         saved = await journal.save_task_id(job_id, fingerprint, task_id.strip())
     except Exception as exc:
-        raise HappyWanPending("KIE accepted the task; taskId persistence needs reconciliation: " + task_id) from exc
+        raise HappyWanPending(f"{provider} accepted the task; taskId persistence needs reconciliation: {task_id}") from exc
     if not saved:
-        raise HappyWanPending("KIE accepted the task; Redis journal conflict: " + task_id)
+        raise HappyWanPending(f"{provider} accepted the task; Redis journal conflict: {task_id}")
     return task_id.strip()
 
 

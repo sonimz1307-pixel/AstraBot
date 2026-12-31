@@ -6,6 +6,7 @@ import httpx
 
 import happywan_kie
 from happywan_transport import HappyWanFailed, HappyWanPending, poll_happywan, submit_happywan
+from happywan_transport import TOAPIS_URL, poll_toapis, toapis_text_request
 
 
 class Journal:
@@ -97,6 +98,43 @@ class HappyWanTransportTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HappyWanPending):
                 await submit_happywan(**self.args, initial_submission=True)
         self.assertEqual(self.client.posts, 1)
+
+    async def test_toapis_standard_persists_acceptance_and_rejections_without_reposting(self):
+        payload = toapis_text_request(happywan_kie.build_happywan_request(prompt="fixture"), "job-1")
+        self.assertEqual(payload["model"], "happywan")
+        self.assertEqual(payload["client_business_id"], "job-1")
+        task_id = "tsk_vid_fixture"
+        media = "https://files2.toapis.xyz/test.mp4"
+        for status in (200, 401, 402, None):
+            with self.subTest(status=status):
+                journal = Journal()
+                posts = []
+
+                def fake(request):
+                    if request.method == "POST":
+                        self.assertEqual(str(request.url), TOAPIS_URL)
+                        posts.append(request)
+                        if status is None:
+                            raise httpx.ReadTimeout("fixture", request=request)
+                        return httpx.Response(status, json={"id": task_id} if status == 200 else {})
+                    self.assertEqual(str(request.url), f"{TOAPIS_URL}/{task_id}")
+                    return httpx.Response(200, json={
+                        "id": task_id, "status": "completed", "result": {"data": [{"url": media}]},
+                    })
+
+                async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as client:
+                    args = dict(client=client, journal=journal, job_id="job-1", payload=payload, token="fixture")
+                    for initial in (True, False):
+                        if status == 200:
+                            self.assertEqual(await submit_happywan(**args, initial_submission=initial), task_id)
+                        else:
+                            expected = HappyWanPending if status is None else HappyWanFailed
+                            with self.assertRaises(expected):
+                                await submit_happywan(**args, initial_submission=initial)
+                    if status == 200:
+                        self.assertEqual(await poll_toapis(client=client, task_id=task_id, token="fixture"),
+                                         {"result_urls": [media]})
+                self.assertEqual(len(posts), 1)
 
     async def test_http_and_application_rejections_reach_terminal_failure_after_restart(self):
         for status, body in ((401, {}), (402, {}), (200, {"code": 401}), (200, {"code": 402})):

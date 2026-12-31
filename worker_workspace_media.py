@@ -758,6 +758,11 @@ async def main() -> None:
     from happywan_config import happywan_worker_startup_allowed
     if happywan_worker_startup_allowed():
         from happywan_worker import run_happywan_worker
+        print(
+            "[happywan] workspace Standard ToAPIs adapter ready; "
+            f"key_configured={bool(os.getenv('TOAPIS_HAPPYWAN_KEY', '').strip())}; legacy_backend=kie",
+            flush=True,
+        )
         consumers.append(asyncio.create_task(run_happywan_worker()))
     else:
         print(
