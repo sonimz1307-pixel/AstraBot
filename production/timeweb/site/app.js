@@ -4,22 +4,22 @@ const FIXED_API_BASE = window.location.hostname === 'nabex-gpt-image26-staging-f
   : 'https://nabex.ru';
 const DEFAULT_API_BASE = FIXED_API_BASE;
 try { localStorage.removeItem('astrabot:apiBaseUrl'); } catch {}
-const DEFAULT_AUTH_TOKEN = localStorage.getItem('astrabot:authToken') || '';
-const DEFAULT_ME = JSON.parse(localStorage.getItem('astrabot:me') || 'null');
-const DEFAULT_VIDEO_STATE = JSON.parse(localStorage.getItem('astrabot:videoState') || '{}');
-const DEFAULT_IMAGE_STATE = JSON.parse(localStorage.getItem('astrabot:imageState') || '{}');
-const DEFAULT_VOICE_STATE = JSON.parse(localStorage.getItem('astrabot:voiceState') || '{}');
+const DEFAULT_AUTH_TOKEN = safeStorageGet('astrabot:authToken', '');
+const DEFAULT_ME = safeJsonParse(safeStorageGet('astrabot:me', 'null'), null);
+const DEFAULT_VIDEO_STATE = safeJsonParse(safeStorageGet('astrabot:videoState', '{}'), {});
+const DEFAULT_IMAGE_STATE = safeJsonParse(safeStorageGet('astrabot:imageState', '{}'), {});
+const DEFAULT_VOICE_STATE = safeJsonParse(safeStorageGet('astrabot:voiceState', '{}'), {});
 const VOICE_FIXED_OUTPUT_FORMAT = 'mp3_44100_192';
 const VOICE_MODEL_OPTIONS = [
   ['eleven_multilingual_v2', 'Eleven Multilingual v2'],
   ['eleven_turbo_v2_5', 'Eleven Turbo v2.5'],
 ];
-const DEFAULT_VOICE_HISTORY_STATE = JSON.parse(localStorage.getItem('astrabot:voiceHistoryState') || '{}');
-const DEFAULT_MUSIC_STATE = JSON.parse(localStorage.getItem('astrabot:musicState') || '{}');
-const DEFAULT_MUSIC_HISTORY_STATE = JSON.parse(localStorage.getItem('astrabot:musicHistoryState') || '{}');
-const DEFAULT_SITE_BUILDER_STATE = JSON.parse(localStorage.getItem('astrabot:siteBuilderState') || '{}');
-const DEFAULT_VIDEO_EDITOR_STATE = JSON.parse(localStorage.getItem('astrabot:videoEditorState') || 'null');
-const DEFAULT_AUTH_UI_STATE = JSON.parse(localStorage.getItem('astrabot:authUiState') || '{}');
+const DEFAULT_VOICE_HISTORY_STATE = safeJsonParse(safeStorageGet('astrabot:voiceHistoryState', '{}'), {});
+const DEFAULT_MUSIC_STATE = safeJsonParse(safeStorageGet('astrabot:musicState', '{}'), {});
+const DEFAULT_MUSIC_HISTORY_STATE = safeJsonParse(safeStorageGet('astrabot:musicHistoryState', '{}'), {});
+const DEFAULT_SITE_BUILDER_STATE = safeJsonParse(safeStorageGet('astrabot:siteBuilderState', '{}'), {});
+const DEFAULT_VIDEO_EDITOR_STATE = safeJsonParse(safeStorageGet('astrabot:videoEditorState', 'null'), null);
+const DEFAULT_AUTH_UI_STATE = safeJsonParse(safeStorageGet('astrabot:authUiState', '{}'), {});
 try { localStorage.removeItem('astrabot:partnerState'); } catch {}
 const BOOT_QUERY = new URLSearchParams(window.location.search || '');
 // Local UI preview only; no generation or credential forwarding.
@@ -239,7 +239,7 @@ const runtime = {
 const MOBILE_SPLASH_SESSION_KEY = 'nabex:mobileSplashSeen';
 const MOBILE_WORKSPACE_MEDIA = window.matchMedia ? window.matchMedia('(max-width: 900px)') : null;
 const IS_MOBILE_BOOT = !!MOBILE_WORKSPACE_MEDIA?.matches;
-const DEFAULT_APP_VIEW = window.location.hash === '#workspace' ? 'workspace' : (localStorage.getItem('astrabot:view') || 'showcase');
+const DEFAULT_APP_VIEW = window.location.hash === '#workspace' ? 'workspace' : (safeStorageGet('astrabot:view', 'showcase') || 'showcase');
 
 const FILE_INPUT_MAP = {
   chat_attachments: { key: 'chat.attachments', multiple: true },
@@ -297,9 +297,9 @@ const state = {
   },
   apiOnline: false,
   view: DEFAULT_APP_VIEW,
-  studio: (['workspace', 'billing'].includes(localStorage.getItem('astrabot:studio')) ? 'chat' : (localStorage.getItem('astrabot:studio') || 'chat')),
-  recentRuns: JSON.parse(localStorage.getItem('astrabot:recentRuns') || '[]'),
-  workspaceNotes: localStorage.getItem('astrabot:workspaceNotes') || '',
+  studio: (['workspace', 'billing'].includes(safeStorageGet('astrabot:studio', '')) ? 'chat' : (safeStorageGet('astrabot:studio', 'chat') || 'chat')),
+  recentRuns: safeJsonParse(safeStorageGet('astrabot:recentRuns', '[]'), []),
+  workspaceNotes: safeStorageGet('astrabot:workspaceNotes', ''),
   bootstrap: {
     chatModels: DEFAULT_CHAT_MODELS,
     liveIntegrations: ['workspace_chat', 'balance', 'kling3', 'tts', 'songwriter', 'prompts'],
@@ -307,8 +307,8 @@ const state = {
   chat: {
     model: DEFAULT_CHAT_MODEL,
     mode: DEFAULT_CHAT_MODE,
-    temperature: Number(localStorage.getItem('astrabot:chatTemperature') || '0.6'),
-    maxTokens: Number(localStorage.getItem('astrabot:chatMaxTokens') || '900'),
+    temperature: Number(safeStorageGet('astrabot:chatTemperature', '0.6')),
+    maxTokens: Number(safeStorageGet('astrabot:chatMaxTokens', '900')),
     fableThinking: safeStorageGet('astrabot:chatFableThinking', '0') === '1',
     input: '',
     messages: readChatMessagesForSession(DEFAULT_CHAT_MODEL, DEFAULT_CHAT_MODE, { allowLegacy: true }),
@@ -1485,22 +1485,22 @@ function renderVideoEditor() {
 
 function writeStateSnapshot() {
   state.apiBaseUrl = FIXED_API_BASE;
-  localStorage.setItem('astrabot:studio', state.studio);
-  localStorage.removeItem('astrabot:apiBaseUrl');
-  localStorage.setItem('astrabot:authToken', state.authToken || '');
-  localStorage.setItem('astrabot:me', JSON.stringify(state.me || null));
-  localStorage.setItem('astrabot:authUiState', JSON.stringify(state.authUi || {}));
-  localStorage.setItem('astrabot:recentRuns', JSON.stringify(state.recentRuns.slice(0, 50)));
-  localStorage.setItem('astrabot:workspaceNotes', state.workspaceNotes);
-  localStorage.setItem('astrabot:chatModel', state.chat.model);
-  localStorage.setItem('astrabot:chatMode', state.chat.mode);
-  localStorage.setItem('astrabot:chatTemperature', String(state.chat.temperature));
-  localStorage.setItem('astrabot:chatMaxTokens', String(state.chat.maxTokens));
+  safeStorageSet('astrabot:studio', state.studio);
+  safeStorageRemove('astrabot:apiBaseUrl');
+  safeStorageSet('astrabot:authToken', state.authToken || '');
+  safeStorageSet('astrabot:me', JSON.stringify(state.me || null));
+  safeStorageSet('astrabot:authUiState', JSON.stringify(state.authUi || {}));
+  safeStorageSet('astrabot:recentRuns', JSON.stringify(state.recentRuns.slice(0, 50)));
+  safeStorageSet('astrabot:workspaceNotes', state.workspaceNotes);
+  safeStorageSet('astrabot:chatModel', state.chat.model);
+  safeStorageSet('astrabot:chatMode', state.chat.mode);
+  safeStorageSet('astrabot:chatTemperature', String(state.chat.temperature));
+  safeStorageSet('astrabot:chatMaxTokens', String(state.chat.maxTokens));
   safeStorageSet('astrabot:chatFableThinking', state.chat.fableThinking ? '1' : '0');
   persistCurrentChatSession();
-  localStorage.removeItem('astrabot:chatMessages');
-  localStorage.removeItem('astrabot:chatSummary');
-  localStorage.setItem('astrabot:videoState', JSON.stringify({
+  safeStorageRemove('astrabot:chatMessages');
+  safeStorageRemove('astrabot:chatSummary');
+  safeStorageSet('astrabot:videoState', JSON.stringify({
     provider: state.video.provider,
     model: state.video.model,
     mode: state.video.mode,
@@ -1536,8 +1536,8 @@ function writeStateSnapshot() {
     kling3NewShots: getKling3NewShots(),
     kling3NewElements: getKling3NewElements(),
   }));
-  localStorage.setItem('astrabot:videoEditorState', JSON.stringify(state.videoEditor));
-  localStorage.setItem('astrabot:imageState', JSON.stringify({
+  safeStorageSet('astrabot:videoEditorState', JSON.stringify(state.videoEditor));
+  safeStorageSet('astrabot:imageState', JSON.stringify({
     provider: state.image.provider,
     model: state.image.model,
     mode: state.image.mode,
@@ -1566,7 +1566,7 @@ function writeStateSnapshot() {
     statusText: state.image.statusText || '',
     requestStartedAt: state.image.requestStartedAt || '',
   }));
-  localStorage.setItem('astrabot:voiceState', JSON.stringify({
+  safeStorageSet('astrabot:voiceState', JSON.stringify({
     voiceId: state.voice.voiceId,
     modelId: state.voice.modelId,
     outputFormat: state.voice.outputFormat,
@@ -1586,10 +1586,10 @@ function writeStateSnapshot() {
     errorText: state.voice.errorText || '',
     lastGeneratedAt: state.voice.lastGeneratedAt || '',
   }));
-  localStorage.setItem('astrabot:voiceHistoryState', JSON.stringify({
+  safeStorageSet('astrabot:voiceHistoryState', JSON.stringify({
     selectedId: state.voiceHistory.selectedId || '',
   }));
-  localStorage.setItem('astrabot:musicState', JSON.stringify({
+  safeStorageSet('astrabot:musicState', JSON.stringify({
     ai: state.music.ai,
     backend: state.music.backend,
     mode: state.music.mode,
@@ -1639,10 +1639,10 @@ function writeStateSnapshot() {
     songwriterLastAnswer: state.music.songwriter.lastAnswer || '',
     songwriterMessages: Array.isArray(state.music.songwriter.messages) ? state.music.songwriter.messages.slice(-20) : [],
   }));
-  localStorage.setItem('astrabot:musicHistoryState', JSON.stringify({
+  safeStorageSet('astrabot:musicHistoryState', JSON.stringify({
     selectedId: state.musicHistory.selectedId || '',
   }));
-  localStorage.setItem('astrabot:siteBuilderState', JSON.stringify({
+  safeStorageSet('astrabot:siteBuilderState', JSON.stringify({
     selectedProjectId: state.siteBuilder.selectedProjectId || '',
     title: state.siteBuilder.create.title || '',
     briefRaw: state.siteBuilder.create.briefRaw || '',
