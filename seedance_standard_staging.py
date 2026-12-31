@@ -11,6 +11,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 
+from app.services.staging_video_parts import DOWNLOAD_ROUTE
 from seedance_toapis_stage import STAGING_REDIS_HOST, STAGING_SERVICES
 from toapis_staging import STAGING_SERVICE
 
@@ -441,6 +442,8 @@ document.querySelector('#tests').addEventListener('click', async event => {
     async def restrict(request: Request, call_next):
         nonlocal selected_until, prompt_until
         path = request.url.path
+        if request.method in {"GET", "HEAD"} and path.rpartition("/")[0] == "/api/workspace" + DOWNLOAD_ROUTE:
+            return await call_next(request)
         if request.method == "GET" and path in {"/webapp/kling", "/api/workspace/video/dubbing/options"}:
             return await call_next(request)
         if path == "/api/workspace/balance" or path.startswith("/api/workspace/video/dubbing/"):
