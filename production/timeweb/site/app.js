@@ -4872,8 +4872,8 @@ function setSession(payload) {
   state.authUi.registerPendingEmail = '';
   state.authUi.linkPendingEmail = '';
   state.authUi.resetPendingEmail = '';
-  localStorage.setItem('astrabot:authToken', state.authToken || '');
-  localStorage.setItem('astrabot:me', JSON.stringify(state.me || null));
+  safeStorageSet('astrabot:authToken', state.authToken || '');
+  safeStorageSet('astrabot:me', JSON.stringify(state.me || null));
   saveState();
   render();
   if (state.studio === 'history' && state.authToken) {
@@ -4915,8 +4915,8 @@ async function logoutWorkspace() {
   state.siteBuilder.selectedProject = null;
   state.siteBuilder.versions = [];
   state.siteBuilder.jobs = [];
-  localStorage.removeItem('astrabot:authToken');
-  localStorage.removeItem('astrabot:me');
+  safeStorageRemove('astrabot:authToken');
+  safeStorageRemove('astrabot:me');
   localStorage.removeItem('astrabot:partnerState');
   saveState();
   try {
@@ -5096,7 +5096,7 @@ async function loadMe() {
     const data = await res.json();
     state.me = data.user || null;
     state.balance = typeof data.balance_tokens !== 'undefined' ? Number(data.balance_tokens || 0) : state.balance;
-    localStorage.setItem('astrabot:me', JSON.stringify(state.me || null));
+    safeStorageSet('astrabot:me', JSON.stringify(state.me || null));
     saveState();
     return true;
   } catch (e) {
@@ -5108,8 +5108,8 @@ async function loadMe() {
     state.balanceHistory.loading = false;
     state.balanceHistory.loaded = false;
     state.balanceHistory.lastError = '';
-    localStorage.removeItem('astrabot:authToken');
-    localStorage.removeItem('astrabot:me');
+    safeStorageRemove('astrabot:authToken');
+    safeStorageRemove('astrabot:me');
     saveState();
     return false;
   }
@@ -12422,7 +12422,7 @@ function activateStudio(studio, options = {}) {
 function setAppView(view, options = {}) {
   const requestedView = view === 'workspace' ? 'workspace' : 'showcase';
   state.view = requestedView;
-  localStorage.setItem('astrabot:view', state.view);
+  safeStorageSet('astrabot:view', state.view);
   renderLandingView();
   if (options.updateHash !== false) {
     if (state.view === 'workspace') history.replaceState(null, '', '#workspace');
@@ -13244,7 +13244,7 @@ document.addEventListener('click', (e) => {
   }
   if (e.target.id === 'saveSettingsBtn') {
     state.apiBaseUrl = FIXED_API_BASE;
-    localStorage.removeItem('astrabot:apiBaseUrl');
+    safeStorageRemove('astrabot:apiBaseUrl');
     saveState();
     renderHeader();
     toast('success', 'Настройки сохранены', 'API Base URL зафиксирован: https://nabex.ru');
