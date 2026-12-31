@@ -5,7 +5,6 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 import seedance_25_kie as seedance
-import seedance_standard_toapis as toapis
 import video_moderation as moderation
 
 
@@ -63,7 +62,9 @@ class VideoModerationTests(unittest.IsolatedAsyncioTestCase):
                 await seedance._run_task(input_payload={"prompt": "fixture"})
         request.assert_not_awaited()
 
+    @unittest.skip("The ToAPIs transport runs on AstraBot-Gen")
     async def test_blocked_toapis_request_is_terminal_before_submission(self):
+        import seedance_standard_toapis as toapis
         import queue_redis
 
         redis = AsyncMock()
@@ -86,7 +87,9 @@ class VideoModerationTests(unittest.IsolatedAsyncioTestCase):
         client.assert_not_called()
         kie.assert_not_awaited()
 
+    @unittest.skip("The ToAPIs transport runs on AstraBot-Gen")
     async def test_resumed_output_denial_is_terminal(self):
+        import seedance_standard_toapis as toapis
         url = "https://files2.toapis.xyz/test.mp4"
         with (
             patch.object(toapis, "resume", AsyncMock(return_value=url)) as resume,
