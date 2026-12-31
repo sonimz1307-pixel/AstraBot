@@ -176,6 +176,12 @@ def create_app():
         path = Path(__file__).parent / "tests" / "fixtures" / "robot-stage25-720.webm"
         return FileResponse(path, media_type="video/webm")
 
+    @app.api_route("/staging/fixtures/kling3-new-download.mp4", methods=["GET", "HEAD"])
+    def kling_fixture_download():
+        path = Path(__file__).parent / "tests" / "fixtures" / "robot-stage25-720.mp4"
+        return FileResponse(path, media_type="video/mp4", filename="kling3-new-staging.mp4",
+                            headers={"Access-Control-Allow-Origin": "https://nabex-backend-stage.onrender.com"})
+
     @app.get("/staging/fixtures/standard-1080p.mp4")
     def standard_hd_fixture():
         path = Path(__file__).parent / "tests" / "fixtures" / "standard-1080p-stage.mp4"
@@ -224,10 +230,22 @@ async function playKlingFixture(generationId) {
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
   const fixtureSha256 = 'ef0c5e4dfe281efc72a5e9cc3c0ff4d456f7012ab0f7c1d3a920382237709370';
+  const isFixture = sha256 === fixtureSha256;
+  download.onclick = null;
+  const app = window.Telegram?.WebApp;
+  if (isFixture && app?.initData && app.isVersionAtLeast('8.0') && typeof app.downloadFile === 'function') {
+    download.onclick = event => {
+      event.preventDefault();
+      app.downloadFile({
+        url: new URL('/staging/fixtures/kling3-new-download.mp4', location.origin).href,
+        file_name: generationId+'.mp4'
+      });
+    };
+  }
   const player = document.querySelector('#tests video');
   if (player.src.startsWith('blob:')) URL.revokeObjectURL(player.src);
   // Telegram Desktop can reject H.264. Play the transcode only for the exact source.
-  player.src = sha256 === fixtureSha256
+  player.src = isFixture
     ? '/staging/fixtures/robot-stage25-720p.webm'
     : URL.createObjectURL(new Blob([bytes], {type:'video/mp4'}));
   player.hidden = false;
@@ -505,6 +523,8 @@ document.querySelector('#tests').addEventListener('click', async event => {
     async def restrict(request: Request, call_next):
         nonlocal selected_until, prompt_until
         path = request.url.path
+        if path == "/staging/fixtures/kling3-new-download.mp4" and request.method in {"GET", "HEAD"}:
+            return await call_next(request)
         if request.method in {"GET", "HEAD"} and path.rpartition("/")[0] == "/api/workspace" + DOWNLOAD_ROUTE:
             return await call_next(request)
         if request.method == "GET" and path in {"/webapp/kling", "/api/workspace/video/dubbing/options"}:
