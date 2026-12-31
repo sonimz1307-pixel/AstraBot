@@ -1876,12 +1876,6 @@ def _build_workspace_video_access_urls(*, storage_path: Optional[str], fallback_
             signed_url = _absolutize_supabase_url(_extract_storage_signed_url(signed_result))
         except Exception:
             signed_url = None
-        if not signed_url:
-            try:
-                public_result = supabase.storage.from_(_WORKSPACE_VIDEOS_BUCKET).get_public_url(storage_path_text)
-                signed_url = _absolutize_supabase_url(_extract_storage_public_url(public_result))
-            except Exception:
-                signed_url = None
 
     access_url = signed_url or fallback_text
     return {

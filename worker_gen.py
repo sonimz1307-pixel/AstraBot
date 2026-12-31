@@ -2121,7 +2121,40 @@ async def _deliver_magi2_telegram(job: Dict[str, Any]) -> None:
         )
         url = access["signed_url"]
         if not url:
-            raise RuntimeError("MAGI-2 archive does not have a signed download URL yet")
+            # Recover the already completed provider task. Do not submit or bill again.
+            from magi2_workspace import _archive_exact_video
+
+            model = str(row.get("model") or job.get("model") or "magi-2")
+            task_id = str(row.get("task_id") or "")
+            if not task_id or model != str(job.get("model") or "magi-2"):
+                raise RuntimeError("The archived video cannot be matched to its original task")
+            if workspace.supabase is None:
+                raise RuntimeError("The archive storage is unavailable")
+            try:
+                confirm = await asyncio.to_thread(
+                    workspace.supabase.storage.from_(workspace._WORKSPACE_VIDEOS_BUCKET).create_signed_url,
+                    row["storage_path"], 86400,
+                )
+                url = workspace._absolutize_supabase_url(workspace._extract_storage_signed_url(confirm))
+                if not url:
+                    raise RuntimeError("The archive did not return a usable signed URL")
+            except Exception as exc:
+                detail = exc.args[0] if exc.args else None
+                if not isinstance(detail, dict) or detail.get("error") != "not_found":
+                    raise
+        if not url:
+            source = await seedance_standard_toapis.resume(task_id, model=model)
+            await _archive_exact_video(
+                workspace, chat_id, generation_id, source, int(row["duration_sec"]),
+                str(row["resolution"]), **({"require_audio": True} if model == "muse-video-2" else {}),
+            )
+            row = workspace.get_workspace_generation_row(chat_id, generation_id)
+            if row and row["status"] == "completed":
+                url = workspace._build_workspace_video_access_urls(
+                    storage_path=row.get("storage_path"), fallback_url=None, expires_in=86400,
+                )["signed_url"]
+            if not url:
+                raise RuntimeError("The restored video has no signed download URL")
         size = int(row.get("file_size_bytes") or 0)
         if 0 < size < 50_000_000:
             path, downloaded_bytes, _ = await workspace._download_video_to_tempfile(url)
