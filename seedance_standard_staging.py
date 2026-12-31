@@ -197,11 +197,38 @@ def create_app():
 <form id="magi-frame"><h2>MAGI-2</h2>
 <label>Первый кадр (PNG) <input type="file" name="start_frame" accept="image/png" required></label>
 <button>Отправить кадр в тестовую очередь</button><output></output></form>
+<label>ID готовой заявки Kling <input id="kling-result" type="text" maxlength="36"></label>
+<button type="button" id="open-kling-result">Открыть готовый Kling</button>
 <p id="generation" aria-live="polite"></p><video controls playsinline hidden style="width:100%"></video></section></main>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script>
 const statusBox = document.querySelector('[role=status]');
 const submit = document.querySelector('button');
+async function playKlingFixture(generationId) {
+  const response = await fetch('/api/workspace/history/'+encodeURIComponent(generationId)+'/download');
+  if (!response.ok) throw Error('MP4 недоступен ('+response.status+').');
+  const blob = await response.blob();
+  const player = document.querySelector('#tests video');
+  if (player.src.startsWith('blob:')) URL.revokeObjectURL(player.src);
+  player.src = URL.createObjectURL(new Blob([blob], {type:'video/mp4'}));
+  player.hidden = false;
+}
+document.querySelector('#open-kling-result').addEventListener('click', async () => {
+    const klingReceipt = document.querySelector('#kling-result').value.trim();
+    const status = document.querySelector('#generation');
+    if (!/^[0-9a-f-]{36}$/i.test(klingReceipt)) {
+      status.textContent = 'Введите ID готовой заявки Kling.';
+      return;
+    }
+    try {
+      const response = await fetch('/api/workspace/history/'+encodeURIComponent(klingReceipt), {cache:'no-store'});
+      if (!response.ok) throw Error('Заявка недоступна ('+response.status+').');
+      const {item} = await response.json();
+      if (item?.model !== 'kling-3.0-new' || item?.status !== 'completed') throw Error('Ролик Kling не готов.');
+      await playKlingFixture(klingReceipt);
+      status.textContent = klingReceipt+' · completed';
+    } catch(error) { status.textContent = error.message; }
+});
 const openHappyWan = new URLSearchParams(location.search).get('flow') === 'happywan';
 function showTests(message) {
   if (openHappyWan) {
@@ -362,6 +389,10 @@ document.querySelector('#tests').addEventListener('click', async event => {
       status.textContent = job.generation_id+' · '+item.status;
       if (item.status==='failed') return;
       if (item.status==='completed') {
+        if (kling) {
+          await playKlingFixture(job.generation_id);
+          return;
+        }
         const player=document.querySelector('video');
         player.src='/api/workspace/history/'+encodeURIComponent(job.generation_id)+'/download';
         player.hidden=false;
