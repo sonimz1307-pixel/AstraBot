@@ -240,6 +240,11 @@ async def _wait(client, task_id, *, polls=12):
         if status == "completed":
             url = _media_url(result)
             if url:
+                from video_moderation import VideoModerationDenied, review_delivery
+                try:
+                    await review_delivery(url)
+                except VideoModerationDenied as exc:
+                    raise ToAPIsFailed(str(exc)) from exc
                 return url
         if index + 1 < polls:
             await asyncio.sleep(5)
@@ -263,6 +268,12 @@ async def run(source, *, job_id, on_task_id, model=STANDARD_MODEL):
     state_key = f"nabex:seedance-toapis:submission:{job_id}"
     payload = _payload(source, business_id, model)
     redis = await get_redis()
+    from video_moderation import VideoModerationDenied, all_models_enabled, enabled, review_toapis_submission
+    if all_models_enabled() or (PROFILES[model].api_model == "seedance-2-5" and enabled()):
+        try:
+            await review_toapis_submission(redis, state_key, source)
+        except VideoModerationDenied as exc:
+            raise ToAPIsFailed(str(exc)) from exc
     async with _client(model) as client:
         if await redis.set(state_key, "reserved", nx=True):
             try:
@@ -279,6 +290,8 @@ async def run(source, *, job_id, on_task_id, model=STANDARD_MODEL):
             task_id = await redis.get(state_key)
             if isinstance(task_id, bytes):
                 task_id = task_id.decode()
+            if task_id == "rejected:moderation":
+                raise ToAPIsFailed("Проверка содержимого NABEX остановила задачу.")
             if isinstance(task_id, str) and task_id.startswith("rejected:"):
                 raise ToAPIsFailed(f"ToAPIs rejected the request ({task_id.split(':', 1)[1]})")
 

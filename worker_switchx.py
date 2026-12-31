@@ -1005,6 +1005,8 @@ async def handle_switchx_job(job: Dict[str, Any]) -> None:
     try:
         video_bytes, video_ext = await tg_download_file_bytes(video_file_id)
         ref_bytes, ref_ext = await tg_download_file_bytes(reference_file_id)
+        from video_moderation import review_bytes, review_input
+        await review_input(prompt, images=(ref_bytes,), videos=(video_bytes,))
 
         client = SwitchXClient()
         source_upload = await client.create_and_upload(
@@ -1049,6 +1051,7 @@ async def handle_switchx_job(job: Dict[str, Any]) -> None:
                 pass
 
         out_bytes = await http_get_bytes(result.render_url, timeout=300.0)
+        await review_bytes(out_bytes, video=True)
         await tg_send_video_bytes(
             chat_id,
             out_bytes,
@@ -1114,6 +1117,8 @@ async def handle_sora_job(job: Dict[str, Any]) -> None:
     prog_task = asyncio.create_task(_progress_loop())
 
     try:
+        from video_moderation import review_bytes, review_input
+        await review_input(prompt)
         created = await sora_create_video(
             prompt=prompt,
             duration=duration,
@@ -1146,6 +1151,7 @@ async def handle_sora_job(job: Dict[str, Any]) -> None:
                 pass
 
         video_bytes = await sora_download_video(video_id)
+        await review_bytes(video_bytes, video=True)
         await tg_send_video_bytes(
             chat_id,
             video_bytes,
@@ -1494,6 +1500,8 @@ async def handle_topaz_video_job(job: Dict[str, Any]) -> None:
     await tg_send_message(chat_id, f"⏳ Topaz Видео: запускаю апскейл ({preset_slug}, {duration_sec or '?'} сек)…")
 
     try:
+        from video_moderation import review_bytes
+        await review_bytes(src_bytes, video=True)
         result = await run_topaz_video_upscale(
             TopazVideoParams(
                 video_url=public_input_url,
@@ -1507,6 +1515,7 @@ async def handle_topaz_video_job(job: Dict[str, Any]) -> None:
             raise ReplicateError("Topaz Video returned empty output_url")
         out_ext = _ext_from_url(out_url, default="mp4")
         out_bytes = await download_bytes(workspace_storage_download_url(out_url), timeout_sec=900.0)
+        await review_bytes(out_bytes, video=True)
 
         public_output_url = ""
         try:

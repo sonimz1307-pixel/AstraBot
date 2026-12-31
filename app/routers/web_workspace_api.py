@@ -3036,6 +3036,8 @@ async def _run_workspace_video_job(
     happywan_charge: Optional[Dict[str, Any]] = None,
     seedance_backend: str = "kie",
 ) -> bool:
+    import video_moderation as moderation
+
     refund_reason = _canonical_workspace_video_refund_reason(provider, refund_reason)
     if (provider in {"seedance25", "wan3", "happywan"} or seedance_backend == "toapis") and supabase is not None:
         row = {}
@@ -3066,6 +3068,22 @@ async def _run_workspace_video_job(
     try:
         provider_mode = normalize_grok_provider_mode(provider_mode or "normal")
         provider_video_url: Optional[str] = None
+        if provider != "seedance25" and not resume_task_id:
+            try:
+                await moderation.review_input(
+                    prompt,
+                    images=[start_frame, end_frame, last_frame, avatar_image, *reference_images],
+                    videos=[motion_video, *reference_video_clips],
+                    image_urls=[start_frame_url, last_frame_url, reference_image_url,
+                                *(reference_image_urls_direct or ())],
+                    video_urls=reference_video_urls_direct or (),
+                )
+            except moderation.VideoModerationDenied as exc:
+                if provider == "happywan":
+                    raise HappyWanTaskFailedError(str(exc)) from exc
+                if provider == "wan3":
+                    raise Wan3TaskFailedError(str(exc)) from exc
+                raise
 
         async def _persist_seedance_kie_task_id(task_id: str) -> None:
             nonlocal seedance25_task_id
@@ -3310,6 +3328,8 @@ async def _run_workspace_video_job(
                 if not source_video_url:
                     raise RuntimeError("Не удалось получить URL исходного видео для Google Omni Flash Video Edit")
                 source_video_end = int(max(1, min(float(KIE_OMNI_VIDEO_EDIT_MAX_DURATION_SEC), source_duration)))
+            if moderation.all_models_enabled() and source_video_url:
+                await moderation.review_media(source_video_url, video=True)
             provider_video_url = await run_gemini_omni_video(
                 user_id=user_id,
                 prompt=prompt,
@@ -3592,6 +3612,7 @@ async def _run_workspace_video_job(
             if status != "completed":
                 raise RuntimeError(f"Unexpected Sora status: {status}")
             video_bytes = await _sora_download_video_workspace(provider_task_id)
+            await moderation.review_bytes(video_bytes, video=True)
             await _finalize_workspace_generation_from_bytes(
                 generation_id=generation_id,
                 user_id=user_id,
@@ -3630,6 +3651,7 @@ async def _run_workspace_video_job(
                 local_source_path, _, downloaded_ctype = await _download_video_to_tempfile(source_url)
                 if downloaded_ctype:
                     source_content_type = downloaded_ctype
+                await moderation.review_local_file(local_source_path, video=True)
                 meta = probe_media(local_source_path)
                 frame_count = int(meta.get("frame_count") or 0)
                 width = int(meta.get("width") or 0)
@@ -3693,6 +3715,16 @@ async def _run_workspace_video_job(
 
         if not provider_video_url:
             raise RuntimeError("Provider did not return video url")
+
+        if provider != "seedance25":
+            try:
+                await moderation.review_delivery(provider_video_url)
+            except moderation.VideoModerationDenied as exc:
+                if provider == "happywan":
+                    raise HappyWanTaskFailedError(str(exc)) from exc
+                if provider == "wan3":
+                    raise Wan3TaskFailedError(str(exc)) from exc
+                raise
 
         await _finalize_workspace_generation_from_url(
             generation_id=generation_id,
@@ -3796,6 +3828,15 @@ async def _run_workspace_video_job(
                 )
             except Exception:
                 pass
+        return False
+    except moderation.VideoModerationDenied as e:
+        _mark_workspace_generation_failed(generation_id, str(e), error_code="content_policy_rejected")
+        if int(charge_tokens or 0) > 0:
+            await asyncio.to_thread(
+                moderation.refund_legacy_denial, add_tokens, int(user_id), int(charge_tokens),
+                reason=str(refund_reason), ref_id=charge_ref_id,
+                meta={"origin": "workspace_video", "generation_id": generation_id, "stage": "moderation_denied"},
+            )
         return False
     except (Kling3Error, KlingFlowError, VeoFlowError, Veo31FastRelaxError, GrokVideoError, PixVerseC1Error, SwitchXError, ValueError, RuntimeError, TimeoutError) as e:
         if provider == "happywan":
