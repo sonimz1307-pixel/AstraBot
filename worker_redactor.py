@@ -651,6 +651,23 @@ async def _handle_kling3_kie(job: Dict[str, Any], sem: asyncio.Semaphore) -> Non
                         await tg_send_video_url(chat_id, video_url, caption="✅ Kling 3.0 - New готов")
             print(f"[redactor/kling3_kie] completed job={job_id} taskId={task_id}", flush=True)
         except Exception as exc:
+            detail = moderation.failure_reason(exc)
+            if detail:
+                if charge_tokens > 0:
+                    await asyncio.to_thread(
+                        moderation.refund_legacy_denial, add_tokens, user_id, charge_tokens,
+                        reason=refund_reason, ref_id=charge_ref_id or job_id,
+                        meta={"origin": origin or "kling3_kie", "job_id": job_id, "stage": "moderation_denied"},
+                    )
+                if origin == "workspace":
+                    from app.routers import web_workspace_api as ww
+                    ww._mark_workspace_generation_failed(
+                        job.get("generation_id"), moderation.with_confirmed_refund(detail, charge_tokens),
+                        error_code="content_policy_rejected",
+                    )
+                elif chat_id := int(job.get("chat_id") or 0):
+                    await tg_send_message(chat_id, await moderation.telegram_refund_notice(f"❌ {detail}", charge_tokens, user_id))
+                return
             if charge_tokens > 0 and user_id > 0:
                 try:
                     add_tokens(user_id, charge_tokens, reason=refund_reason, ref_id=charge_ref_id or None, meta={"origin": origin or "kling3_kie", "job_id": job_id, "error": str(exc)[:300]})
@@ -736,6 +753,8 @@ async def _seedance25_finalize_tg_failure(
     job_id: str,
     chat_id: int,
     detail: str,
+    refunded_tokens: int = 0,
+    user_id: int = 0,
     recovery_snapshot: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Notify the Telegram user before allowing the reliable job to be ACKed.
@@ -767,9 +786,12 @@ async def _seedance25_finalize_tg_failure(
 
     if int(chat_id or 0) > 0:
         try:
+            from video_moderation import telegram_refund_notice
+
+            notice = await telegram_refund_notice(f"❌ Seedance 2.5: {clean_detail}", refunded_tokens, user_id or int(chat_id))
             message_id = await tg_send_message(
                 int(chat_id),
-                f"❌ Seedance 2.5: ошибка генерации. Токены возвращены.\n{clean_detail}",
+                notice,
                 reply_markup=_seedance25_recovery_keyboard(job_id),
             )
         except Exception as exc:
@@ -888,6 +910,7 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
         recovered_chat_id = _safe_int(job.get("chat_id"))
         await _seedance25_finalize_tg_failure(
             job_id=job_id,
+            refunded_tokens=charge_tokens, user_id=user_id,
             chat_id=recovered_chat_id,
             detail=str(state.get("error") or "временная ошибка worker"),
             recovery_snapshot=job.get("recovery_snapshot") if isinstance(job.get("recovery_snapshot"), dict) else None,
@@ -1118,6 +1141,7 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
                 raise
             await _seedance25_finalize_tg_failure(
                 job_id=job_id,
+                refunded_tokens=charge_tokens, user_id=user_id,
                 chat_id=chat_id,
                 detail=str(exc),
                 recovery_snapshot=job.get("recovery_snapshot") if isinstance(job.get("recovery_snapshot"), dict) else None,
@@ -1157,6 +1181,7 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
                 raise
             await _seedance25_finalize_tg_failure(
                 job_id=job_id,
+                refunded_tokens=charge_tokens, user_id=user_id,
                 chat_id=chat_id,
                 detail=str(exc),
                 recovery_snapshot=job.get("recovery_snapshot") if isinstance(job.get("recovery_snapshot"), dict) else None,

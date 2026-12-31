@@ -526,7 +526,12 @@ async def process_tg_kling45_video_job(
         if not refunded:
             raise RuntimeError("Kling 4.5 terminal failure refund was not confirmed") from exc
         try:
-            await _tg_send_message(chat_id, f"❌ Kling 4.5 не смог создать видео. Токены возвращены.\\n{str(exc)[:700]}")
+            if detail := moderation.failure_reason(exc):
+                await _tg_send_message(
+                    chat_id, await moderation.telegram_refund_notice(f"❌ {detail}", charge_tokens, user_id),
+                )
+            else:
+                await _tg_send_message(chat_id, f"❌ Kling 4.5 не смог создать видео. Токены возвращены.\\n{str(exc)[:700]}")
         except Exception:
             pass
         return False
@@ -735,7 +740,12 @@ async def process_tg_happywan_video_job(
     except (HappyWanTaskFailedError, moderation.VideoModerationDenied) as exc:
         await _refund("provider_terminal_fail", exc)
         try:
-            await _tg_send_message(chat_id, f"❌ HappyWan не смог создать видео. Токены возвращены.\\n{str(exc)[:700]}")
+            if detail := moderation.failure_reason(exc):
+                await _tg_send_message(
+                    chat_id, await moderation.telegram_refund_notice(f"❌ {detail}", charge_tokens, user_id),
+                )
+            else:
+                await _tg_send_message(chat_id, f"❌ HappyWan не смог создать видео. Токены возвращены.\\n{str(exc)[:700]}")
         except Exception:
             pass
         return False
@@ -909,7 +919,12 @@ async def process_tg_wan3_video_job(
         # after refund do not justify another provider generation.
         await _refund("provider_terminal_fail", exc)
         try:
-            await _tg_send_message(chat_id, f"❌ Wan 3.0 не смог создать видео. Токены возвращены.\n{str(exc)[:700]}")
+            if detail := moderation.failure_reason(exc):
+                await _tg_send_message(
+                    chat_id, await moderation.telegram_refund_notice(f"❌ {detail}", charge_tokens, user_id),
+                )
+            else:
+                await _tg_send_message(chat_id, f"❌ Wan 3.0 не смог создать видео. Токены возвращены.\n{str(exc)[:700]}")
         except Exception:
             pass
         return False
@@ -935,9 +950,9 @@ async def _settle_tg_video_moderation(job: Dict[str, Any], reason: str, error: E
             reason=reason, ref_id=str(job.get("charge_ref_id") or ""),
             meta={"stage": "moderation_denied", "job_id": str(job.get("job_id") or "")},
         )
-    message = f"❌ {error}"
-    if tokens > 0:
-        message += f" Возвращено токенов: {tokens}."
+    message = await moderation.telegram_refund_notice(
+        f"❌ {error}", tokens, int(job["user_id"]),
+    )
     await _tg_send_message(int(job["chat_id"]), message)
 
 

@@ -1065,6 +1065,17 @@ async def handle_switchx_job(job: Dict[str, Any]) -> None:
             await prog_task
         except Exception:
             pass
+        from video_moderation import failure_reason, refund_legacy_denial, telegram_refund_notice
+
+        if detail := failure_reason(e):
+            if charge_tokens > 0:
+                await asyncio.to_thread(
+                    refund_legacy_denial, add_tokens, user_id, int(charge_tokens),
+                    reason="switchx_video_refund", ref_id=str(job.get("charge_ref_id") or job.get("job_id") or ""),
+                    meta={"stage": "moderation_denied"},
+                )
+            await tg_send_message(chat_id, await telegram_refund_notice(f"❌ {detail}", int(charge_tokens or 0), user_id))
+            return
         if charge_tokens > 0:
             try:
                 add_tokens(user_id, int(charge_tokens), reason="switchx_video_refund", meta={"error": str(e)[:300]})
@@ -1165,6 +1176,17 @@ async def handle_sora_job(job: Dict[str, Any]) -> None:
             await prog_task
         except Exception:
             pass
+        from video_moderation import failure_reason, refund_legacy_denial, telegram_refund_notice
+
+        if detail := failure_reason(e):
+            if charge_tokens > 0:
+                await asyncio.to_thread(
+                    refund_legacy_denial, add_tokens, user_id, int(charge_tokens),
+                    reason="sora_video_refund", ref_id=str(job.get("charge_ref_id") or job.get("job_id") or ""),
+                    meta={"stage": "moderation_denied"},
+                )
+            await tg_send_message(chat_id, await telegram_refund_notice(f"❌ {detail}", int(charge_tokens or 0), user_id))
+            return
         if charge_tokens > 0:
             try:
                 add_tokens(user_id, int(charge_tokens), reason="sora_video_refund", meta={"error": str(e)[:300]})
@@ -1540,6 +1562,17 @@ async def handle_topaz_video_job(job: Dict[str, Any]) -> None:
             reply_markup=menu_markup,
         )
     except Exception as e:
+        from video_moderation import failure_reason, refund_legacy_denial, telegram_refund_notice
+
+        if detail := failure_reason(e):
+            if charge_tokens > 0:
+                await asyncio.to_thread(
+                    refund_legacy_denial, add_tokens, user_id, int(charge_tokens),
+                    reason="topaz_video_upscale_refund", ref_id=str(job.get("charge_ref_id") or job.get("job_id") or ""),
+                    meta={"stage": "moderation_denied"},
+                )
+            await tg_send_message(chat_id, await telegram_refund_notice(f"❌ {detail}", int(charge_tokens or 0), user_id))
+            return
         if charge_tokens > 0:
             try:
                 add_tokens(user_id, int(charge_tokens), reason=refund_reason, meta={"error": str(e)[:300], "job_type": "topaz_video_upscale"})
