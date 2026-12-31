@@ -333,10 +333,13 @@ async def run_kling3_motion_kie_from_bytes(
     bill_user: bool = True,
     billing_meta: Optional[Dict[str, Any]] = None,
 ) -> str:
+    import video_moderation as moderation
+
     if not avatar_bytes:
         raise Kling3MotionKieError("Kling 3.0 Motion Control requires character image bytes")
     if not motion_video_bytes:
         raise Kling3MotionKieError("Kling 3.0 Motion Control requires reference video bytes")
+    await moderation.review_input(prompt, images=(avatar_bytes,), videos=(motion_video_bytes,))
 
     seconds = int(duration_seconds or 0)
     if seconds <= 0:
@@ -397,6 +400,7 @@ async def run_kling3_motion_kie_from_bytes(
             resolution=normalized_resolution,
             character_orientation=character_orientation,
         )
+        await moderation.review_delivery(out_url)
         if bill_user and job_id:
             confirm_kling_job(
                 job_id,

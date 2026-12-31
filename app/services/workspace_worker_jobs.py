@@ -6,6 +6,7 @@ import os
 from typing import Any, Callable, Dict, List, Optional
 
 import httpx
+import video_moderation as moderation
 
 from nano_banana_2_piapi import handle_nano_banana_2
 from nano_banana_pro_new_kie import handle_nano_banana_pro_new
@@ -493,6 +494,8 @@ async def process_tg_kling45_video_job(
         raise RuntimeError("Kling 4.5 requires a durable provider taskId callback")
 
     try:
+        if not resume_task_id:
+            await moderation.review_input(prompt, image_urls=(start_frame_url, end_frame_url))
         _task_id, _raw_task, video_url = await run_kling45_task_and_wait(
             prompt=prompt,
             duration=duration,
@@ -505,13 +508,14 @@ async def process_tg_kling45_video_job(
         )
         if not video_url:
             raise Kling45TaskPendingError("Kling 4.5 completed without a confirmed result URL")
+        await moderation.review_delivery(video_url)
         try:
             await _tg_send_video_url(chat_id, video_url, caption="✅ Kling 4.5 готов")
         except Exception as exc:
             # Delivery can be retried by querying the same persisted provider task.
             raise Kling45TaskPendingError(f"Kling 4.5 result delivery needs retry: {exc}") from exc
         return True
-    except Kling45TaskFailedError as exc:
+    except (Kling45TaskFailedError, moderation.VideoModerationDenied) as exc:
         refunded = await asyncio.to_thread(
             refund_kling45_once,
             user_id,
@@ -691,6 +695,10 @@ async def process_tg_happywan_video_job(
         if provider_mode == "edit":
             duration = -1
 
+        if not known_task_id:
+            await moderation.review_input(
+                prompt, images=(first_frame, last_frame), image_urls=image_urls, video_urls=video_urls,
+            )
         video_url = await run_happywan_video(
             user_id=user_id,
             job_id=job_id,
@@ -714,6 +722,7 @@ async def process_tg_happywan_video_job(
         )
         if not video_url:
             raise HappyWanTaskPendingError(f"HappyWan returned no result URL for taskId={known_task_id or 'unknown'}")
+        await moderation.review_delivery(video_url)
         try:
             await _tg_send_video_url(chat_id, video_url, caption="✅ HappyWan готов")
         except Exception as exc:
@@ -724,7 +733,7 @@ async def process_tg_happywan_video_job(
         raise
     except HappyWanTaskPendingError:
         raise
-    except HappyWanTaskFailedError as exc:
+    except (HappyWanTaskFailedError, moderation.VideoModerationDenied) as exc:
         await _refund("provider_terminal_fail", exc)
         try:
             await _tg_send_message(chat_id, f"❌ HappyWan не смог создать видео. Токены возвращены.\\n{str(exc)[:700]}")
@@ -866,6 +875,9 @@ async def process_tg_wan3_video_job(
             elif mode != "text_to_video":
                 raise Wan3KieError(f"Unsupported Wan 3.0 mode: {mode}")
 
+            await moderation.review_input(
+                prompt, images=(first_frame, last_frame), image_urls=image_urls, video_urls=video_urls,
+            )
             provider_video_url = await run_wan3_video(
                 user_id=user_id,
                 prompt=prompt,
@@ -883,6 +895,7 @@ async def process_tg_wan3_video_job(
 
         if not provider_video_url:
             raise Wan3TaskPendingError(f"Wan 3.0 returned no result URL for taskId={known_task_id or 'unknown'}")
+        await moderation.review_delivery(provider_video_url)
         try:
             await _tg_send_video_url(chat_id, provider_video_url, caption="✅ Wan 3.0 готов")
         except Exception as exc:
@@ -892,7 +905,7 @@ async def process_tg_wan3_video_job(
 
     except Wan3TaskPendingError:
         raise
-    except Wan3TaskFailedError as exc:
+    except (Wan3TaskFailedError, moderation.VideoModerationDenied) as exc:
         # Explicit provider terminal failure. Refund is idempotent; delivery errors
         # after refund do not justify another provider generation.
         await _refund("provider_terminal_fail", exc)
@@ -913,6 +926,20 @@ async def process_tg_wan3_video_job(
         except Exception:
             pass
         return False
+
+
+async def _settle_tg_video_moderation(job: Dict[str, Any], reason: str, error: Exception) -> None:
+    tokens = int(job.get("charge_tokens") or 0)
+    if tokens > 0:
+        await asyncio.to_thread(
+            moderation.refund_legacy_denial, add_tokens, int(job["user_id"]), tokens,
+            reason=reason, ref_id=str(job.get("charge_ref_id") or ""),
+            meta={"stage": "moderation_denied", "job_id": str(job.get("job_id") or "")},
+        )
+    message = f"❌ {error}"
+    if tokens > 0:
+        message += f" Возвращено токенов: {tokens}."
+    await _tg_send_message(int(job["chat_id"]), message)
 
 
 async def process_tg_veo_relax_video_job(job: Dict[str, Any]) -> None:
@@ -941,6 +968,7 @@ async def process_tg_veo_relax_video_job(job: Dict[str, Any]) -> None:
             frame_urls.append(start_url)
             if last_url:
                 frame_urls.append(last_url)
+        await moderation.review_input(prompt, image_urls=frame_urls)
         video_url = await run_veo31_fast_relax(
             user_id=user_id,
             prompt=prompt,
@@ -952,7 +980,10 @@ async def process_tg_veo_relax_video_job(job: Dict[str, Any]) -> None:
         )
         if not video_url:
             raise Veo31FastRelaxError("Veo 3.1 Fast Relax did not return video url")
+        await moderation.review_delivery(video_url)
         await _tg_send_video_url(chat_id, video_url, caption="✅ Veo 3.1 Fast Relax готов")
+    except moderation.VideoModerationDenied as exc:
+        await _settle_tg_video_moderation(job, refund_reason, exc)
     except Exception as e:
         if charge_tokens > 0:
             try:
@@ -993,6 +1024,7 @@ async def process_tg_kling3_turbo_video_job(job: Dict[str, Any]) -> None:
         if mode == "image_to_video" and not start_frame_url:
             raise RuntimeError("Для Kling 3.0 Turbo Image → Video нужен start frame")
 
+        await moderation.review_input(prompt, image_urls=(start_frame_url,))
         _task_id, _raw_task, video_url = await run_kling3_turbo_task_and_wait(
             prompt=prompt,
             duration=duration,
@@ -1004,7 +1036,10 @@ async def process_tg_kling3_turbo_video_job(job: Dict[str, Any]) -> None:
         )
         if not video_url:
             raise RuntimeError("Kling 3.0 Turbo did not return video url")
+        await moderation.review_delivery(video_url)
         await _tg_send_video_url(chat_id, video_url, caption="✅ Kling 3.0 Turbo готов")
+    except moderation.VideoModerationDenied as exc:
+        await _settle_tg_video_moderation(job, refund_reason, exc)
     except Exception as e:
         if charge_tokens > 0:
             try:
@@ -1055,6 +1090,7 @@ async def process_tg_grok_video_job(job: Dict[str, Any]) -> None:
         start_frame_url = str(job.get("start_frame_url") or "").strip()
         if mode == "image_to_video" and not start_frame_url:
             raise GrokVideoError(f"Для {display_name} Image → Video нужен start frame")
+        await moderation.review_input(prompt, image_urls=(start_frame_url,))
         if is_grok15_model(model):
             if mode != "image_to_video":
                 raise GrokVideoError("Grok 1.5 Preview поддерживает только Image → Video")
@@ -1086,7 +1122,10 @@ async def process_tg_grok_video_job(job: Dict[str, Any]) -> None:
             )
         if not video_url:
             raise GrokVideoError("Grok did not return video url")
+        await moderation.review_delivery(video_url)
         await _tg_send_video_url(chat_id, video_url, caption=f"✅ {display_name} готов")
+    except moderation.VideoModerationDenied as exc:
+        await _settle_tg_video_moderation(job, refund_reason, exc)
     except Exception as e:
         if charge_tokens > 0:
             try:
@@ -1162,6 +1201,7 @@ async def process_tg_omni_flash_video_job(job: Dict[str, Any]) -> None:
             raise GeminiOmniVideoError("Для Google Omni Flash нужен хотя бы один reference image")
         if mode == "video_edit" and len(refs) > 5:
             raise GeminiOmniVideoError("Для Google Omni Flash Video Edit доступно максимум 5 фото-референсов")
+        await moderation.review_input(prompt, image_urls=refs, video_urls=(source_video_url,))
         video_url = await run_gemini_omni_video(
             user_id=user_id,
             prompt=prompt,
@@ -1175,10 +1215,13 @@ async def process_tg_omni_flash_video_job(job: Dict[str, Any]) -> None:
         )
         if not video_url:
             raise GeminiOmniVideoError("Google Omni Flash did not return video url")
+        await moderation.review_delivery(video_url)
         if resolution == "4k":
             await _tg_send_message(chat_id, f"✅ Google Omni Flash готов:\n{video_url}")
         else:
             await _tg_send_video_url(chat_id, video_url, caption="✅ Google Omni Flash готов")
+    except moderation.VideoModerationDenied as exc:
+        await _settle_tg_video_moderation(job, refund_reason, exc)
     except Exception as e:
         if charge_tokens > 0:
             try:

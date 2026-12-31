@@ -507,7 +507,7 @@ async def wait_seedance25_task(task_id: str) -> str:
                 result = data.get("resultJson") or data.get("result") or data.get("output")
                 video_url = _extract_video_url(result)
                 if video_url:
-                    return video_url
+                    return await _moderated_result(video_url)
                 # A success state without a downloadable URL is already a paid
                 # provider success, so it must never be auto-refunded. Give KIE
                 # time to finish publishing resultJson and then resume later.
@@ -528,19 +528,36 @@ async def wait_seedance25_task(task_id: str) -> str:
             await asyncio.sleep(max(1.0, SEEDANCE25_POLL_SECONDS))
 
 
+async def _moderated_result(url: str) -> str:
+    from video_moderation import VideoModerationDenied, review_result
+
+    try:
+        return await review_result(url)
+    except VideoModerationDenied as exc:
+        raise Seedance25TaskFailedError(str(exc)) from exc
+
+
 async def wait_seedance25_toapis_task(task_id: str, model: str) -> str:
     import seedance_standard_toapis as adapter
 
     try:
-        return await adapter.resume(task_id, model=normalize_seedance25_model(model))
+        url = await adapter.resume(task_id, model=normalize_seedance25_model(model))
     except adapter.ToAPIsFailed as exc:
         raise Seedance25TaskFailedError(str(exc)) from exc
     except Exception as exc:
         raise Seedance25TaskPendingError(str(exc)) from exc
+    return await _moderated_result(url)
 
 
 async def _run_task(*, input_payload: Dict[str, Any], on_task_id: Optional[Callable[[str], Any]] = None, resume_task_id: str = "", toapis_job_id: str = "") -> str:
     task_id = str(resume_task_id or "").strip()
+    if not task_id and not toapis_job_id:
+        from video_moderation import VideoModerationDenied, review_request
+
+        try:
+            await review_request(input_payload)
+        except VideoModerationDenied as exc:
+            raise Seedance25TaskFailedError(str(exc)) from exc
     if toapis_job_id:
         import seedance_standard_toapis as adapter
         model = normalize_seedance25_model(input_payload["resolution"])
@@ -551,12 +568,13 @@ async def _run_task(*, input_payload: Dict[str, Any], on_task_id: Optional[Calla
             await _notify_task_id(on_task_id, task)
 
         try:
-            return await adapter.run(input_payload, job_id=toapis_job_id, on_task_id=persist, model=model)
+            url = await adapter.run(input_payload, job_id=toapis_job_id, on_task_id=persist, model=model)
         except adapter.ToAPIsFailed as exc:
             raise Seedance25TaskFailedError(str(exc)) from exc
         except Exception as exc:
             # After reserving a job the submission outcome may be unknown.
             raise Seedance25TaskPendingError(str(exc)) from exc
+        return await _moderated_result(url)
     if not task_id:
         body: Dict[str, Any] = {"model": SEEDANCE25_MODEL_ID, "input": input_payload}
         if SEEDANCE25_CALLBACK_URL:

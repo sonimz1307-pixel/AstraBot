@@ -594,6 +594,8 @@ async def _handle_site(job: Dict[str, Any], sem: asyncio.Semaphore) -> None:
 
 
 async def _handle_kling3_kie(job: Dict[str, Any], sem: asyncio.Semaphore) -> None:
+    import video_moderation as moderation
+
     async with sem:
         job_id = str(job.get("job_id") or "").strip()
         origin = str(job.get("origin") or "").strip().lower()
@@ -602,6 +604,17 @@ async def _handle_kling3_kie(job: Dict[str, Any], sem: asyncio.Semaphore) -> Non
         charge_ref_id = str(job.get("charge_ref_id") or "")
         refund_reason = str(job.get("refund_reason") or "kling3_kie_refund")
         try:
+            shots = job.get("multi_shots") or []
+            elements = job.get("kling_elements") or []
+            await moderation.review_input(
+                "\n".join([str(job.get("prompt") or ""),
+                            *(str(shot.get("prompt") or "") for shot in shots),
+                            *(str(element.get("description") or "") for element in elements)]),
+                image_urls=[job.get("start_image_url") or job.get("start_frame_url"),
+                            job.get("end_image_url") or job.get("end_frame_url") or job.get("last_frame_url"),
+                            *(url for element in elements for url in element.get("element_input_urls", ()))],
+                video_urls=[url for element in elements for url in element.get("element_input_video_urls", ())],
+            )
             task_id, raw_task, video_url = await run_kling3_kie_task_and_wait(
                 prompt=str(job.get("prompt") or ""),
                 duration=int(job.get("duration") or 5),
@@ -618,6 +631,7 @@ async def _handle_kling3_kie(job: Dict[str, Any], sem: asyncio.Semaphore) -> Non
             )
             if not video_url:
                 raise RuntimeError(f"KIE completed without video url. taskId={task_id}")
+            await moderation.review_delivery(video_url)
 
             if origin == "workspace":
                 from app.routers import web_workspace_api as ww

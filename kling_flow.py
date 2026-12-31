@@ -5,6 +5,7 @@ import asyncio
 from io import BufferedReader
 
 import aiohttp
+import video_moderation as moderation
 from typing import Optional, Dict, Any
 
 from supabase import create_client
@@ -199,6 +200,7 @@ async def run_motion_control_from_bytes(
     """
     Motion Control для legacy-ветки.
     """
+    await moderation.review_input(prompt, images=(avatar_bytes,), videos=(motion_video_bytes,))
     mode_norm = normalize_mode(mode)
 
     seconds: int
@@ -245,6 +247,7 @@ async def run_motion_control_from_bytes(
             keep_original_sound=keep_original_sound,
         )
 
+        await moderation.review_delivery(out_url)
         if BILLING_ENABLED and bill_user and job_id:
             confirm_kling_job(job_id, out_url=out_url, meta={"seconds": seconds, "mode": mode_norm, "tokens_cost": tokens_cost})
 
@@ -280,6 +283,9 @@ async def run_image_to_video_from_bytes(
     - legacy Kling 1.6 Standard/Pro
     - Kling 2.5 Turbo Pro
     """
+    await moderation.review_input(
+        "\n".join((prompt or "", negative_prompt or "")), images=(start_image_bytes, end_image_bytes),
+    )
     mode_norm = normalize_mode(mode)
     try:
         seconds = int(duration_seconds)
@@ -341,6 +347,7 @@ async def run_image_to_video_from_bytes(
 
     try:
         out_url = await _run_replicate_model(model=effective_model, input_payload=input_payload)
+        await moderation.review_delivery(out_url)
         if BILLING_ENABLED and job_id:
             confirm_kling_job(
                 job_id,
@@ -377,6 +384,7 @@ async def run_text_to_video_from_prompt(
     """
     Text → Video via Replicate (Kling 2.5 Turbo Pro).
     """
+    await moderation.review_input("\n".join((prompt or "", negative_prompt or "")))
     try:
         seconds = int(duration_seconds)
     except Exception:
@@ -414,6 +422,7 @@ async def run_text_to_video_from_prompt(
 
     try:
         out_url = await _run_replicate_model(model=effective_model, input_payload=input_payload)
+        await moderation.review_delivery(out_url)
         if BILLING_ENABLED and job_id:
             confirm_kling_job(
                 job_id,

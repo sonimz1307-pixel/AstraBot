@@ -179,6 +179,20 @@ class SubmissionUncertain(RuntimeError):
 
 async def submit(job: dict) -> str:
     import httpx
+    import video_moderation as moderation
+    payload = job["input"]
+    elements = payload.get("elements") or []
+    try:
+        await moderation.review_input(
+            "\n".join([str(payload.get("prompt") or ""),
+                       *(str(element.get("description") or "") for element in elements)]),
+            image_urls=[payload.get("first_frame_url"), payload.get("last_frame_url"),
+                        *payload.get("keyframe_urls", ()), *payload.get("image_urls", ()),
+                        *(url for element in elements for url in element.get("image_urls", ()))],
+            video_urls=[*payload.get("video_urls", ()), *(element.get("video_url") for element in elements)],
+        )
+    except moderation.VideoModerationDenied as exc:
+        raise ProviderRejected(str(exc)) from exc
     # Configuration is checked before the POST, so a local error cannot spend KIE credits.
     token = api_key()
     callback = callback_url(str(job["id"]))
@@ -248,9 +262,18 @@ def result_url(info: dict) -> str:
 
 
 async def settle_from_info(job: dict, info: dict) -> dict | None:
+    import video_moderation as moderation
+
     verify_task(job, info)
     if info.get("state") == "success":
-        return await asyncio.to_thread(rpc, "finish", job_id=job["id"], outcome="completed", result_url=result_url(info), error=None)
+        url = result_url(info)
+        try:
+            await moderation.review_delivery(url)
+        except moderation.VideoModerationDenied as exc:
+            return await asyncio.to_thread(
+                rpc, "finish", job_id=job["id"], outcome="failed", result_url=None, error=str(exc),
+            )
+        return await asyncio.to_thread(rpc, "finish", job_id=job["id"], outcome="completed", result_url=url, error=None)
     if info.get("state") == "fail":
         return await asyncio.to_thread(rpc, "finish", job_id=job["id"], outcome="failed", result_url=None,
             error="Kling не смог создать видео. Токены возвращены.")

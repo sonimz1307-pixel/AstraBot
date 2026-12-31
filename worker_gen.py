@@ -12,6 +12,7 @@ from typing import Any, BinaryIO, Dict, Optional
 
 import httpx
 import seedance_standard_toapis
+import video_moderation as moderation
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
@@ -1660,6 +1661,8 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
                                 "task_id": task_id,
                                 "chat_id": chat_id,
                                 "charge_ref_id": charge_ref_id,
+                                "user_id": user_id,
+                                "charge_tokens": charge_tokens,
                             }))
                             if charge_ref_id and charge_tokens > 0:
                                 linked = await asyncio.to_thread(record_seedance_kie_task_id, charge_ref_id, task_id)
@@ -1753,6 +1756,7 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
                     except Exception as e:
                         print("Seedance: failed to build Supabase public image_url:", e)
 
+            await moderation.review_input(prompt, image_urls=image_urls or ())
             created = await _piapi_seedance_create_task(
                 task_type=task_type,
                 prompt=prompt if not parent_task_id else (job.get("prompt") if job.get("prompt") is not None else None),
@@ -1791,6 +1795,7 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
             url = _seedance_extract_output_url(done)
             if not url:
                 raise RuntimeError("Seedance completed but no output url")
+            await moderation.review_delivery(url)
 
             if msg_id:
                 try:
@@ -1842,7 +1847,7 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
                     recovery_error = recovery_exc
                     print(f"Seedance KIE recovery failed: {recovery_exc}")
 
-            if (not use_seedance_kie) and task_id:
+            if (not use_seedance_kie) and task_id and not isinstance(e, moderation.VideoModerationDenied):
                 print(f"Seedance: exception after task creation, trying recovery task_id={task_id}: {e}")
                 for _ in range(max(0, SEEDANCE_RECOVERY_CHECKS)):
                     try:
@@ -1855,6 +1860,7 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
                         if recovered_status == "completed":
                             recovered_url = _seedance_extract_output_url(recovered_resp)
                             if recovered_url:
+                                await moderation.review_delivery(recovered_url)
                                 try:
                                     if msg_id:
                                         await tg_edit_message_text(chat_id, msg_id, "✅ Seedance: восстановил задачу после сбоя. Отправляю видео…")
@@ -1876,6 +1882,8 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
                             break
                     except Exception as recovery_exc:
                         recovery_error = recovery_exc
+                        if isinstance(recovery_exc, moderation.VideoModerationDenied):
+                            break
                     await asyncio.sleep(max(1.0, SEEDANCE_RECOVERY_DELAY_SEC))
 
             if recovered:
@@ -1898,7 +1906,17 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
                     pass
                 return
 
-            if charge_tokens > 0:
+            if charge_tokens > 0 and charge_ref_id and any(
+                isinstance(error, moderation.VideoModerationDenied)
+                or isinstance(getattr(error, "__cause__", None), moderation.VideoModerationDenied)
+                for error in (e, recovery_error)
+            ):
+                await asyncio.to_thread(
+                    moderation.refund_legacy_denial, add_tokens, user_id, int(charge_tokens),
+                    reason="seedance_video_refund", ref_id=charge_ref_id,
+                    meta={"task_id": task_id or "", "stage": "moderation_denied"},
+                )
+            elif charge_tokens > 0:
                 try:
                     add_tokens(
                         user_id,
@@ -1972,7 +1990,14 @@ async def recover_seedance_deliveries() -> None:
                 if not await asyncio.wait_for(tg_send_message(pending["chat_id"], url), timeout=30):
                     continue
             await redis.delete(key)
-        except SeedanceKieTaskFailed:
+        except SeedanceKieTaskFailed as exc:
+            if (isinstance(exc.__cause__, moderation.VideoModerationDenied)
+                    and pending.get("charge_ref_id") and int(pending.get("charge_tokens") or 0) > 0):
+                await asyncio.to_thread(
+                    moderation.refund_legacy_denial, add_tokens, int(pending["user_id"]),
+                    int(pending["charge_tokens"]), reason="seedance_video_refund",
+                    ref_id=pending["charge_ref_id"], meta={"task_id": task_id, "stage": "moderation_denied"},
+                )
             # Retain the record for billing reconciliation and stop automatic video retries.
             await redis.rename(key, f"nabex:{GEN_QUEUE_NAME}:seedance-kie-failed:{pending['task_id']}")
         except Exception as exc:
