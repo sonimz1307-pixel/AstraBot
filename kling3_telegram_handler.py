@@ -1,9 +1,15 @@
 import time
+from uuid import uuid4
 from typing import Any, Dict, Callable, Awaitable, Optional, List
 
 from kling3_pricing import calculate_kling3_price
 from kling3_runner import run_kling3_task_and_wait, Kling3RunnerError
 from billing_db import ensure_user_row, get_balance, add_tokens
+
+
+def _new_kling3_billing_ref() -> str:
+    """Return a UUID accepted by billing_db and shared by debit/refund."""
+    return str(uuid4())
 
 
 def _friendly_kling3_error(err: Exception) -> str:
@@ -182,7 +188,8 @@ async def handle_kling3_wait_prompt(
         return True
 
     # 4) charge
-    ref_id = f"kling3_{user_id}_{int(time.time() * 1000)}"
+    # add_tokens requires a UUID; keep this exact reference for both debit and refund.
+    ref_id = _new_kling3_billing_ref()
     add_tokens(
         user_id,
         -tokens_required,
