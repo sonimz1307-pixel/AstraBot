@@ -96,10 +96,15 @@ async def handle_kling3_turbo_wait_prompt(
                     "aspect_ratio": aspect_ratio,
                 },
             )
-        except TypeError:
-            add_tokens(user_id, -tokens_required, reason="kling3_turbo_create")
     except Exception as exc:
-        await tg_send_message(chat_id, f"❌ Не удалось списать токены: {exc}", reply_markup=_main_menu_for(user_id))
+        # A TypeError may be raised after the billing RPC committed. Never retry
+        # with a fresh implicit ledger reference: that can create a second debit.
+        await tg_send_message(
+            chat_id,
+            "❌ Не удалось подтвердить списание токенов. Не запускай задачу повторно; "
+            "сначала проверь историю баланса или обратись в поддержку.",
+            reply_markup=_main_menu_for(user_id),
+        )
         return True
 
     job = {
@@ -124,13 +129,36 @@ async def handle_kling3_turbo_wait_prompt(
     try:
         await enqueue_job(job, queue_name=queue_name)
     except Exception as exc:
+        refund_confirmed = False
         try:
-            add_tokens(user_id, tokens_required, reason="kling3_turbo_refund", ref_id=ref_id, meta={"stage": "enqueue_failed", "error": str(exc)[:300]})
-        except TypeError:
-            add_tokens(user_id, tokens_required, reason="kling3_turbo_refund")
-        except Exception:
-            pass
-        await tg_send_message(chat_id, f"❌ Не удалось поставить Kling 3.0 Turbo в очередь: {exc}\nТокены возвращены.", reply_markup=_main_menu_for(user_id))
+            add_tokens(
+                user_id,
+                tokens_required,
+                reason="kling3_turbo_refund",
+                ref_id=ref_id,
+                meta={"stage": "enqueue_failed", "error": type(exc).__name__},
+            )
+            refund_confirmed = True
+        except Exception as refund_exc:
+            # Do not retry with a new implicit reference and never claim a
+            # refund until the exact original charge reference is confirmed.
+            print(
+                f"[kling3_turbo] refund unconfirmed ref_id={ref_id} "
+                f"error_type={type(refund_exc).__name__}",
+                flush=True,
+            )
+        if refund_confirmed:
+            message = (
+                "❌ Не удалось поставить Kling 3.0 Turbo в очередь. "
+                "Токены возвращены."
+            )
+        else:
+            message = (
+                "⚠️ Не удалось поставить Kling 3.0 Turbo в очередь, "
+                "и возврат токенов пока не подтверждён. "
+                "Не запускай задачу повторно; обратись в поддержку для сверки."
+            )
+        await tg_send_message(chat_id, message, reply_markup=_main_menu_for(user_id))
         return True
 
     st.pop("kling3_turbo_settings", None)
