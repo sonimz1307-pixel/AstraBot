@@ -176,11 +176,13 @@ async def process(job, *, on_task_id, refund, update, finalize, runner=None):
         await moderation.review_delivery(url)
     except Kling45TaskPendingError:
         raise
-    except (Kling45TaskFailedError, Kling45KieError, moderation.VideoModerationDenied):
+    except (Kling45TaskFailedError, Kling45KieError, moderation.VideoModerationDenied) as exc:
         if not await call(refund, uid, tokens, ref_id=job['charge_ref_id'],
                           meta={'origin': 'workspace', 'job_id': job['job_id'], 'stage': 'provider_failed'}):
             raise RuntimeError('Kling 4.5 refund was not confirmed')
-        await call(update, job['generation_id'], {'status': 'failed', 'error_message': 'Provider rejected; tokens refunded'})
+        detail = moderation.failure_reason(exc)
+        message = moderation.with_confirmed_refund(detail, tokens) if detail else 'Provider rejected; tokens refunded'
+        await call(update, job['generation_id'], {'status': 'failed', 'error_message': message})
         return False
     # Result archival/delivery failures remain retryable; never refund an existing video.
     try:

@@ -1,6 +1,8 @@
 """Authenticated Kling 4.0 jobs: durable DB queue in the existing media worker."""
 from __future__ import annotations
 
+import video_moderation as moderation
+
 import asyncio
 import hashlib
 import hmac
@@ -54,7 +56,10 @@ def workspace_history_item(row: dict) -> dict:
         "aspect_ratio": data.get("aspect_ratio", "16:9"), "duration_sec": row["duration"],
         "resolution": row["resolution"], "enable_audio": True, "tokens": row["tokens"],
         "refunded": bool(row.get("refunded")), "origin": "kling4", "is_favorite": False,
-        "error_message": row.get("error_message"), "error_code": None,
+        "error_message": moderation.with_confirmed_refund(
+            row.get("error_message") or "", int(row.get("tokens") or 0),
+        ) if row.get("refunded") and moderation.failure_reason(row.get("error_message") or "") else row.get("error_message"),
+        "error_code": None,
         "created_at": row["created_at"], "updated_at": row.get("updated_at"),
         "completed_at": row.get("updated_at") if row["status"] in {"completed", "failed"} else None,
         "video_url": row.get("result_url"), "download_url": row.get("result_url"),
@@ -439,8 +444,12 @@ async def notify_finished() -> None:
                         response = await client.post(f"https://api.telegram.org/bot{token}/sendMessage", json={
                             "chat_id": row["telegram_chat_id"], "text": "Kling 4.0: видео готово.\n" + row["result_url"]})
                 else:
+                    detail = row.get("error_message") or "Генерация не завершилась."
+                    tokens = int(row.get("tokens") or 0) if row.get("refunded") else 0
+                    text = await moderation.telegram_refund_notice(detail, tokens, int(row["user_id"]))
                     response = await client.post(f"https://api.telegram.org/bot{token}/sendMessage", json={
-                        "chat_id": row["telegram_chat_id"], "text": (row.get("error_message") or "Генерация не завершилась.") + f"\nВозвращено: {row['tokens']} ток."})
+                        "chat_id": row["telegram_chat_id"], "text": text,
+                    })
                 data = response.json()
                 delivered = data.get("ok") is True
                 if not delivered:
