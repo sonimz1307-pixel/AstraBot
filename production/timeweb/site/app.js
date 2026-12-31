@@ -179,7 +179,7 @@ function partnerBotLink(profile = {}) {
 function capturePartnerRefFromUrl() {
   const code = normalizePartnerRefCode(BOOT_QUERY.get('ref') || BOOT_QUERY.get('partner') || BOOT_QUERY.get('ref_code'));
   if (!code) return '';
-  try { localStorage.setItem(PARTNER_REF_KEY, code); } catch {}
+  try { safeStorageSet(PARTNER_REF_KEY, code); } catch {}
   return code;
 }
 
@@ -4917,7 +4917,7 @@ async function logoutWorkspace() {
   state.siteBuilder.jobs = [];
   safeStorageRemove('astrabot:authToken');
   safeStorageRemove('astrabot:me');
-  localStorage.removeItem('astrabot:partnerState');
+  safeStorageRemove('astrabot:partnerState');
   saveState();
   try {
     if (previousToken) {
@@ -9488,7 +9488,7 @@ async function loadBalanceHistory(options = {}) {
 async function bindPendingPartnerRef() {
   if (!state.authToken || !state.me) return false;
   let code = '';
-  try { code = normalizePartnerRefCode(localStorage.getItem(PARTNER_REF_KEY) || ''); } catch {}
+  try { code = normalizePartnerRefCode(safeStorageGet(PARTNER_REF_KEY) || ''); } catch {}
   if (!code) return false;
   try {
     await apiFetch('/api/partner/referral/bind', {
@@ -9496,7 +9496,7 @@ async function bindPendingPartnerRef() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ref_code: code, source: 'site' }),
     });
-    localStorage.removeItem(PARTNER_REF_KEY);
+    safeStorageRemove(PARTNER_REF_KEY);
     return true;
   } catch (e) {
     console.warn('partner referral bind failed', e);
@@ -9621,7 +9621,7 @@ async function sendLockedPartnerPayout(slot) {
   const current = () => state.partner === session && state.authToken === token;
   // A lost response can follow a committed write. Share only the opaque
   // request key, never payment details. The per-partner lock covers cleanup.
-  const stored = localStorage.getItem(slot);
+  const stored = safeStorageGet(slot);
   const retrying = stored !== null;
   if (retrying && !/^webpayout_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(stored)) {
     toast('error', 'Не удалось проверить предыдущую заявку', 'Обратитесь в поддержку перед повторной отправкой.');
@@ -9632,11 +9632,11 @@ async function sendLockedPartnerPayout(slot) {
     return;
   }
   const key = stored ?? ('webpayout_' + globalThis.crypto.randomUUID());
-  if (!retrying) localStorage.setItem(slot, key);
-  if (localStorage.getItem(slot) !== key) throw new Error('Payout key unavailable');
+  if (!retrying) safeStorageSet(slot, key);
+  if (safeStorageGet(slot) !== key) throw new Error('Payout key unavailable');
   const clearKey = () => {
     try {
-      if (localStorage.getItem(slot) === key) localStorage.removeItem(slot);
+      if (safeStorageGet(slot) === key) safeStorageRemove(slot);
     } catch { /* Preserve an uncertain key for safe replay. */ }
   };
   state.partner.payoutSending = true;
