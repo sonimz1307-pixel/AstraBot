@@ -1895,12 +1895,6 @@ def _build_workspace_video_access_urls(*, storage_path: Optional[str], fallback_
             signed_url = _absolutize_supabase_url(_extract_storage_signed_url(signed_result))
         except Exception:
             signed_url = None
-        if not signed_url:
-            try:
-                public_result = supabase.storage.from_(_WORKSPACE_VIDEOS_BUCKET).get_public_url(storage_path_text)
-                signed_url = _absolutize_supabase_url(_extract_storage_public_url(public_result))
-            except Exception:
-                signed_url = None
 
     access_url = signed_url or fallback_text
     return {
@@ -6174,6 +6168,15 @@ async def workspace_history_item(
             except Exception:
                 pass
         item = _serialize_workspace_generation(row)
+        if status_value == "completed" and not item.get("signed_url"):
+            fallback = _workspace_provider_video_fallback(row.get("provider_video_url"))
+            if not fallback or not await _workspace_provider_video_available(fallback):
+                item.update(
+                    video_url=None, download_url=None, provider_video_url=None, has_storage_file=False,
+                    error_code="source_unavailable", error_message="Файл видео больше недоступен в архиве.",
+                )
+            else:
+                item.update(video_url=fallback, download_url=fallback, has_storage_file=False)
         return {"ok": True, "item": item}
     except HTTPException:
         raise
@@ -6190,13 +6193,46 @@ def _workspace_video_download_filename(row: Dict[str, Any]) -> str:
     return f"nabex-{generation_id}.{ext}"
 
 
-async def _proxy_workspace_video_download(*, source_url: str, filename: str, media_type: str = "video/mp4") -> StreamingResponse:
+def _workspace_provider_video_fallback(value: Optional[str]) -> Optional[str]:
+    url = str(value or "").strip()
+    allowed = {
+        "tempfile.aiquickdraw.com", "replicate.delivery", "media.pixverse.ai",
+        "files.toapis.com", "files.toapis.xyz", "files2.toapis.xyz",
+    } | set(os.getenv("NABEX_MODERATION_MEDIA_HOSTS", "").lower().split())
+    try:
+        parsed = urlparse(url)
+        if (parsed.scheme == "https" and parsed.hostname in allowed and parsed.port in (None, 443)
+                and parsed.username is None and parsed.password is None):
+            return url
+    except ValueError:
+        pass
+    return None
+
+
+async def _workspace_provider_video_available(url: str) -> bool:
+    try:
+        async with httpx.AsyncClient(timeout=5, follow_redirects=False) as client:
+            async with client.stream("GET", url, headers={"Range": "bytes=0-63"}) as response:
+                if response.status_code not in (200, 206):
+                    return False
+                mime = response.headers.get("content-type", "").split(";", 1)[0].lower()
+                if mime.startswith("video/"):
+                    return True
+                sample = await anext(response.aiter_bytes(chunk_size=64), b"")
+                return sample[4:8] == b"ftyp"
+    except httpx.HTTPError:
+        return False
+
+
+async def _proxy_workspace_video_download(
+    *, source_url: str, filename: str, media_type: str = "video/mp4", follow_redirects: bool = True,
+) -> StreamingResponse:
     target_url = str(source_url or "").strip()
     if not target_url.startswith(("http://", "https://")):
         raise HTTPException(status_code=404, detail="Video file is unavailable")
 
     timeout = httpx.Timeout(connect=20.0, read=300.0, write=60.0, pool=60.0)
-    client = httpx.AsyncClient(timeout=timeout, follow_redirects=True)
+    client = httpx.AsyncClient(timeout=timeout, follow_redirects=follow_redirects)
     upstream = None
     try:
         request = client.build_request("GET", target_url)
@@ -6209,7 +6245,10 @@ async def _proxy_workspace_video_download(*, source_url: str, filename: str, med
             except Exception:
                 pass
         await client.aclose()
-        raise HTTPException(status_code=502, detail=f"Video download source failed: {exc}")
+        status = getattr(getattr(exc, "response", None), "status_code", 0)
+        if status in {400, 401, 403, 404, 410}:
+            raise HTTPException(status_code=404, detail="Файл видео недоступен в архиве.") from exc
+        raise HTTPException(status_code=502, detail="Источник видео временно недоступен.") from exc
 
     upstream_content_type = str(upstream.headers.get("content-type") or media_type or "video/mp4").split(";", 1)[0].strip() or "video/mp4"
     content_length = str(upstream.headers.get("content-length") or "").strip()
@@ -6282,18 +6321,24 @@ async def workspace_history_download_item(
 
     access = _build_workspace_video_access_urls(
         storage_path=row.get("storage_path"),
-        fallback_url=row.get("provider_video_url"),
+        fallback_url=None,
         expires_in=900,
     )
-    source_url = str(access.get("download_url") or "").strip()
-    if not source_url:
-        raise HTTPException(status_code=404, detail="Video file is unavailable")
-
-    return await _proxy_workspace_video_download(
-        source_url=source_url,
-        filename=_workspace_video_download_filename(row),
-        media_type=str(row.get("mime_type") or "video/mp4"),
-    )
+    fallback = _workspace_provider_video_fallback(row.get("provider_video_url"))
+    filename = _workspace_video_download_filename(row)
+    mime = str(row.get("mime_type") or "video/mp4")
+    signed = access.get("signed_url")
+    if signed:
+        try:
+            return await _proxy_workspace_video_download(source_url=signed, filename=filename, media_type=mime)
+        except HTTPException as exc:
+            if exc.status_code != 404 or not fallback or fallback == signed:
+                raise
+    if fallback:
+        return await _proxy_workspace_video_download(
+            source_url=fallback, filename=filename, media_type=mime, follow_redirects=False,
+        )
+    raise HTTPException(status_code=404, detail="Файл видео недоступен в архиве.")
 
 
 @router.delete("/history/{generation_id}")
