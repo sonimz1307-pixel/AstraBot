@@ -45,8 +45,11 @@ async def _heartbeat_loop(job_id: str, lease_owner: str, stop_event: asyncio.Eve
 async def _handle_job(job: Dict[str, Any]) -> None:
     update = job.get("update")
     if not isinstance(update, dict):
-        print(f"[tg_update_worker] skip bad job job_id={job.get('job_id')}", flush=True)
-        return
+        # Do not ACK malformed queue payloads as successfully processed.
+        # Raising routes the owned lease through bounded retry and then DLQ.
+        job_id = str(job.get("_queue_job_id") or job.get("job_id") or "")
+        print(f"[tg_update_worker] invalid update payload job_id={job_id}", flush=True)
+        raise ValueError("Telegram update payload must be an object")
 
     attempt = int(job.get("_attempt") or 1)
     await process_telegram_update(update, notify_draft_error=attempt >= TG_UPDATE_MAX_ATTEMPTS)
