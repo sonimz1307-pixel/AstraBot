@@ -19,11 +19,21 @@ def _extract_error_message(task_resp: Dict[str, Any]) -> str:
             return v.strip()
     return ""
 
-from kling3_flow import create_kling3_task, get_kling3_task, Kling3Error
+from kling3_flow import create_kling3_task, get_kling3_task, Kling3Error, Kling3PreSubmitError
 
 
 class Kling3RunnerError(Exception):
-    pass
+    def __init__(self, message: str, *, task_id: Optional[str] = None):
+        super().__init__(message)
+        self.task_id = task_id
+
+
+class Kling3RefundableError(Kling3RunnerError):
+    """Provider creation was not attempted, or a known task is terminally failed."""
+
+    def __init__(self, message: str, *, stage: str, task_id: Optional[str] = None):
+        super().__init__(message, task_id=task_id)
+        self.stage = stage
 
 
 def _extract_task_id(resp: Dict[str, Any]) -> Optional[str]:
@@ -74,8 +84,10 @@ async def run_kling3_task_and_wait(
             start_image_bytes=start_image_bytes,
             end_image_bytes=end_image_bytes,
         )
+    except Kling3PreSubmitError as e:
+        raise Kling3RefundableError("Kling3 preparation failed", stage="pre_submit") from e
     except Kling3Error as e:
-        raise Kling3RunnerError(f"Kling3 create failed: {e}")
+        raise Kling3RunnerError(f"Kling3 create failed: {e}") from e
 
     task_id = _extract_task_id(created)
     if not task_id:
@@ -88,7 +100,7 @@ async def run_kling3_task_and_wait(
         try:
             last = await get_kling3_task(task_id)
         except Kling3Error as e:
-            raise Kling3RunnerError(f"Kling3 get failed: {e}")
+            raise Kling3RunnerError(f"Kling3 get failed: {e}", task_id=task_id) from e
 
         data = last.get("data") if isinstance(last, dict) else None
         status = (data.get("status") if isinstance(data, dict) else "") or ""
@@ -98,16 +110,16 @@ async def run_kling3_task_and_wait(
                 break
 
         if (asyncio.get_event_loop().time() - t0) > float(timeout_sec):
-            raise Kling3RunnerError(f"Kling3 timeout after {timeout_sec}s (task_id={task_id}, status={status})")
+            raise Kling3RunnerError(f"Kling3 timeout after {timeout_sec}s (task_id={task_id}, status={status})", task_id=task_id)
 
         await asyncio.sleep(float(poll_interval_sec))
 
     if str(status).lower() in ("failed", "error", "canceled", "cancelled"):
-        # keep the raw error if present
-        err = None
-        if isinstance(data, dict):
-            err = data.get("error") or {}
-        raise Kling3RunnerError(f"Kling3 failed: {status}. {err}")
+        raise Kling3RefundableError(
+            f"Kling3 failed: {str(status).lower()}",
+            stage="terminal_failure",
+            task_id=task_id,
+        )
 
     video_url = _extract_video_url(last)
     return (task_id, last, video_url)
