@@ -171,6 +171,43 @@ class HappyWanWorkspaceReleaseTests(unittest.IsolatedAsyncioTestCase):
         charge.assert_not_called()
         enqueue.assert_not_awaited()
 
+    async def test_workspace_replays_legacy_uuid_aliases_despite_a_billing_conflict_row(self):
+        canonical = "abcdef12-1234-4567-abcd-1234567890ab"
+        original = canonical.upper()
+        original_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:generation:42:{original}"))
+        canonical_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:generation:42:{canonical}"))
+        original_job = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:job:42:{original}"))
+        row = dict(id=original_id, status="completed", prompt="Original request", duration_sec=5,
+                   resolution="720P", aspect_ratio="adaptive", enable_audio=True)
+        rows = {original_id: row, canonical_id: dict(row, id=canonical_id, error_code="billing_conflict")}
+        settings = dict(provider="happywan", model="happywan/video", mode="text_to_video",
+                        prompt="Original request", max_tokens="10")
+        with (
+            patch.object(workspace_api, "_workspace_happywan_launch_blocker", return_value=None),
+            patch.object(workspace_api, "get_workspace_generation_row", side_effect=lambda _, key: rows.get(key)),
+            patch.object(workspace_api, "get_happywan_workspace_charge_meta",
+                         return_value={"happywan_job_id": original_job}),
+            patch.object(workspace_api, "get_balance", return_value=100),
+            patch.object(workspace_api, "_insert_workspace_generation") as insert,
+            patch.object(workspace_api, "charge_happywan_once") as charge,
+            patch.object(workspace_api, "enqueue_reliable_job", new_callable=AsyncMock) as enqueue,
+        ):
+            for spelling in (canonical, original, "AbCdEf12-1234-4567-AbCd-1234567890aB"):
+                replay = await workspace_api.workspace_video_run(
+                    _Request(dict(settings, client_request_id=spelling)), {"telegram_user_id": 42},
+                )
+                self.assertEqual(replay["generation_id"], original_id)
+                self.assertEqual(replay["cost_tokens"], 0)
+            with self.assertRaises(workspace_api.HTTPException) as changed:
+                await workspace_api.workspace_video_run(
+                    _Request(dict(settings, client_request_id=canonical, prompt="Different prompt")),
+                    {"telegram_user_id": 42},
+                )
+            self.assertEqual(changed.exception.status_code, 409)
+        insert.assert_not_called()
+        charge.assert_not_called()
+        enqueue.assert_not_awaited()
+
     async def test_legacy_45_second_replay_uses_original_ledger_duration(self):
         request_id = str(uuid4())
         generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:generation:42:{request_id}"))
@@ -421,6 +458,7 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
             ))
             # Keep the application database completely out of this CI test.
             stack.enter_context(patch.object(workspace_api, "supabase", None))
+            stack.enter_context(patch.object(workspace_api, "get_happywan_workspace_charge_meta", return_value=None))
             stack.enter_context(patch.object(
                 workspace_worker_jobs.ww, "_update_workspace_generation", return_value=None
             ))

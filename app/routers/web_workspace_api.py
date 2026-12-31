@@ -112,7 +112,8 @@ from happywan_config import HAPPYWAN_QUEUE_NAME, happywan_queue_redis_url_allowe
 from happywan_queue_guard import happywan_queue_conflicts
 from happywan_billing import (
     HappyWanBillingConflict, HappyWanBillingUnconfirmed, HappyWanInsufficientBalance,
-    charge_happywan_once, get_happywan_workspace_charge_duration, prepare_happywan_charge, refund_happywan_once,
+    charge_happywan_once, get_happywan_workspace_charge_duration, get_happywan_workspace_charge_meta,
+    prepare_happywan_charge, refund_happywan_once,
 )
 from happywan_kie import (
     HAPPYWAN_GENERATION_ENABLED,
@@ -2319,6 +2320,55 @@ def _workspace_happywan_billing_request_id(request_id: str) -> str:
         if re.fullmatch(r"workspace-video-[0-9]+-[0-9a-f]*", request_id):
             return str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:client-request:{request_id}"))
         raise HTTPException(status_code=400, detail="Invalid HappyWan client_request_id") from None
+
+
+async def _workspace_happywan_find_previous_generation(
+    user_id: int, client_request_id: str, billing_request_id: str, canonical_generation_id: str,
+) -> Optional[Dict[str, Any]]:
+    canonical = get_workspace_generation_row(user_id, canonical_generation_id)
+    if canonical and canonical.get("error_code") != "billing_conflict":
+        return canonical
+
+    if client_request_id != billing_request_id:
+        legacy_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:generation:{user_id}:{client_request_id}"))
+        legacy = get_workspace_generation_row(user_id, legacy_id)
+        if legacy and legacy.get("error_code") != "billing_conflict":
+            return legacy
+
+    try:
+        debit = await asyncio.to_thread(get_happywan_workspace_charge_meta, user_id, billing_request_id)
+    except HappyWanBillingUnconfirmed as exc:
+        raise HTTPException(status_code=503, detail="Не удалось проверить предыдущую заявку HappyWan.") from exc
+    if debit is None:
+        return canonical
+
+    # Older submissions derived both IDs from the original spelling of the UUID.
+    # Verify the old queue ID against the debit before accepting its companion history row.
+    compact = billing_request_id.replace("-", "")
+    for spelling in (billing_request_id, billing_request_id.upper(), compact, compact.upper()):
+        job_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:job:{user_id}:{spelling}"))
+        if job_id == debit.get("happywan_job_id"):
+            generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:generation:{user_id}:{spelling}"))
+            legacy = get_workspace_generation_row(user_id, generation_id)
+            if legacy and legacy.get("error_code") != "billing_conflict":
+                return legacy
+            break
+
+    # Arbitrary mixed-case legacy UUIDs can be matched by the provider task
+    # shared by the debit and the user's video history.
+    task_id = debit.get("happywan_task_id")
+    if task_id and supabase is not None:
+        lookup = (supabase.table(_WORKSPACE_VIDEO_GENERATIONS_TABLE).select("*")
+                  .eq("user_id", str(user_id)).eq("provider", "happywan").eq("task_id", task_id).limit(2))
+        try:
+            response = await asyncio.to_thread(lookup.execute)
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="Не удалось проверить историю HappyWan.") from exc
+        rows = response.data or []
+        if len(rows) == 1:
+            return rows[0]
+
+    raise HTTPException(status_code=503, detail="Не удалось найти предыдущую заявку HappyWan. Проверьте историю генераций.")
 
 
 def _workspace_wan3_submission_ids(user_id: int, client_request_id: str) -> tuple[str, str, str]:
@@ -6906,10 +6956,9 @@ async def workspace_video_run(
         request_identity = f"{uid}:{happywan_billing_request_id}"
         requested_generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:generation:{request_identity}"))
         requested_happywan_job_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:job:{request_identity}"))
-        existing_generation = get_workspace_generation_row(uid, requested_generation_id)
-        if not existing_generation and client_request_id != happywan_billing_request_id:
-            legacy_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:generation:{uid}:{client_request_id}"))
-            existing_generation = get_workspace_generation_row(uid, legacy_id)
+        existing_generation = await _workspace_happywan_find_previous_generation(
+            uid, client_request_id, happywan_billing_request_id, requested_generation_id,
+        )
         if existing_generation:
             return await _workspace_happywan_idempotent_replay(
                 uid, happywan_billing_request_id, existing_generation, happywan_replay_settings, duration,

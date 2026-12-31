@@ -291,8 +291,8 @@ def get_happywan_charge_amount(user_id: int, *, ref_id: str) -> Optional[int]:
     return abs(delta)
 
 
-def get_happywan_workspace_charge_duration(user_id: int, request_id: str) -> Optional[int]:
-    """Recover the requested duration for a Workspace row saved before it was stored separately."""
+def get_happywan_workspace_charge_meta(user_id: int, request_id: str) -> Optional[Dict[str, Any]]:
+    """Read the verified Workspace debit associated with a stable client request."""
     if supabase is None:
         raise HappyWanBillingUnconfirmed("Billing database unavailable")
     charge = _resolved_charge({
@@ -307,6 +307,14 @@ def get_happywan_workspace_charge_duration(user_id: int, request_id: str) -> Opt
     delta = row.get("delta_tokens")
     if type(delta) is not int or delta >= 0 or not isinstance(meta, dict) or meta.get("origin") != "workspace_video":
         raise HappyWanBillingUnconfirmed("Unexpected HappyWan Workspace charge metadata")
+    return meta
+
+
+def get_happywan_workspace_charge_duration(user_id: int, request_id: str) -> Optional[int]:
+    """Recover the requested duration for a Workspace row saved before it was stored separately."""
+    meta = get_happywan_workspace_charge_meta(user_id, request_id)
+    if meta is None:
+        return None
     duration = meta.get("duration")
     if type(duration) is not int or (duration != -1 and not 2 <= duration <= 45):
         raise HappyWanBillingUnconfirmed("HappyWan requested duration is unknown")
