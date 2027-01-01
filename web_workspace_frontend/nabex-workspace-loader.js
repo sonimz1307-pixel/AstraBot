@@ -60,7 +60,7 @@
     if (scriptPromise) return scriptPromise;
     scriptPromise = loadClassicScript('./nabex-payments.js?v=payment-dialog-theme-20261221')
       .then(function () {
-        return loadClassicScript('./app.js?v=workspace-on-demand-modules-20261218-v1-happywan-29367c6f2d');
+        return loadClassicScript('./app.js?v=workspace-on-demand-modules-20261218-v1-happywan-29367c6f2d-seedance26');
       })
       .then(function () {
         loaded = true;
