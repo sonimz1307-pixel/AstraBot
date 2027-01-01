@@ -507,14 +507,14 @@
     const sendView = () => {
       if (state.detail !== item || state.view !== 'detail') return;
       const query = new URLSearchParams(location.search);
-      return api(`${API}/${encodeURIComponent(item.id)}/view`, {
+      return timedApi(`${API}/${encodeURIComponent(item.id)}/view`, {
         session_id: sessionId(),
         utm_source: query.get('utm_source') || null,
         utm_medium: query.get('utm_medium') || null,
         utm_campaign: query.get('utm_campaign') || null,
         ref: query.get('ref') || null,
         referrer: document.referrer || null,
-      }, 'POST', AbortSignal.timeout(20000));
+      }, 'POST', 20000);
     };
     const recordView = async () => {
       // The guest cookie can only be shared after the first POST responds.
@@ -590,7 +590,7 @@
       let quote;
       for (let attempt = 0; ; attempt++) {
         try {
-          quote = await api(`${API}/${encodeURIComponent(item.id)}/quote`, {test:!!test}, 'POST', AbortSignal.timeout(20000));
+          quote = await timedApi(`${API}/${encodeURIComponent(item.id)}/quote`, {test:!!test}, 'POST', 20000);
           break;
         } catch (error) {
           if (!current()) return false;
