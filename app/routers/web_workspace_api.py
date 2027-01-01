@@ -2370,6 +2370,21 @@ async def _sync_workspace_generation_by_task(user_id: int, task_id: Optional[str
         normalized.get("download_url"),
         normalized.get("output_url"),
     )
+    stored = (
+        _get_workspace_generation_by_task(user_id, task_id_text)
+        if db_status == "completed" and provider_video_url else None
+    )
+    if db_status == "completed" and provider_video_url and not (stored and stored.get("storage_path")):
+        import video_moderation as moderation
+
+        try:
+            await moderation.review_delivery(provider_video_url)
+        except moderation.VideoModerationDenied as exc:
+            normalized.clear()
+            normalized.update(task_id=task_id_text, status="failed", error_message=str(exc))
+            db_status = patch["status"] = "failed"
+            patch["provider_video_url"] = None
+            provider_video_url = None
     if provider_video_url:
         patch["provider_video_url"] = provider_video_url
 
@@ -2690,6 +2705,9 @@ async def _finalize_workspace_generation_from_bytes(
     provider_video_url: Optional[str] = None,
     content_type: str = "video/mp4",
 ) -> None:
+    from video_moderation import review_output_bytes
+
+    await review_output_bytes(video_bytes)
     if not video_bytes:
         raise RuntimeError("Provider returned empty video bytes")
 
@@ -2739,6 +2757,9 @@ async def _finalize_workspace_generation_from_url(
     user_id: int,
     provider_video_url: str,
 ) -> None:
+    from video_moderation import review_delivery
+
+    await review_delivery(provider_video_url)
     tmp_path = ""
     downloaded_bytes = 0
     content_type = "video/mp4"
