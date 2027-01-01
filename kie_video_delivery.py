@@ -147,6 +147,11 @@ async def queue_result(job, url, *, refund_reason, caption="", site=False):
         "caption": caption, "tokens": tokens, "ref": ref, "reason": refund_reason, "native": native,
         "native_id": source_id if native else None,
     }
+    repeat_job = job.get("repeat_job")
+    if (not site and isinstance(repeat_job, dict)
+            and repeat_job.get("chat_id") == chat_id == user_id == repeat_job.get("user_id")
+            and repeat_job.get("provider_kind") == "seedance_kie" and repeat_job.get("seedance_model")):
+        payload["repeat_job"] = repeat_job
     if refund_reason == "happywan_video_refund":
         charge = job.get("happywan_charge")
         if isinstance(charge, dict):
@@ -271,6 +276,11 @@ async def _publish(payload, digest, *, job_id=None):
                     chat_id=payload["chat"], user_id=payload["owner"], job_id=job_id,
                     video_url=payload["url"], provider="kie", model="seedance-2.0", reviewed_file=media,
                 )
+            if repeat_job := payload.get("repeat_job"):
+                from telegram_generation_repeat import result_keyboard
+
+                fields = tuple(key for key in repeat_job if key not in {"chat_id", "user_id", "job_id", "provider_kind"})
+                markup = await result_keyboard(repeat_job, "seedance_kie", fields, keyboard=markup)
             options = {"reply_markup": markup} if markup else {}
             if media.stat().st_size > 49 * 1024 * 1024:
                 await _tg_send_message(payload["chat"], f"{payload['caption']}\n{payload['url']}", **options)
