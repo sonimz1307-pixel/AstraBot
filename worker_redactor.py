@@ -519,12 +519,15 @@ async def _enqueue_recognized_voice_to_chat(job: Dict[str, Any], recognized_text
 
 async def tg_send_video_url(
     chat_id: int, video_url: str, *, caption: Optional[str] = None, hold_on_ambiguous: bool = False,
+    reply_markup: Optional[Dict[str, Any]] = None,
 ) -> None:
     if not TG_API:
         raise RuntimeError("TELEGRAM_BOT_TOKEN not set")
     payload: Dict[str, Any] = {"chat_id": int(chat_id), "video": str(video_url)}
     if caption:
         payload["caption"] = redact_secrets(caption)
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
     async with httpx.AsyncClient(timeout=120.0) as client:
         resp = await client.post(f"{TG_API}/sendVideo", json=payload)
     try:
@@ -539,6 +542,7 @@ async def tg_send_video_url(
         ready_text = str(caption or "✅ Видео готово").strip()
         message_id = await tg_send_message(
             chat_id, f"{ready_text}. Видео: {video_url}", hold_on_ambiguous=hold_on_ambiguous,
+            **({"reply_markup": reply_markup} if reply_markup else {}),
         )
         if hold_on_ambiguous and not message_id:
             raise RuntimeError("Telegram rejected the video and fallback link")
@@ -1243,8 +1247,22 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
     # delivery instead of calling createTask again.
     video_url = str(video_url or "").strip()
     delivery_attempts = _safe_int(state.get("delivery_attempts"), 0)
+    repeat_markup = None
+    snapshot = job.get("recovery_snapshot")
+    repeat_data = f"seedance25_again:edit:{job_id}"
+    can_repeat = (
+        bool(job_id and chat_id and user_id > 0)
+        and model not in SEEDANCE26_MODELS
+        and isinstance(snapshot, dict)
+        and snapshot.get("job_id") == job_id
+        and len(repeat_data.encode("utf-8")) <= 64
+    )
     if job_id:
         try:
+            repeat_state = {
+                "repeat_owner": [chat_id, user_id],
+                "recovery_snapshot": snapshot,
+            } if can_repeat else {}
             await set_reliable_job_state(
                 queue_name=SEEDANCE25_QUEUE_NAME,
                 job_id=job_id,
@@ -1252,15 +1270,24 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
                     "phase": "delivery_pending",
                     "video_url": video_url[:1500],
                     "delivery_attempts": delivery_attempts,
+                    **repeat_state,
                 },
             )
+            if can_repeat:
+                repeat_markup = {"inline_keyboard": [
+                    [{"text": "🔁 Повторить", "callback_data": f"seedance25_again:run:{job_id}"}],
+                    [{"text": "✏️ Изменить и повторить", "callback_data": repeat_data}],
+                ]}
         except Exception as state_exc:
             print(f"[redactor/seedance25] result state persist warning job={job_id}: {state_exc}", flush=True)
 
     if chat_id:
         try:
             version = "2.6" if model in SEEDANCE26_MODELS else "2.5"
-            await tg_send_video_url(chat_id, video_url, caption=f"✅ Seedance {version} готов")
+            await tg_send_video_url(
+                chat_id, video_url, caption=f"✅ Seedance {version} готов",
+                **({"reply_markup": repeat_markup} if repeat_markup else {}),
+            )
         except Exception as delivery_exc:
             delivery_attempts += 1
             if job_id:
@@ -1454,8 +1481,11 @@ async def _seedance25_worker_slot(slot: int, pause: RedactorPause) -> None:
                         job_id=job_id,
                     )
                     keep_recovery = bool(
-                        str(final_state.get("terminal") or "").strip().lower() == "failed"
-                        and isinstance(final_state.get("recovery_snapshot"), dict)
+                        isinstance(final_state.get("recovery_snapshot"), dict)
+                        and (
+                            final_state.get("terminal") == "failed"
+                            or (final_state.get("terminal") == "completed" and final_state.get("repeat_owner"))
+                        )
                     )
                     if not keep_recovery:
                         await delete_reliable_job_state(queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id)
