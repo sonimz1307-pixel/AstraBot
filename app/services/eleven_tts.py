@@ -45,6 +45,7 @@ class ElevenTTS:
         voice_settings: dict | None = None,
         resume_task_id: str | None = None,
         on_task_id=None,
+        callback_url: str | None = None,
     ):
         models = {
             "eleven_multilingual_v2": "elevenlabs/text-to-speech-multilingual-v2",
@@ -81,10 +82,13 @@ class ElevenTTS:
 
         async with httpx.AsyncClient(timeout=60) as client:
             if not task_id:
+                payload = {"model": model, "input": inputs}
+                if callback_url:
+                    payload["callBackUrl"] = callback_url
                 response = await client.post(
                     f"{base}/createTask",
                     headers=headers,
-                    json={"model": model, "input": inputs},
+                    json=payload,
                 )
                 response.raise_for_status()
                 created = response.json()

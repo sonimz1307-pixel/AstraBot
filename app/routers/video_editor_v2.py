@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -98,6 +99,27 @@ async def voiceover_status(job_id: UUID, user: Dict[str, Any] = Depends(get_curr
     if row is None:
         raise HTTPException(status_code=404, detail="Заявка на озвучку не найдена.")
     return await asyncio.to_thread(voiceover.public_status, row)
+
+
+@router.post("/voiceover/callback/{job_id}/{signature}", include_in_schema=False)
+async def voiceover_callback(job_id: UUID, signature: str, request: Request):
+    job_key = str(job_id)
+    if not voiceover.enabled() or not hmac.compare_digest(signature, voiceover.callback_signature(job_key)):
+        raise HTTPException(status_code=403)
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw.extend(chunk)
+        if len(raw) > 65536:
+            raise HTTPException(status_code=413)
+    try:
+        task_id = json.loads(raw)["data"]["taskId"]
+        # Store the ID only. The worker reads the actual result from KIE with its API credentials.
+        recorded = await asyncio.to_thread(voiceover.record_task_id, job_key, task_id)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Неверный обратный вызов озвучки.") from exc
+    if not recorded:
+        raise HTTPException(status_code=409, detail="ID задачи озвучки не совпадает.")
+    return {"ok": True}
 
 
 @page_router.get("/workspace/video-editor-v2")
