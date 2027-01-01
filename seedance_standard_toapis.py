@@ -18,6 +18,7 @@ import magi2_toapis
 STANDARD_MODEL = "seedance-kie-720p"
 STANDARD_1080_MODEL = "seedance-kie-1080p"
 FAST_MODEL = "seedance-kie-480p"
+SEEDANCE26_RESOLUTIONS = ("720p", "1080p", "4k")
 
 
 class Profile(NamedTuple):
@@ -34,6 +35,10 @@ PROFILES = {
     STANDARD_1080_MODEL: Profile("standard-1080p", "seedance-2", "1080p", "TOAPIS_SEEDANCE_KEY"),
     "seedance25-480p": Profile("2-5-480p", "seedance-2-5", "480p", "TOAPIS_SEEDANCE25_KEY"),
     "seedance25-720p": Profile("2-5-720p", "seedance-2-5", "720p", "TOAPIS_SEEDANCE25_KEY"),
+    **{
+        f"seedance26-{quality}": Profile(f"2-6-{quality}", "seedance-2-6", quality, "TOAPIS_SEEDANCE26_KEY")
+        for quality in SEEDANCE26_RESOLUTIONS
+    },
     FAST_MODEL: Profile("fast", "seedance-2-fast", "480p", "TOAPIS_SEEDANCE_FAST_KEY"),
 }
 WEB_QUEUE = "seedance-standard-toapis-web-v1"
@@ -64,6 +69,10 @@ async def _routing_backend(new_backend=None, *, model=STANDARD_MODEL):
 async def choose_backend(provider, model):
     if model not in PROFILES:
         return "kie"
+    if PROFILES[model].api_model == "seedance-2-6":
+        if provider != "seedance26":
+            raise ToAPIsFailed("Seedance 2.6 requires the Seedance 2.6 provider route")
+        return "toapis"
     expected_provider = "seedance25" if PROFILES[model].api_model == "seedance-2-5" else "seedance_kie"
     if provider != expected_provider:
         return "kie"
@@ -159,6 +168,23 @@ def _payload(source, business_id, model=STANDARD_MODEL):
     result.update(model=profile.api_model, client_business_id=business_id)
     if profile.api_model == "seedance-2-5" and result["duration"] == -1:
         result["video_operation"] = "edit"
+    if profile.api_model == "seedance-2-6":
+        duration = result["duration"]
+        if type(duration) is not int or (duration != -1 and not 4 <= duration <= 30):
+            raise ToAPIsFailed("Seedance 2.6 duration must be automatic or between 4 and 30 seconds")
+        operation = source.get("video_operation", "generate")
+        if operation not in {"generate", "edit", "extend"}:
+            raise ToAPIsFailed("Invalid Seedance 2.6 operation")
+        if operation != "generate":
+            if not source.get("reference_video_urls") or result["aspect_ratio"] != "adaptive":
+                raise ToAPIsFailed("Seedance 2.6 edit and extend require a source video and adaptive aspect ratio")
+            if operation == "edit" and duration != -1:
+                raise ToAPIsFailed("Seedance 2.6 editing requires automatic duration")
+            result["video_operation"] = operation
+        elif source.get("omni_reference_task_type") == "reference":
+            if not any(source.get(f"reference_{media}_urls") for media in ("image", "video", "audio")):
+                raise ToAPIsFailed("Seedance 2.6 reference mode requires reference media")
+            result["omni_reference_task_type"] = "reference"
     images = [
         {"url": source[key], "role": role}
         for key, role in (("first_frame_url", "first_frame"), ("last_frame_url", "last_frame"))

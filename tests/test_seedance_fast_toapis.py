@@ -80,6 +80,58 @@ class FastAdapterTest(unittest.IsolatedAsyncioTestCase):
         for other in (adapter.STANDARD_MODEL, adapter.FAST_MODEL):
             self.assertEqual(await adapter.choose_backend("seedance_kie", other), "toapis")
 
+    async def test_seedance26_routes_all_qualities_to_toapis_and_reuses_accepted_task(self):
+        for quality in ("720p", "1080p", "4k"):
+            with self.subTest(quality=quality):
+                model = f"seedance26-{quality}"
+                self.assertEqual(await adapter.choose_backend("seedance26", model), "toapis")
+                job_id = f"fixture-{quality}"
+                state_key = f"nabex:seedance-toapis:submission:{job_id}"
+                self.values[state_key] = "prepared"
+                task = "tsk_vid_fixture26"
+                media = "https://files.toapis.com/fixture.mp4"
+                posts = []
+
+                def provider(request):
+                    self.assertEqual(request.headers["Authorization"], "Bearer seedance26-fixture")
+                    if request.method == "POST":
+                        posts.append(json.loads(request.content))
+                        return httpx.Response(200, json={"id": task})
+                    return httpx.Response(200, json={
+                        "id": task, "status": "completed", "result": {"data": [{"url": media}]},
+                    })
+
+                source = dict(prompt="Test paper boat", duration=30, generate_audio=True,
+                              resolution=quality, aspect_ratio="16:9")
+                client = httpx.AsyncClient
+                with (
+                    patch.dict(os.environ, {"TOAPIS_SEEDANCE26_KEY": "seedance26-fixture"}),
+                    patch.object(httpx, "AsyncClient", side_effect=lambda **kw: client(
+                        transport=httpx.MockTransport(provider), **kw)),
+                ):
+                    for _ in range(2):
+                        saved_task = AsyncMock()
+                        self.assertEqual(await adapter.run(
+                            source, job_id=job_id, on_task_id=saved_task, model=model,
+                        ), media)
+                        saved_task.assert_awaited_once_with(task)
+                self.assertEqual(posts, [dict(source, model="seedance-2-6",
+                                               client_business_id=f"nabex-seedance-2-6-{quality}-{job_id}")])
+
+    def test_seedance26_validates_quality_duration_and_operation(self):
+        source = dict(prompt="Test clip", duration=-1, resolution="4k", generate_audio=True,
+                      aspect_ratio="adaptive", reference_video_urls=["https://media.example.test/source.mp4"])
+        for operation in ("generate", "edit", "extend"):
+            payload = adapter._payload(dict(source, video_operation=operation), "fixture", "seedance26-4k")
+            self.assertEqual(payload.get("video_operation", "generate"), operation)
+        for change in (
+            {"duration": 3}, {"duration": 31}, {"resolution": "480p"},
+            {"video_operation": "edit", "duration": 4},
+            {"video_operation": "extend", "reference_video_urls": []},
+        ):
+            with self.subTest(change=change), self.assertRaises(adapter.ToAPIsFailed):
+                adapter._payload(dict(source, **change), "fixture", "seedance26-4k")
+
     async def test_fast_credentials_and_resume(self):
         source = dict(prompt="NABEX robot", duration=4, generate_audio=False,
                       resolution="480p", aspect_ratio="16:9")
