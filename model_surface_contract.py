@@ -57,7 +57,7 @@ MODEL_SURFACE_CONTRACTS = {
             "menu_marker": "seedance25-480p",
             "mode_marker": 'provider_kind = "seedance25"',
             "worker_path": "worker_redactor.py",
-            "worker_marker": "job = await dequeue_reliable_job(",
+            "worker_marker": 'job = await pause.receive_reliable(\n                "redis_seedance25"',
             "queue_path": "queue_redis.py",
             "queue_marker": "async def dequeue_reliable_job(",
         },

@@ -13,6 +13,7 @@ from uuid import uuid4
 from starlette.datastructures import FormData
 
 import queue_redis
+import redactor_pause
 import worker_redactor
 from app.routers import web_workspace_api
 from app.services import workspace_worker_jobs
@@ -142,7 +143,7 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
             ))
             stack.enter_context(patch.object(workspace_worker_jobs, "_download_optional_bytes", new=AsyncMock(return_value=None)))
             stack.enter_context(patch.object(worker_redactor, "SEEDANCE25_QUEUE_NAME", queue_name))
-            stack.enter_context(patch.object(worker_redactor, "dequeue_reliable_job", new=dequeue_one_then_stop))
+            stack.enter_context(patch.object(redactor_pause, "dequeue_reliable_job", new=dequeue_one_then_stop))
             stack.enter_context(patch.object(worker_redactor, "set_reliable_job_state", new=capture_state_update))
             stack.enter_context(patch.object(worker_redactor, "ack_reliable_job", new=capture_ack))
             stack.enter_context(patch.object(worker_redactor, "_seedance25_load_task_id_from_ledger", new=Mock(return_value="")))
@@ -178,7 +179,7 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
                 # Run the real reliable Redis consumer loop. It is stopped only
                 # after the first job is processed and ACKed.
                 with self.assertRaises(asyncio.CancelledError):
-                    await worker_redactor._seedance25_worker_slot(1)
+                    await worker_redactor._seedance25_worker_slot(1, redactor_pause.RedactorPause())
 
                 self.assertEqual(len(dequeued_jobs), 1)
                 self.assertEqual(dequeued_jobs[0]["job_id"], enqueued_jobs[0]["job_id"])
