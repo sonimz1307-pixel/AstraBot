@@ -332,6 +332,7 @@ async def run_kling3_motion_kie_from_bytes(
     duration_seconds: Optional[int] = None,
     bill_user: bool = True,
     billing_meta: Optional[Dict[str, Any]] = None,
+    stage_delivery_chat_id: int | None = None,
 ) -> str:
     if not avatar_bytes:
         raise Kling3MotionKieError("Kling 3.0 Motion Control requires character image bytes")
@@ -397,6 +398,15 @@ async def run_kling3_motion_kie_from_bytes(
             resolution=normalized_resolution,
             character_orientation=character_orientation,
         )
+        if bill_user and job_id and stage_delivery_chat_id:
+            from staging_kie_delivery import queue_result
+
+            if await queue_result(
+                {"job_id": job_id, "user_id": user_id, "chat_id": stage_delivery_chat_id,
+                 "charge_ref_id": job_id, "charge_tokens": tokens_cost, "moderation_native": "kling-motion"},
+                out_url, refund_reason="kling_rollback", caption="✅ Kling Motion Control 3.0 готов",
+            ):
+                return ""
         if bill_user and job_id:
             confirm_kling_job(
                 job_id,

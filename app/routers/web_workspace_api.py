@@ -537,556 +537,7 @@ from app.services.legnext_midjourney import (
     normalize_midjourney_model,
     normalize_midjourney_speed_mode,
 )
-from app.services.video_editor_service import (
-    VIDEO_EDIT_QUEUE_NAME,
-    MAX_AUDIO_CLIPS,
-    MAX_MERGE_ITEMS,
-    MAX_OUTPUT_DURATION_SEC,
-    build_workspace_video_access_urls,
-    create_workspace_upload_record,
-    extract_first_frame_bytes,
-    get_workspace_edit_job_row,
-    get_workspace_generation_row,
-    get_workspace_upload_row,
-    insert_workspace_edit_job_row,
-    probe_media,
-    resolve_operation_type,
-)
-
-router = APIRouter(prefix="/api/workspace", tags=["workspace"])
-if staging_video_parts.enabled():
-    router.add_api_route(
-        staging_video_parts.DOWNLOAD_ROUTE + "/{key}", staging_video_parts.download,
-        methods=["GET", "HEAD"], include_in_schema=False,
-    )
-PROMPT_BUILDER_MODEL = (os.getenv("PROMPT_BUILDER_MODEL", "gpt-5.4") or "gpt-5.4").strip()
-_tts_client: ElevenTTS | None = None
-
-TOPAZ_PUBLIC_BUCKET = (os.getenv("TOPAZ_PUBLIC_BUCKET", "topaz-io") or "topaz-io").strip() or "topaz-io"
-TOPAZ_INPUT_PREFIX = (os.getenv("TOPAZ_INPUT_PREFIX", "inputs") or "inputs").strip().strip("/") or "inputs"
-TOPAZ_IMAGE_CREATE_RETRIES = max(1, int(os.getenv("TOPAZ_IMAGE_CREATE_RETRIES", "3") or "3"))
-TOPAZ_IMAGE_RETRY_DELAY_SEC = max(0.25, float(os.getenv("TOPAZ_IMAGE_RETRY_DELAY_SEC", "1.5") or "1.5"))
-
-WORKSPACE_MEDIA_QUEUE_NAME = (os.getenv("WORKSPACE_MEDIA_QUEUE_NAME", "workspace_media") or "workspace_media").strip() or "workspace_media"
-WORKSPACE_GROK15_QUEUE_NAME = (os.getenv("WORKSPACE_GROK15_QUEUE_NAME", "workspace_grok15") or "workspace_grok15").strip() or "workspace_grok15"
-KLING3_KIE_QUEUE_NAME = (os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie") or "kling3_kie").strip() or "kling3_kie"
-WORKSPACE_VEO_RELAX_QUEUE_NAME = (os.getenv("WORKSPACE_VEO_RELAX_QUEUE_NAME", "workspace_veo_relax") or "workspace_veo_relax").strip() or "workspace_veo_relax"
-SEEDANCE25_QUEUE_NAME = (os.getenv("SEEDANCE25_QUEUE_NAME", "seedance25") or "seedance25").strip() or "seedance25"
-
-SEEDANCE25_WORKSPACE_TARIFF_APPROVED = True
-
-# Workspace preview only: Kling 4.5 has no Workspace queue/settlement path yet.
-KLING45_WORKSPACE_GENERATION_ENABLED = os.getenv("KLING45_WORKSPACE_GENERATION_ENABLED", "0") == "1"
-# Explicit production opt-in. All staging and unconfigured services stay locked.
-def _seedance25_workspace_generation_enabled() -> bool:
-    return os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0").strip() == "1"
-
-
-SEEDANCE25_WORKSPACE_GENERATION_ENABLED = _seedance25_workspace_generation_enabled()
-WAN3_QUEUE_NAME = (os.getenv("WAN3_QUEUE_NAME", "wan3") or "wan3").strip() or "wan3"
-TG_TTS_QUEUE_NAME = (os.getenv("TG_TTS_QUEUE_NAME", "workspace_tg_tts") or "workspace_tg_tts").strip() or "workspace_tg_tts"
-
-
-def _wan3_queue_conflicts() -> List[str]:
-    """Return every project queue that conflicts with Wan's dedicated queue."""
-    return wan3_queue_conflicts(WAN3_QUEUE_NAME)
-
-def _env_non_negative_int(name: str, default: int) -> int:
-    try:
-        return max(0, int(os.getenv(name, str(default)) or str(default)))
-    except Exception:
-        return int(default)
-
-VEO_RELAX_NEXUS_DELAY_SEC = _env_non_negative_int("VEO_RELAX_NEXUS_DELAY_SEC", 1500)
-WORKSPACE_IMAGE_QUEUE_NAME = (os.getenv("WORKSPACE_IMAGE_QUEUE_NAME", "workspace_image") or "workspace_image").strip() or "workspace_image"
-WORKSPACE_NB2LITE_QUEUE_NAME = (os.getenv("WORKSPACE_NB2LITE_QUEUE_NAME", "workspace_nb2lite") or "workspace_nb2lite").strip() or "workspace_nb2lite"
-WORKSPACE_SEEDREAM5_QUEUE_NAME = (os.getenv("WORKSPACE_SEEDREAM5_QUEUE_NAME", "workspace_seedream5") or "workspace_seedream5").strip() or "workspace_seedream5"
-WORKSPACE_CHAT_OPENAI_QUEUE_NAME = (os.getenv("WORKSPACE_CHAT_OPENAI_QUEUE_NAME", "workspace_chat_openai") or "workspace_chat_openai").strip() or "workspace_chat_openai"
-WORKSPACE_CHAT_CLAUDE_QUEUE_NAME = (os.getenv("WORKSPACE_CHAT_CLAUDE_QUEUE_NAME", "workspace_chat_claude") or "workspace_chat_claude").strip() or "workspace_chat_claude"
-WORKSPACE_CHAT_FABLE_QUEUE_NAME = (os.getenv("WORKSPACE_CHAT_FABLE_QUEUE_NAME", "workspace_chat_fable") or "workspace_chat_fable").strip() or "workspace_chat_fable"
-SEEDANCE_AUDIO_MAX_DURATION_SEC = 15.0
-SEEDANCE_AUDIO_MAX_UPLOAD_MB = max(1, int(os.getenv("SEEDANCE_AUDIO_MAX_UPLOAD_MB", "30") or "30"))
-SEEDANCE_AUDIO_MAX_UPLOAD_BYTES = SEEDANCE_AUDIO_MAX_UPLOAD_MB * 1024 * 1024
-SEEDANCE_AUDIO_ALLOWED_EXTS = {"mp3", "wav", "m4a", "aac", "ogg", "opus", "mp4", "mov"}
-SEEDANCE_AUDIO_ALLOWED_MIME_TYPES = {
-    "audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/wave",
-    "audio/mp4", "audio/x-m4a", "audio/aac", "audio/ogg", "audio/opus",
-    "application/ogg", "video/mp4", "video/quicktime",
-}
-SEEDANCE_VIDEO_ALLOWED_EXTS = {"mp4", "mov"}
-SEEDANCE_VIDEO_ALLOWED_MIME_TYPES = {"video/mp4", "video/quicktime"}
-SEEDANCE_VIDEO_TOTAL_MAX_DURATION_SEC = 15.4
-
-
-def _validate_seedance25_reference_upload_limits(
-    image_uploads: List[Any],
-    video_uploads: List[Any],
-    audio_uploads: List[Any],
-) -> None:
-    """Reject oversized Seedance 2.5 reference batches before reading file bodies."""
-    if len(image_uploads) > 30:
-        raise HTTPException(status_code=400, detail="Seedance 2.5: максимум 30 image references.")
-    if len(video_uploads) > 10:
-        raise HTTPException(status_code=400, detail="Seedance 2.5: максимум 10 video references.")
-    if len(audio_uploads) > 10:
-        raise HTTPException(status_code=400, detail="Seedance 2.5: максимум 10 audio references.")
-    if len(image_uploads) + len(video_uploads) + len(audio_uploads) > 50:
-        raise HTTPException(status_code=400, detail="Seedance 2.5: максимум 50 refs суммарно.")
-
-    limits = (
-        (image_uploads, 30 * 1024 * 1024, "image reference максимум 30 МБ."),
-        (video_uploads, 200 * 1024 * 1024, "video reference максимум 200 МБ."),
-        (audio_uploads, 15 * 1024 * 1024, "audio reference максимум 15 МБ."),
-    )
-    for uploads, max_bytes, message in limits:
-        for upload in uploads:
-            size = getattr(upload, "size", None)
-            try:
-                size_bytes = int(size) if size is not None else None
-            except (TypeError, ValueError):
-                size_bytes = None
-            if size_bytes is not None and size_bytes > max_bytes:
-                raise HTTPException(status_code=400, detail=f"Seedance 2.5: {message}")
-SWITCHX_TOKENS_PER_SEC_720 = max(1, int(os.getenv("SWITCHX_TOKENS_PER_SEC_720", "1") or "1"))
-SWITCHX_TOKENS_PER_SEC_1080 = max(1, int(os.getenv("SWITCHX_TOKENS_PER_SEC_1080", "2") or "2"))
-
-
-def _guess_seedance_audio_ext(*, filename: Any = None, content_type: Any = None, raw: bytes = b"") -> str:
-    name = str(filename or "").strip().lower()
-    suffix = Path(name).suffix.lower().lstrip(".")
-    if suffix in SEEDANCE_AUDIO_ALLOWED_EXTS:
-        return suffix
-    ctype = str(content_type or "").strip().lower()
-    ctype_map = {
-        "audio/mpeg": "mp3",
-        "audio/mp3": "mp3",
-        "audio/wav": "wav",
-        "audio/x-wav": "wav",
-        "audio/wave": "wav",
-        "audio/mp4": "m4a",
-        "audio/x-m4a": "m4a",
-        "audio/aac": "aac",
-        "audio/ogg": "ogg",
-        "audio/opus": "opus",
-        "application/ogg": "ogg",
-        "video/mp4": "mp4",
-        "video/quicktime": "mov",
-    }
-    if ctype in ctype_map:
-        return ctype_map[ctype]
-    head = bytes((raw or b"")[:64])
-    if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
-        return "wav"
-    if head[:4] == b"OggS":
-        return "ogg"
-    if len(head) >= 12 and head[4:8] == b"ftyp":
-        brand = head[8:12]
-        if brand == b"qt  ":
-            return "mov"
-        if brand in {b"M4A ", b"M4B ", b"M4P "}:
-            return "m4a"
-        return "mp4"
-    if head.startswith(b"ID3"):
-        return "mp3"
-    if len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0:
-        return "mp3"
-    return ""
-
-
-def _probe_seedance_audio_duration_seconds(raw: bytes, ext: str) -> float:
-    suffix = f".{(ext or 'bin').strip('.').lower() or 'bin'}"
-    tmp_path: Optional[str] = None
-    try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-            tmp.write(raw)
-            tmp.flush()
-            tmp_path = tmp.name
-        try:
-            meta = probe_media(tmp_path)
-            duration = float(meta.get("duration") or meta.get("duration_sec") or 0.0)
-            if duration > 0:
-                return duration
-        except Exception:
-            pass
-        if ext == "wav":
-            try:
-                with wave.open(tmp_path, "rb") as wav_file:
-                    frames = float(wav_file.getnframes() or 0)
-                    rate = float(wav_file.getframerate() or 0)
-                    return (frames / rate) if rate > 0 else 0.0
-            except Exception:
-                pass
-    finally:
-        if tmp_path:
-            try:
-                os.unlink(tmp_path)
-            except Exception:
-                pass
-    return 0.0
-
-
-def _normalize_seedance_audio_bytes(raw: bytes, ext: str) -> bytes:
-    """Convert Seedance Omni audio references to stable MP3.
-
-    Supports direct MP3/WAV plus common mobile/Telegram containers such as
-    M4A/AAC/OGG/OPUS and MP4/MOV with an audio stream. MP4 uploaded into the
-    audio-reference slot is treated as an audio source: ffmpeg extracts the first
-    audio stream and stores it as MP3 before KIE receives it.
-    """
-    raw = bytes(raw or b"")
-    if not raw:
-        return raw
-    normalized_ext = str(ext or "").strip().lower() or "bin"
-    if not shutil.which("ffmpeg"):
-        if normalized_ext == "mp3":
-            return raw
-        raise HTTPException(status_code=400, detail="Для конвертации audio reference в MP3 на сервере нужен ffmpeg.")
-
-    src_path: Optional[str] = None
-    dst_path: Optional[str] = None
-    try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=f".{normalized_ext}") as src:
-            src.write(raw)
-            src.flush()
-            src_path = src.name
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".mp3") as dst:
-            dst_path = dst.name
-        proc = subprocess.run(
-            [
-                "ffmpeg", "-y", "-i", src_path,
-                "-vn", "-map", "0:a:0",
-                "-acodec", "libmp3lame", "-ar", "44100", "-ac", "2", "-b:a", "128k",
-                dst_path,
-            ],
-            capture_output=True,
-            text=True,
-            timeout=90,
-        )
-        if proc.returncode != 0:
-            err = (proc.stderr or proc.stdout or "").strip()[:500]
-            raise HTTPException(status_code=400, detail=f"Не удалось преобразовать audio reference в MP3: {err or 'ffmpeg error'}")
-        with open(dst_path, "rb") as fh:
-            converted = fh.read()
-        if not converted:
-            raise HTTPException(status_code=400, detail="Не удалось преобразовать audio reference в MP3: пустой файл.")
-        return converted
-    finally:
-        for path in (src_path, dst_path):
-            if path:
-                try:
-                    os.unlink(path)
-                except Exception:
-                    pass
-
-
-def _prepare_seedance_audio_file(
-    upload: Any, raw: bytes, *, max_duration_sec: float = SEEDANCE_AUDIO_MAX_DURATION_SEC,
-    min_duration_sec: float = 0.0, strict_mp3_wav: bool = False, max_upload_bytes: Optional[int] = None,
-) -> tuple[bytes, str, float]:
-    raw_size = len(raw or b"")
-    effective_max_bytes = int(max_upload_bytes or SEEDANCE_AUDIO_MAX_UPLOAD_BYTES)
-    if raw_size > effective_max_bytes:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Audio reference для Seedance слишком большой. Максимум {max(1, effective_max_bytes // (1024 * 1024))} МБ.",
-        )
-    ext = _guess_seedance_audio_ext(
-        filename=getattr(upload, "filename", None),
-        content_type=getattr(upload, "content_type", None),
-        raw=raw,
-    )
-    if strict_mp3_wav and ext not in {"mp3", "wav"}:
-        raise HTTPException(status_code=400, detail="Для Seedance 2.5 audio refs доступны только MP3 или WAV.")
-    if ext not in SEEDANCE_AUDIO_ALLOWED_EXTS:
-        raise HTTPException(status_code=400, detail="Для Seedance audio refs доступны MP3/WAV/M4A/OGG/OPUS или MP4/MOV с аудиодорожкой.")
-    normalized_raw = _normalize_seedance_audio_bytes(raw, ext)
-    duration_sec = _probe_seedance_audio_duration_seconds(normalized_raw, "mp3")
-    if duration_sec <= 0:
-        raise HTTPException(status_code=400, detail="Не удалось определить длительность audio reference для Seedance.")
-    if float(min_duration_sec or 0.0) > 0 and duration_sec < float(min_duration_sec):
-        raise HTTPException(status_code=400, detail=f"Seedance audio reference должен быть не короче {float(min_duration_sec):g} секунд.")
-    if duration_sec > float(max_duration_sec):
-        raise HTTPException(status_code=400, detail=f"Seedance audio reference должен быть не длиннее {float(max_duration_sec):g} секунд.")
-    return normalized_raw, "mp3", duration_sec
-
-
-def _guess_seedance_video_ext(*, filename: Any = None, content_type: Any = None, raw: bytes = b"") -> str:
-    name = str(filename or "").strip().lower()
-    if name.endswith(".mp4"):
-        return "mp4"
-    if name.endswith(".mov"):
-        return "mov"
-    ctype = str(content_type or "").strip().lower()
-    if ctype == "video/mp4":
-        return "mp4"
-    if ctype == "video/quicktime":
-        return "mov"
-    head = bytes((raw or b"")[:32])
-    if len(head) >= 12 and head[4:8] == b"ftyp":
-        brand = head[8:12]
-        if brand == b"qt  ":
-            return "mov"
-        return "mp4"
-    return ""
-
-
-def _probe_seedance_video_duration_seconds(raw: bytes, ext: str) -> float:
-    suffix = f".{(ext or 'bin').strip('.').lower() or 'bin'}"
-    tmp_path: Optional[str] = None
-    try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-            tmp.write(raw)
-            tmp.flush()
-            tmp_path = tmp.name
-        try:
-            meta = probe_media(tmp_path)
-            duration = float(meta.get("duration") or meta.get("duration_sec") or 0.0)
-            if duration > 0:
-                return duration
-        except Exception:
-            pass
-    finally:
-        if tmp_path:
-            try:
-                os.unlink(tmp_path)
-            except Exception:
-                pass
-    return 0.0
-
-
-
-def _billable_motion_reference_seconds(value: Any) -> int:
-    """Bill near-integer MP4 metadata like 6.03s as 6s, not 7s."""
-    try:
-        seconds = float(value or 0)
-    except Exception:
-        seconds = 0.0
-    if seconds <= 0:
-        return 0
-    return max(1, int(math.ceil(seconds - 0.25)))
-
-def _prepare_seedance_video_file(
-    upload: Any, raw: bytes, *, max_duration_sec: float = SEEDANCE_VIDEO_TOTAL_MAX_DURATION_SEC,
-    min_duration_sec: float = 0.0, mp4_only: bool = False, max_upload_bytes: Optional[int] = None,
-    strict_seedance25_media: bool = False,
-) -> tuple[bytes, str, float]:
-    if max_upload_bytes is not None and len(raw or b"") > int(max_upload_bytes):
-        raise HTTPException(status_code=400, detail=f"Seedance video reference слишком большой. Максимум {max(1, int(max_upload_bytes) // (1024 * 1024))} МБ.")
-    ext = _guess_seedance_video_ext(
-        filename=getattr(upload, "filename", None),
-        content_type=getattr(upload, "content_type", None),
-        raw=raw,
-    )
-    if mp4_only and ext != "mp4":
-        raise HTTPException(status_code=400, detail="Для Seedance 2.5 video refs доступны только MP4.")
-    if ext not in SEEDANCE_VIDEO_ALLOWED_EXTS:
-        raise HTTPException(status_code=400, detail="Для Seedance video refs доступны только MP4 или MOV.")
-    duration_sec = _probe_seedance_video_duration_seconds(raw, ext)
-    if duration_sec <= 0:
-        raise HTTPException(status_code=400, detail="Не удалось определить длительность video reference для Seedance.")
-    if float(min_duration_sec or 0.0) > 0 and duration_sec < float(min_duration_sec):
-        raise HTTPException(status_code=400, detail=f"Seedance video reference должен быть не короче {float(min_duration_sec):g} секунд.")
-    if duration_sec > float(max_duration_sec):
-        raise HTTPException(status_code=400, detail=f"Seedance video reference не должен быть длиннее {float(max_duration_sec):g} секунды.")
-    if strict_seedance25_media:
-        tmp_path = None
-        try:
-            with tempfile.NamedTemporaryFile(delete=False, suffix=f".{ext}") as tmp:
-                tmp.write(raw); tmp.flush(); tmp_path = tmp.name
-            meta = probe_media(tmp_path)
-            width = int(meta.get("width") or 0); height = int(meta.get("height") or 0); fps = float(meta.get("fps") or 0.0)
-            pixels = width * height
-            ratio = (float(width) / float(height)) if width > 0 and height > 0 else 0.0
-            if width < 300 or width > 6000 or height < 300 or height > 6000:
-                raise HTTPException(status_code=400, detail="Seedance 2.5 video reference: ширина/высота должны быть 300–6000 px.")
-            if ratio < 0.4 or ratio > 2.5:
-                raise HTTPException(status_code=400, detail="Seedance 2.5 video reference: aspect ratio должен быть в диапазоне 0.4–2.5.")
-            if pixels < 409600 or pixels > 8295044:
-                raise HTTPException(status_code=400, detail="Seedance 2.5 video reference: число пикселей должно быть в диапазоне 409600–8295044.")
-            if fps < 24.0 or fps > 60.0:
-                raise HTTPException(status_code=400, detail="Seedance 2.5 video reference: FPS должен быть 24–60.")
-        finally:
-            if tmp_path:
-                try: os.unlink(tmp_path)
-                except Exception: pass
-    return raw, ext, duration_sec
-
-
-PROMPT_MODEL_LABEL = "gpt-5.4"
-MAX_CHAT_ATTACHMENTS = 5
-MAX_CHAT_IMAGE_ATTACHMENTS = 4
-MAX_CHAT_ATTACHMENT_BYTES = 10 * 1024 * 1024
-MAX_CHAT_ATTACHMENT_TEXT_PER_FILE = 50000
-MAX_CHAT_ATTACHMENT_TEXT_TOTAL = 50000
-MAX_CHAT_SUMMARY_CHARS = KIE_CLAUDE_SUMMARY_MAX_CHARS
-_TEXT_ATTACHMENT_EXTS = {
-    ".txt", ".md", ".csv", ".json", ".js", ".ts", ".tsx", ".jsx", ".py", ".html", ".css",
-    ".xml", ".yml", ".yaml", ".sql", ".ini", ".cfg", ".log", ".rtf", ".sh", ".bat"
-}
-
-
-def _normalize_chat_mode_value(value: Any) -> str:
-    return "prompt_builder" if str(value or "").strip() == "prompt_builder" else "chat"
-
-
-def _clamp_float(value: Any, default: float, low: float, high: float) -> float:
-    try:
-        out = float(value)
-    except Exception:
-        out = float(default)
-    return max(low, min(high, out))
-
-
-def _clamp_int(value: Any, default: int, low: int, high: int) -> int:
-    try:
-        out = int(value)
-    except Exception:
-        out = int(default)
-    return max(low, min(high, out))
-
-
-# RUB prices updated 2026-09-19; stars_rub preserves Stars accounting.
-WORKSPACE_TOPUP_PACKS: List[Dict[str, Any]] = [
-    {"tokens": 5, "rub": 65, "stars_rub": 60, "stars": 33, "badge": "💰", "code": "lite"},
-    {"tokens": 20, "rub": 210, "stars_rub": 200, "stars": 110, "badge": "⭐", "code": "plus"},
-    {"tokens": 60, "rub": 580, "stars_rub": 550, "stars": 302, "badge": "🚀", "code": "pro"},
-    {"tokens": 100, "rub": 940, "stars_rub": 890, "stars": 489, "badge": "👑", "code": "ultra"},
-    {"tokens": 200, "rub": 1800, "stars_rub": 1700, "stars": 934, "badge": "💎", "code": "max"},
-]
-
-
-PUBLIC_SUBSCRIPTION_PLAN_CODES = {"spark", "pulse", "nexus"}
-SEEDREAM_T2I_INCLUDED_PLAN_CODES = {"spark", "pulse", "nexus"}
-NANO_BANANA_BASIC_INCLUDED_PLAN_CODES = {"pulse", "nexus"}
-MIDJOURNEY_INCLUDED_PLAN_CODES = {"pulse", "nexus"}
-GPT_IMAGE_2_INCLUDED_PLAN_CODES = {"nexus"}
-VEO31_FAST_RELAX_INCLUDED_PLAN_CODES = {"nexus"}
-MIDJOURNEY_INCLUDED_MODELS = {"midjourney-v7", "midjourney-v8.1"}
-
-
-def _workspace_public_subscription_plan(plan_code: Any) -> Optional[Dict[str, Any]]:
-    code = str(plan_code or "").strip().lower()
-    if code not in PUBLIC_SUBSCRIPTION_PLAN_CODES:
-        return None
-    try:
-        plan = get_subscription_plan(code)
-    except Exception:
-        return None
-    if not bool(plan.get("is_active", True)):
-        return None
-    return dict(plan)
-
-
-def _workspace_has_seedream_t2i_included(user_id: Any) -> bool:
-    try:
-        sub = get_current_subscription(int(user_id or 0))
-        code = str(sub.get("plan_code") or "").strip().lower()
-        return bool(sub.get("is_active")) and code in SEEDREAM_T2I_INCLUDED_PLAN_CODES
-    except Exception:
-        return False
-
-
-def _workspace_active_subscription_plan_code(user_id: Any) -> str:
-    try:
-        sub = get_current_subscription(int(user_id or 0))
-        code = str(sub.get("plan_code") or "").strip().lower()
-        return code if bool(sub.get("is_active")) else ""
-    except Exception:
-        return ""
-
-
-def _workspace_has_nano_banana_basic_included(user_id: Any, provider: str, resolution: str = "2K") -> bool:
-    provider_key = str(provider or "").strip().lower()
-    if provider_key not in {"nano_banana", "nano_banana_2_lite"}:
-        return False
-    if str(resolution or "2K").strip().upper() == "4K":
-        return False
-    return _workspace_active_subscription_plan_code(user_id) in NANO_BANANA_BASIC_INCLUDED_PLAN_CODES
-
-
-def _workspace_has_midjourney_included(user_id: Any, model: Any = "midjourney-v7", speed_mode: Any = "fast", resolution: str = "2K") -> bool:
-    model_key = normalize_midjourney_model(model)
-    speed = normalize_midjourney_speed_mode(speed_mode, model=model_key)
-    if model_key not in MIDJOURNEY_INCLUDED_MODELS:
-        return False
-    if speed == "turbo":
-        return False
-    if str(resolution or "2K").strip().upper() == "4K":
-        return False
-    return _workspace_active_subscription_plan_code(user_id) in MIDJOURNEY_INCLUDED_PLAN_CODES
-
-
-def _workspace_has_gpt_image_2_kie_included(user_id: Any, resolution: str = "2K") -> bool:
-    # Nexus includes GPT Image 2.0 only in non-4K KIE modes.
-    if str(resolution or "2K").strip().upper() == "4K":
-        return False
-    return _workspace_active_subscription_plan_code(user_id) in GPT_IMAGE_2_INCLUDED_PLAN_CODES
-
-
-def _workspace_has_veo31_fast_relax_included(user_id: Any) -> bool:
-    return _workspace_active_subscription_plan_code(user_id) in VEO31_FAST_RELAX_INCLUDED_PLAN_CODES
-
-
-def _workspace_veo31_fast_relax_delay_sec(user_id: Any, cost_tokens: int = 0) -> int:
-    # Delayed real provider start is only for the free Nexus Relax run.
-    if int(cost_tokens or 0) == 0 and _workspace_has_veo31_fast_relax_included(user_id):
-        return int(VEO_RELAX_NEXUS_DELAY_SEC or 0)
-    return 0
-
-
-def _workspace_veo31_fast_relax_status_text(delay_sec: int) -> str:
-    if int(delay_sec or 0) > 0:
-        return "Генерация принята в Relax-очередь. Видео появится в рабочей зоне автоматически."
-    return "Генерация поставлена в очередь. Видео появится в рабочей зоне автоматически."
-
-
-def _workspace_find_topup_pack(tokens: Any) -> Optional[Dict[str, Any]]:
-    try:
-        wanted = int(tokens)
-    except Exception:
-        return None
-    for pack in WORKSPACE_TOPUP_PACKS:
-        if int(pack.get("tokens") or 0) == wanted:
-            return dict(pack)
-    return None
-
-
-def _sanitize_chat_history(value: Any) -> List[Dict[str, str]]:
-    raw = value
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except Exception:
-            raw = []
-    out: List[Dict[str, str]] = []
-    if not isinstance(raw, list):
-        return out
-    for item in raw:
-        if not isinstance(item, dict):
-            continue
-        role = str(item.get("role") or "").strip()
-        content = str(item.get("content") or "").strip()
-        if role in ("user", "assistant") and content:
-            out.append({"role": role, "content": content[:8000]})
-    return out
-
-
-
-def _sanitize_chat_summary(value: Any) -> str:
-    text = str(value or "").replace("\x00", "").strip()
-    if len(text) > MAX_CHAT_SUMMARY_CHARS:
-        return text[:MAX_CHAT_SUMMARY_CHARS]
-    return text
-
-
-def _dedupe_latest_user_from_history(history: List[Dict[str, str]], latest_text: str) -> List[Dict[str, str]]:
-    if not history:
-        return []
-    latest = str(latest_text or "").strip()
-    if latest and history[-1].get("role") == "user":
-        last_content = str(history[-1].get("content") or "").strip()
-        if last_content == latest or last_content.startswith(latest + "\n\n📎 Файлы:"):
-            return history[:-1]
+from app.ser     return history[:-1]
     return history
 
 
@@ -2712,6 +2163,7 @@ async def _finalize_workspace_generation_from_bytes(
     video_bytes: bytes,
     provider_video_url: Optional[str] = None,
     content_type: str = "video/mp4",
+    moderation_confirmed: bool = False,
 ) -> None:
     import staging_video_moderation as video_review
 
@@ -2729,7 +2181,8 @@ async def _finalize_workspace_generation_from_bytes(
         with tempfile.NamedTemporaryFile(delete=False, suffix=f".{ext}") as tmp:
             tmp.write(video_bytes)
             tmp_path = tmp.name
-        await video_review.review_file(tmp_path)
+        if not moderation_confirmed:
+            await video_review.review_file(tmp_path)
 
         uploaded = await asyncio.to_thread(
             _upload_workspace_video_file,
@@ -2764,10 +2217,11 @@ async def _finalize_workspace_generation_from_url(
     generation_id: str,
     user_id: int,
     provider_video_url: str,
+    moderation_confirmed: bool = False,
 ) -> None:
     import staging_video_moderation as video_review
 
-    if video_review.enabled():
+    if video_review.enabled() and not moderation_confirmed:
         try:
             await video_review.review_url(provider_video_url)
         except video_review.VideoOutputRejected as exc:
@@ -2825,6 +2279,9 @@ async def _finalize_workspace_generation_from_url(
             },
         )
     except Exception as e:
+        if moderation_confirmed:
+            # The moderation delivery queue retains ownership until the archive is complete.
+            raise _WorkspaceArchiveRecoveryError("Approved KIE video archive needs retry") from e
         if provider == "happywan":
             from happywan_billing import is_happywan_provider_submission_started
             marker_started = await asyncio.to_thread(is_happywan_provider_submission_started, charge_ref_id)
@@ -3733,6 +3190,24 @@ async def _run_workspace_video_job(
         if not provider_video_url:
             raise RuntimeError("Provider did not return video url")
 
+        from staging_kie_delivery import queue_result
+
+        kie_output = (
+            provider in {"wan3", "google", "grok"}
+            or provider in {"seedance25", "seedance_kie"} and seedance_backend == "kie"
+            or provider == "happywan" and happywan_backend == "kie"
+            or provider == "veo" and model == "veo-3.1-fast-relax"
+            or provider == "kling" and (
+                model == "kling-3.0-turbo" or model == "motion-control" and mode == "motion_control_3_0"
+            )
+        )
+        if kie_output and await queue_result(
+            {"user_id": user_id, "generation_id": generation_id, "job_id": job_id,
+             "charge_ref_id": charge_ref_id, "charge_tokens": charge_tokens,
+             "happywan_charge": happywan_charge},
+            provider_video_url, refund_reason=refund_reason, site=True,
+        ):
+            return True
         await _finalize_workspace_generation_from_url(
             generation_id=generation_id,
             user_id=user_id,

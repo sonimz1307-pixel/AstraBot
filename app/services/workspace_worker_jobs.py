@@ -164,10 +164,13 @@ async def _tg_send_audio_bytes(
             raise RuntimeError(f"Telegram sendAudio failed: {detail}; sendDocument failed: {doc_detail}")
 
 
-async def _tg_send_video_url(chat_id: int, video_url: str, caption: Optional[str] = None) -> None:
+async def _tg_send_video_url(
+    chat_id: int, video_url: str, caption: Optional[str] = None, *, moderation_confirmed: bool = False,
+) -> None:
     from staging_video_moderation import review_url
 
-    await review_url(video_url)
+    if not moderation_confirmed:
+        await review_url(video_url)
     payload: Dict[str, Any] = {"chat_id": int(chat_id), "video": str(video_url or "").strip()}
     if caption:
         payload["caption"] = str(caption)
@@ -259,6 +262,10 @@ async def process_workspace_video_job(job: Dict[str, Any], on_provider_task_id: 
     if not generation_id or not user_id:
         raise RuntimeError("workspace_video_run job missing generation_id/user_id")
 
+    from staging_kie_delivery import already_queued
+
+    if await already_queued(job, site=True):
+        return True
     seedance_backend = str(job.get("seedance_backend") or "kie")
     resume_task_id = str(job.get("resume_task_id") or "")
     if seedance_backend == "toapis":
@@ -474,6 +481,10 @@ async def process_tg_kling45_video_job(
 
     from staging_video_moderation import VideoOutputRejected
 
+    from staging_kie_delivery import already_queued, queue_result
+
+    if await already_queued(job):
+        return True
     chat_id = int(job.get("chat_id") or 0)
     user_id = int(job.get("user_id") or 0)
     job_id = str(job.get("job_id") or "").strip()
@@ -511,6 +522,8 @@ async def process_tg_kling45_video_job(
         if not video_url:
             raise Kling45TaskPendingError("Kling 4.5 completed without a confirmed result URL")
         try:
+            if await queue_result(job, video_url, refund_reason="kling45_video_refund", caption="✅ Kling 4.5 готов"):
+                return True
             await _tg_send_video_url(chat_id, video_url, caption="✅ Kling 4.5 готов")
         except VideoOutputRejected:
             raise
@@ -588,6 +601,10 @@ async def process_tg_happywan_video_job(
 
     from staging_video_moderation import VideoOutputRejected
 
+    from staging_kie_delivery import already_queued, queue_result
+
+    if str(job.get("happywan_backend") or "kie").lower() == "kie" and await already_queued(job):
+        return True
     chat_id = int(job.get("chat_id") or 0)
     user_id = int(job.get("user_id") or 0)
     job_id = str(job.get("job_id") or "").strip()
@@ -729,6 +746,8 @@ async def process_tg_happywan_video_job(
         if not video_url:
             raise HappyWanTaskPendingError(f"HappyWan returned no result URL for taskId={known_task_id or 'unknown'}")
         try:
+            if str(job.get("happywan_backend") or "kie").lower() == "kie" and await queue_result(job, video_url, refund_reason="happywan_video_refund", caption="✅ HappyWan готов"):
+                return True
             await _tg_send_video_url(chat_id, video_url, caption="✅ HappyWan готов")
         except VideoOutputRejected:
             raise
@@ -777,6 +796,10 @@ async def process_tg_wan3_video_job(
     unknown/local error is retryable and must not refund or create a second task.
     Explicit KIE `fail` is terminal and is refunded atomically exactly once.
     """
+    from staging_kie_delivery import already_queued, queue_result
+
+    if await already_queued(job):
+        return True
     chat_id = int(job.get("chat_id") or 0)
     user_id = int(job.get("user_id") or 0)
     if not chat_id or not user_id:
@@ -904,6 +927,8 @@ async def process_tg_wan3_video_job(
         if not provider_video_url:
             raise Wan3TaskPendingError(f"Wan 3.0 returned no result URL for taskId={known_task_id or 'unknown'}")
         try:
+            if await queue_result(job, provider_video_url, refund_reason="wan3_video_refund", caption="✅ Wan 3.0 готов"):
+                return True
             await _tg_send_video_url(chat_id, provider_video_url, caption="✅ Wan 3.0 готов")
         except Exception as exc:
             # Provider already succeeded. Retry delivery using the same taskId; never refund.
@@ -936,6 +961,10 @@ async def process_tg_wan3_video_job(
 
 
 async def process_tg_veo_relax_video_job(job: Dict[str, Any]) -> None:
+    from staging_kie_delivery import already_queued, queue_result
+
+    if await already_queued(job):
+        return
     chat_id = int(job.get("chat_id") or 0)
     user_id = int(job.get("user_id") or 0)
     mode_raw = str(job.get("mode") or "text_to_video").strip().lower()
@@ -972,6 +1001,8 @@ async def process_tg_veo_relax_video_job(job: Dict[str, Any]) -> None:
         )
         if not video_url:
             raise Veo31FastRelaxError("Veo 3.1 Fast Relax did not return video url")
+        if await queue_result(job, video_url, refund_reason="veo31_fast_relax_video_refund", caption="✅ Veo 3.1 Fast Relax готов"):
+            return
         await _tg_send_video_url(chat_id, video_url, caption="✅ Veo 3.1 Fast Relax готов")
     except Exception as e:
         if charge_tokens > 0:
@@ -994,6 +1025,10 @@ async def process_tg_veo_relax_video_job(job: Dict[str, Any]) -> None:
 
 
 async def process_tg_kling3_turbo_video_job(job: Dict[str, Any]) -> None:
+    from staging_kie_delivery import already_queued, queue_result
+
+    if await already_queued(job):
+        return
     chat_id = int(job.get("chat_id") or 0)
     user_id = int(job.get("user_id") or 0)
     mode = normalize_kling3_turbo_mode(job.get("mode") or "text_to_video")
@@ -1024,6 +1059,8 @@ async def process_tg_kling3_turbo_video_job(job: Dict[str, Any]) -> None:
         )
         if not video_url:
             raise RuntimeError("Kling 3.0 Turbo did not return video url")
+        if await queue_result(job, video_url, refund_reason="kling3_turbo_refund", caption="✅ Kling 3.0 Turbo готов"):
+            return
         await _tg_send_video_url(chat_id, video_url, caption="✅ Kling 3.0 Turbo готов")
     except Exception as e:
         if charge_tokens > 0:
@@ -1046,6 +1083,10 @@ async def process_tg_kling3_turbo_video_job(job: Dict[str, Any]) -> None:
 
 
 async def process_tg_grok_video_job(job: Dict[str, Any]) -> None:
+    from staging_kie_delivery import already_queued, queue_result
+
+    if await already_queued(job):
+        return
     chat_id = int(job.get("chat_id") or 0)
     user_id = int(job.get("user_id") or 0)
     model = normalize_grok_model(job.get("model") or GROK_LEGACY_MODEL)
@@ -1106,6 +1147,10 @@ async def process_tg_grok_video_job(job: Dict[str, Any]) -> None:
             )
         if not video_url:
             raise GrokVideoError("Grok did not return video url")
+        if await queue_result(
+            job, video_url, refund_reason="grok_video_refund", caption=f"✅ {display_name} готов",
+        ):
+            return
         await _tg_send_video_url(chat_id, video_url, caption=f"✅ {display_name} готов")
     except Exception as e:
         if charge_tokens > 0:
@@ -1128,6 +1173,10 @@ async def process_tg_grok_video_job(job: Dict[str, Any]) -> None:
 
 
 async def process_tg_omni_flash_video_job(job: Dict[str, Any]) -> None:
+    from staging_kie_delivery import already_queued, queue_result
+
+    if await already_queued(job):
+        return
     chat_id = int(job.get("chat_id") or 0)
     user_id = int(job.get("user_id") or 0)
     mode = normalize_gemini_omni_mode(job.get("mode") or "text_to_video")
@@ -1198,6 +1247,8 @@ async def process_tg_omni_flash_video_job(job: Dict[str, Any]) -> None:
         if resolution == "4k":
             await _tg_send_message(chat_id, f"✅ Google Omni Flash готов:\n{video_url}")
         else:
+            if await queue_result(job, video_url, refund_reason="gemini_omni_video_refund", caption="✅ Google Omni Flash готов"):
+                return
             await _tg_send_video_url(chat_id, video_url, caption="✅ Google Omni Flash готов")
     except Exception as e:
         if charge_tokens > 0:
