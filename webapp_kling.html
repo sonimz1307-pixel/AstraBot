@@ -1376,6 +1376,12 @@
             <label for="seed25_480p"><span class="name">Seedance 2.5 480p</span><span class="desc">2 ток./сек + 1 ток. за ролик без video ref</span></label>
             <input id="seed25_720p" type="radio" name="seedance25_model" value="seedance25-720p" checked>
             <label for="seed25_720p"><span class="name">Seedance 2.5 720p</span><span class="desc">4,5 ток./сек + 1 ток. за ролик без video ref</span></label>
+            <input id="seed26_720p" type="radio" name="seedance25_model" value="seedance26-720p" disabled>
+            <label for="seed26_720p" data-seedance26-model="seedance26-720p" style="display:none;"><span class="name">Seedance 2.6 · 720p</span></label>
+            <input id="seed26_1080p" type="radio" name="seedance25_model" value="seedance26-1080p" disabled>
+            <label for="seed26_1080p" data-seedance26-model="seedance26-1080p" style="display:none;"><span class="name">Seedance 2.6 · 1080p</span></label>
+            <input id="seed26_4k" type="radio" name="seedance25_model" value="seedance26-4k" disabled>
+            <label for="seed26_4k" data-seedance26-model="seedance26-4k" style="display:none;"><span class="name">Seedance 2.6 · 4K</span></label>
           </div>
           <div class="hint">Seedance 2.5: Text → Video и Omni Reference. Генерация аудио всегда включена.</div>
         </div>
@@ -1509,6 +1515,18 @@
   </div>
 
   <script>
+    const SEEDANCE26_TOKEN_TABLE = __SEEDANCE26_TOKEN_TABLE__;
+    if (Object.values(SEEDANCE26_TOKEN_TABLE).some((prices) => Object.keys(prices).length)) {
+      document.querySelector('label[for="seed_variant_25"] .name').textContent = 'Seedance 2.5 / 2.6';
+      document.querySelector('label[for="seed_variant_25"] .desc').textContent = '480p / 720p / 1080p / 4K';
+    }
+    document.querySelectorAll('[data-seedance26-model]').forEach((label) => {
+      const prices = SEEDANCE26_TOKEN_TABLE[label.dataset.seedance26Model];
+      if (prices && Object.keys(prices).length) {
+        label.style.display = '';
+        document.getElementById(label.htmlFor).disabled = false;
+      }
+    });
     const qs = (s) => document.querySelector(s);
     const qsa = (s) => Array.from(document.querySelectorAll(s));
     const debugEl = qs('#debug');
@@ -2445,7 +2463,7 @@
     qsa('input[name="seedance_variant"]').forEach(el => el.addEventListener('change', () => { updateSeedanceUI(); updateCostUI(); }));
     qsa('input[name="seedance_model"]').forEach(el => el.addEventListener('change', () => { updateCostUI(); }));
     qsa('input[name="seedance_kie_model"]').forEach(el => el.addEventListener('change', () => { updateCostUI(); }));
-    qsa('input[name="seedance25_model"]').forEach(el => el.addEventListener('change', () => { updateCostUI(); }));
+    qsa('input[name="seedance25_model"]').forEach(el => el.addEventListener('change', () => { updateSeedanceUI(); updateCostUI(); }));
     qsa('input[name="seedance_flow"]').forEach(el => el.addEventListener('change', () => { updateCostUI(); }));
     qsa('input[name="seedance_kie_flow"]').forEach(el => el.addEventListener('change', () => { updateCostUI(); }));
     qsa('input[name="seedance25_flow"]').forEach(el => el.addEventListener('change', () => { updateSeedanceUI(); updateCostUI(); }));
@@ -2922,6 +2940,12 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
         if (variant === '25'){
           if (seconds === -1) return { known:false, tokens:null, note:'после загрузки видео и подтверждения цены' };
           const model = getSeedance25Model();
+          if (model.startsWith('seedance26-')) {
+            const tokens = SEEDANCE26_TOKEN_TABLE[model]?.[`${seconds},0`];
+            return tokens > 0
+              ? { known:true, tokens, note:'Цена без входного видео. Бот уточнит цену перед подтверждением.' }
+              : { known:false, tokens:null, note:'Точная цена будет показана перед подтверждением при наличии тарифа.' };
+          }
           const rate = model === 'seedance25-480p' ? 2 : 4.5;
           return { known:true, tokens: Math.ceil(seconds * rate) + SEEDANCE_RETAIL_EXTRA_TOKENS, note:'Цена без входного video reference. Для Omni с video ref итог пересчитывается по длительности входных видео.' };
         }

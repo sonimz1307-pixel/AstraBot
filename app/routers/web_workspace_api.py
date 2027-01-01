@@ -505,6 +505,7 @@ from queue_redis import enqueue_job, enqueue_job_delayed, enqueue_reliable_job
 from seedance_25_kie import wait_seedance25_toapis_task
 import seedance_standard_toapis
 import magi2_workspace
+import seedance26
 from nano_pro_queue import NanoProEnqueueUnknown, enqueue_nano_pro
 from gpt_image_26_queue import enqueue_image26_job, Image26EnqueueUnknown
 from nano_banana_3_pricing import (
@@ -1429,6 +1430,7 @@ def _workspace_user_payload(user: Dict[str, Any]) -> Dict[str, Any]:
     return {
         **_workspace_kling45_capabilities(linked_tg),
         "happywan_workspace_text_to_video_enabled": _workspace_happywan_text_to_video_enabled(),
+        "seedance26_token_table": seedance26.token_table(),
         **magi2_workspace.capabilities(),
         "workspace_user_id": account_id,
         "telegram_user_id": account_id,
@@ -2565,6 +2567,8 @@ def _normalize_workspace_video_resolution(provider: str, model: str, resolution:
     if provider == "google" and model == "gemini-omni-video":
         return normalize_gemini_omni_resolution(value or "1080p")
     if provider == "seedance25":
+        if model in seedance26.MODELS:
+            return seedance26.MODELS[model]
         return normalize_seedance25_resolution("480p" if "480" in str(model or "").lower() else "720p")
     if provider == "wan3":
         return normalize_wan3_resolution(value or "720p")
@@ -3576,6 +3580,8 @@ async def _run_workspace_video_job(
 
         elif provider == "seedance25":
             route = {"toapis_job_id": job_id} if seedance_backend == "toapis" else {}
+            if model in seedance26.MODELS:
+                route["model"] = model
             if route and resume_task_id:
                 provider_video_url = await wait_seedance25_toapis_task(resume_task_id, model)
             elif mode == "omni_reference":
@@ -6844,9 +6850,16 @@ def _workspace_video_charge_spec(
     if provider == "seedance25":
         normalized_mode = normalize_seedance25_mode(mode)
         normalized_duration = normalize_seedance25_duration(duration)
-        normalized_resolution = normalize_seedance25_resolution(resolution or ("480p" if "480" in str(model or "").lower() else "720p"))
+        model26_resolution = seedance26.MODELS.get(model)
+        normalized_resolution = model26_resolution or normalize_seedance25_resolution(resolution or ("480p" if "480" in str(model or "").lower() else "720p"))
         input_video_sec = float(seedance_video_reference_duration_sec or 0.0) if normalized_mode == "omni_reference" and has_seedance_video_reference else 0.0
-        breakdown = seedance25_pricing_breakdown(normalized_resolution, normalized_duration, input_video_duration_sec=input_video_sec)
+        try:
+            breakdown = seedance25_pricing_breakdown(
+                model if model26_resolution else normalized_resolution, normalized_duration,
+                input_video_duration_sec=input_video_sec,
+            )
+        except seedance26.PriceUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
         return {
             "tokens": int(breakdown["tokens"]), "charge_reason": "seedance25_video", "refund_reason": "seedance25_video_refund",
             "meta": {"origin":"workspace_video", "provider":provider, "model":model, "mode":normalized_mode,
@@ -7008,12 +7021,18 @@ async def workspace_video_run(
             raise HTTPException(403, "Kling 4.5 is available only to the closed pilot account.")
         from kling45_workspace import submit_live_form
         return await submit_live_form(form, uid, user.get("linked_telegram_user_id"))
-    if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:
-        raise HTTPException(
-            status_code=503,
-            detail="Seedance 2.5 Workspace generation is disabled pending explicit release approval. Tokens were not charged.",
-        )
     model = str(form.get("model") or "").strip()
+    if provider == "seedance25":
+        if model.lower().startswith("seedance26"):
+            if model not in seedance26.MODELS:
+                raise HTTPException(status_code=400, detail="Seedance 2.6 доступен в 720p, 1080p и 4K.")
+            if not seedance26.prices_available():
+                raise HTTPException(status_code=503, detail="Тарифы Seedance 2.6 ещё не подтверждены.")
+        elif not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:
+            raise HTTPException(
+                status_code=503,
+                detail="Seedance 2.5 Workspace generation is disabled pending explicit release approval. Tokens were not charged.",
+            )
     mode = str(form.get("mode") or "").strip().lower()
     prompt = str(form.get("prompt") or "").strip()
     duration = _parse_form_int(form.get("duration"), 5)
@@ -7491,8 +7510,11 @@ async def workspace_video_run(
     if provider == "seedance25":
         mode = normalize_seedance25_mode(mode)
         duration = normalize_seedance25_duration(duration)
-        resolution = normalize_seedance25_resolution(resolution or ("480p" if "480" in str(model or "").lower() else "720p"))
-        model = "seedance25-480p" if resolution == "480p" else "seedance25-720p"
+        if model in seedance26.MODELS:
+            resolution = seedance26.MODELS[model]
+        else:
+            resolution = normalize_seedance25_resolution(resolution or ("480p" if "480" in str(model or "").lower() else "720p"))
+            model = "seedance25-480p" if resolution == "480p" else "seedance25-720p"
         aspect_ratio = normalize_seedance25_aspect_ratio(aspect_ratio or "adaptive")
         try:
             validate_seedance25_video_edit(
@@ -7527,7 +7549,7 @@ async def workspace_video_run(
             reference_images = []; reference_audios = []; reference_videos = []
             start_frame = None; end_frame = None; last_frame = None
 
-    if provider == "seedance25" and not SEEDANCE25_WORKSPACE_TARIFF_APPROVED:
+    if provider == "seedance25" and model not in seedance26.MODELS and not SEEDANCE25_WORKSPACE_TARIFF_APPROVED:
         raise HTTPException(
             status_code=503,
             detail="Тариф Seedance 2.5 для Workspace ещё не согласован. Токены не списаны.",

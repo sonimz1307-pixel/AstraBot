@@ -49,6 +49,7 @@ from queue_redis import (
     set_reliable_user_settlement_block,
 )
 import seedance_standard_toapis
+import seedance26
 from chat_file_text import extract_file_text
 from chat_memory_redis import reset_tg_chat_memory
 from kie_gpt_chat import KIE_GPT_MODEL, KIE_GPT_TITLE
@@ -1847,6 +1848,7 @@ async def webapp_kling():
 
         content = f.read().replace("__MAGI2_TOKENS_PER_FIVE__", str(TOKENS_PER_FIVE_SECONDS))
         content = content.replace("__MAGI25_TOKENS_PER_FIVE__", str(MAGI25_TOKENS_PER_FIVE_SECONDS))
+        content = content.replace("__SEEDANCE26_TOKEN_TABLE__", json.dumps(seedance26.token_table()).replace("<", "\\u003c"))
         content = content.replace('"__NABEX_MUSE_VIDEO2_PRICES__"', json.dumps(muse.PRICES if muse.enabled() else None))
         if dubbing_enabled():
             content = content.replace('id="videoDubbingBtn" hidden', 'id="videoDubbingBtn"', 1)
