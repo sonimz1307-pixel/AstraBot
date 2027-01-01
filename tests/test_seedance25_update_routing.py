@@ -88,25 +88,24 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         )
         exec(CONFIRMATION, scope)
         handler = scope["_seedance_start_generation_from_prompt"]
-        tariffs = {"720p": 10000, "1080p": 14000, "4k": 24000}
-        for quality, kopecks in tariffs.items():
+        price_table = Path(__file__).with_name("fixtures") / "seedance26_staging_tariffs.json"
+        tariffs = {"720p": (25, 29), "1080p": (61, 65), "4k": (98, 103)}
+        for quality, (old_tokens, new_tokens) in tariffs.items():
             with self.subTest(quality=quality):
                 settings = {"provider_kind": "seedance25", "seedance_model": f"seedance26-{quality}", "duration": 5}
                 state = {"mode": "seedance_t2v", "seedance_settings": settings}
-                table = {"nabex_token_kopecks": 1000, "syntx_kopecks": {quality: {"5,0": kopecks}}}
+                table = json.loads(price_table.read_text(encoding="utf-8"))
                 with patch.dict(os.environ, {"SEEDANCE26_PRICE_TABLE": json.dumps(table)}):
                     self.assertEqual(await handler(8, 9, state, "A paper boat"), {"ok": True})
-                old_tokens = kopecks * 9 // 10000
                 self.assertIn(f"Качество: {quality}", notice.await_args.args[1])
                 self.assertIn(f"Стоимость: {old_tokens} токенов", notice.await_args.args[1])
                 callback = notice.await_args.kwargs["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
                 self.assertTrue(scope["_seedance25_confirmation_matches_callback"](state, callback))
                 self.assertEqual(state["seedance25_confirmation"]["cost_tokens"], old_tokens)
 
-                table["syntx_kopecks"][quality]["5,0"] += 2000
+                table["toapis_cost_kopecks"][quality]["5,0"] += 2000
                 with patch.dict(os.environ, {"SEEDANCE26_PRICE_TABLE": json.dumps(table)}):
                     self.assertEqual(await handler(8, 9, state, "A paper boat", confirmed=True), {"ok": True})
-                new_tokens = (kopecks + 2000) * 9 // 10000
                 self.assertEqual(state["seedance25_confirmation"]["cost_tokens"], new_tokens)
                 self.assertIn(f"Стоимость: {new_tokens} токенов", notice.await_args.args[1])
         charge.assert_not_awaited()

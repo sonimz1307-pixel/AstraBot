@@ -254,7 +254,7 @@ try {
       assert.deepEqual(apiRequests, [], 'Preview must not call API endpoints or start a generation');
       assert.deepEqual(pageErrors, [], 'Preview must not produce browser JavaScript errors');
 
-      const quotedModels = { 'seedance26-720p': 12, 'seedance26-1080p': 19, 'seedance26-4k': 31 };
+      const quotedModels = { 'seedance26-720p': 25, 'seedance26-1080p': 61, 'seedance26-4k': 98 };
       await page.evaluate((quotes) => {
         state.me = {
           ...state.me,

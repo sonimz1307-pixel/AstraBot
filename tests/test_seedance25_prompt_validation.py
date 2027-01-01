@@ -526,7 +526,8 @@ class Seedance25WorkspaceEarlyGateTests(unittest.IsolatedAsyncioTestCase):
     async def test_seedance26_admission_preserves_all_qualities_and_replays_without_billing(self):
         prices = json.dumps({
             "nabex_token_kopecks": 1000,
-            "syntx_kopecks": {"720p": {"5,0": 14500}, "1080p": {"5,0": 21000}, "4k": {"5,0": 35000}},
+            "payment_fee_bps": 300,
+            "toapis_cost_kopecks": {"720p": {"5,0": 6501}, "1080p": {"5,0": 9000}, "4k": {"5,0": 16000}},
         })
         rows = {}
 

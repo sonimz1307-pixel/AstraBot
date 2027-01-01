@@ -1,13 +1,13 @@
 """Offline Workspace -> Redis Stream -> Seedance Worker integration test.
 
-Uses a real disposable Redis instance and a fake KIE response. It never calls
-KIE, Telegram, production storage, Supabase, or real billing.
+Uses disposable Redis, mock providers, and an isolated balance ledger.
 """
 import asyncio
 import json
 import os
 import unittest
 from contextlib import ExitStack
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
@@ -45,11 +45,11 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
         await self._check_workspace_route("seedance25-720p", "720p")
 
     async def test_seedance26_qualities_reach_toapis_via_real_redis_without_duplicate_debits(self):
-        for quality in ("720p", "1080p", "4k"):
+        for quality, tokens in (("720p", 25), ("1080p", 61), ("4k", 98)):
             with self.subTest(quality=quality):
-                await self._check_workspace_route(f"seedance26-{quality}", quality)
+                await self._check_workspace_route(f"seedance26-{quality}", quality, tokens)
 
-    async def _check_workspace_route(self, model, quality):
+    async def _check_workspace_route(self, model, quality, expected_tokens=12):
         redis_url = os.getenv("NABEX_TEST_REDIS_URL", "").strip()
         if not redis_url:
             self.skipTest("NABEX_TEST_REDIS_URL is not configured for this isolated CI test")
@@ -70,7 +70,16 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
         generation_updates = []
         ack_results = []
         stored_generations = {}
+        initial_balance = 1000
+        ledger = []
         real_ack = worker_redactor.ack_reliable_job
+
+        def record_debit(user_id, tokens, *, ref_id, **_kwargs):
+            ledger.append((user_id, -tokens, ref_id))
+            return {"ok": True, "charged": True}
+
+        def balance(_user_id):
+            return initial_balance + sum(delta for _, delta, _ in ledger)
 
         def fake_insert_generation(row):
             stored_generations[str(row.get("id") or "")] = dict(row)
@@ -116,15 +125,14 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
         request = FakeRequest([
             ("provider", "seedance25"),
             ("model", model),
-            ("mode", "omni_reference"),
+            ("mode", "text_to_video" if toapis else "omni_reference"),
             ("prompt", "A calm cinematic landscape."),
             ("duration", "5"),
             ("resolution", quality),
             ("aspect_ratio", "16:9"),
-            ("max_tokens", "24"),
+            ("max_tokens", str(expected_tokens)),
             ("client_request_id", client_request_id),
-            ("reference_images", FakeUpload()),
-        ])
+        ] + ([] if toapis else [("reference_images", FakeUpload())]))
 
         with ExitStack() as stack:
             stack.enter_context(patch.dict(os.environ, {"REDIS_URL": redis_url}))
@@ -133,12 +141,12 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
             stack.enter_context(patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_GENERATION_ENABLED", True))
             stack.enter_context(patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_TARIFF_APPROVED", True))
             stack.enter_context(patch.object(web_workspace_api, "ensure_user_row"))
-            stack.enter_context(patch.object(web_workspace_api, "get_balance", return_value=1000))
+            stack.enter_context(patch.object(web_workspace_api, "get_balance", side_effect=balance))
             if toapis:
-                stack.enter_context(patch.dict(os.environ, {"SEEDANCE26_PRICE_TABLE": json.dumps({
-                    "nabex_token_kopecks": 990,
-                    "syntx_kopecks": {tier: {"5,0": 13200} for tier in ("720p", "1080p", "4k")},
-                })}))
+                price_table = Path(__file__).with_name("fixtures") / "seedance26_staging_tariffs.json"
+                stack.enter_context(patch.dict(os.environ, {
+                    "SEEDANCE26_PRICE_TABLE": price_table.read_text(encoding="utf-8"),
+                }))
             else:
                 stack.enter_context(patch.object(
                     web_workspace_api, "_workspace_video_charge_spec",
@@ -149,7 +157,7 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
                 ))
             charge = stack.enter_context(patch.object(
                 web_workspace_api, "charge_seedance25_once",
-                return_value={"ok": True, "charged": True},
+                side_effect=record_debit,
             ))
             legacy_debit = stack.enter_context(patch.object(web_workspace_api, "add_tokens"))
             stack.enter_context(patch.object(web_workspace_api, "get_workspace_generation_row", new=fake_get_generation))
@@ -185,16 +193,16 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
 
                 self.assertTrue(response["ok"])
                 self.assertEqual(response["status"], "queued")
-                self.assertEqual(response["cost_tokens"], 12)
+                self.assertEqual(response["cost_tokens"], expected_tokens)
                 charge.assert_called_once()
-                self.assertEqual(charge.call_args.args[:2], (123, 12))
+                self.assertEqual(charge.call_args.args[:2], (123, expected_tokens))
                 self.assertTrue(charge.call_args.kwargs.get("ref_id"))
                 legacy_debit.assert_not_called()
                 self.assertEqual(len(enqueued_jobs), 1)
                 self.assertEqual(enqueued_jobs[0]["provider"], "seedance25")
                 self.assertEqual(enqueued_jobs[0]["kind"], "workspace_video_run")
-                self.assertEqual(enqueued_jobs[0]["reference_image_urls"], [upload_url])
-                self.assertEqual(enqueued_jobs[0]["charge_tokens"], 12)
+                self.assertEqual(enqueued_jobs[0]["reference_image_urls"], [] if toapis else [upload_url])
+                self.assertEqual(enqueued_jobs[0]["charge_tokens"], expected_tokens)
 
                 # A browser/network retry with the same client key must replay the
                 # accepted generation, not debit again or enqueue another task.
@@ -218,7 +226,7 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(len(provider_posts), 1)
                     self.assertEqual(provider_posts[0]["model"], "seedance-2-6")
                     self.assertEqual(provider_posts[0]["resolution"], quality)
-                    self.assertEqual(provider_posts[0]["image_with_roles"], [{"url": upload_url, "role": "reference_image"}])
+                    self.assertFalse(provider_posts[0].get("image_with_roles"))
                 else:
                     kie_submit.assert_awaited_once()
                     kie_args = kie_submit.await_args.kwargs
@@ -245,6 +253,8 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
                 pending = await redis_client.xpending(stream_key, group_name)
                 self.assertEqual(int(pending.get("pending") or 0), 0, "ACK must clear the pending Redis entry.")
                 self.assertEqual(await redis_client.xlen(stream_key), 0, "ACK must remove the completed stream entry.")
+                self.assertEqual(ledger, [(123, -expected_tokens, charge.call_args.kwargs["ref_id"])])
+                self.assertEqual(balance(123), initial_balance - expected_tokens)
                 self.assertTrue(
                     any(
                         len(args) > 1 and isinstance(args[1], dict)

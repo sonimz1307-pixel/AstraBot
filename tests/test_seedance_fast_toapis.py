@@ -146,10 +146,11 @@ class FastAdapterTest(unittest.IsolatedAsyncioTestCase):
                     await family.run_seedance25_text_to_video(**call)
                 self.assertEqual(run.await_count, 1)
 
-    def test_seedance26_quote_uses_verified_prices_and_rounds_down(self):
+    def test_seedance26_quote_rounds_up_to_45_percent_margin_after_fees(self):
         fixture = json.dumps({
             "nabex_token_kopecks": 1000,
-            "syntx_kopecks": {"720p": {"5,0": 14500}, "1080p": {"5,0": 21000}, "4k": {"5,0": 35000}},
+            "payment_fee_bps": 300,
+            "toapis_cost_kopecks": {"720p": {"5,0": 6501}, "1080p": {"5,0": 9000}, "4k": {"5,0": 16000}},
         })
         with patch.dict(os.environ, {"SEEDANCE26_PRICE_TABLE": fixture}):
             self.assertTrue(seedance26.prices_available())
@@ -157,7 +158,9 @@ class FastAdapterTest(unittest.IsolatedAsyncioTestCase):
                 model = f"seedance26-{quality}"
                 cost = family.seedance25_pricing_breakdown(model, 5)
                 self.assertEqual(cost["tokens"], expected)
-                self.assertLessEqual(cost["retail_kopecks"] * 10, cost["syntx_kopecks"] * 9)
+                minimum = cost["provider_cost_kopecks"] * 10000
+                self.assertGreaterEqual(cost["retail_kopecks"] * 5200, minimum)
+                self.assertLess((cost["retail_kopecks"] - 1000) * 5200, minimum)
                 self.assertEqual(seedance26.token_table()[model]["5,0"], expected)
                 with self.assertRaises(seedance26.PriceUnavailable):
                     family.seedance25_pricing_breakdown(model, 6)
