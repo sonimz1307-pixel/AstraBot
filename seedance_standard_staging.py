@@ -44,6 +44,20 @@ def configure(service_id):
     if bot.get("username", "").casefold() != "nabexstagebot":
         raise RuntimeError("The Seedance acceptance launcher requires @NabexStageBot")
 
+    from happywan_first_frame_stage import QUEUE as happywan_frame_queue
+
+    os.environ.update(
+        NABEX_STAGE_HAPPYWAN_FIRST_FRAME="1",
+        HAPPYWAN_GENERATION_ENABLED="1",
+        HAPPYWAN_STAGING_MODE="1",
+        HAPPYWAN_PRODUCTION_MODE="0",
+        HAPPYWAN_STAGING_CONFIRMATION="I_CONFIRM_HAPPYWAN_STAGING_ONLY",
+        HAPPYWAN_STAGING_SUPABASE_HOST=STAGING_SUPABASE_HOST,
+        HAPPYWAN_STAGING_REDIS_HOST=STAGING_REDIS_HOST,
+        HAPPYWAN_REDIS_URL=redis_url,
+        HAPPYWAN_QUEUE_NAME=happywan_frame_queue,
+    )
+    os.environ.pop("TOAPIS_HAPPYWAN_KEY", None)
     os.environ["NABEX_STAGE_TOAPIS_REDIS_URL"] = redis_url
     for name in ("KIE_API_TOKEN", "KIE_API_KEY", "KIE_AI_API_KEY", "TOAPIS_SEEDANCE_FAST_KEY",
                  "TOAPIS_SEEDANCE25_KEY", "TOAPIS_SEEDANCE_KEY", "TOAPIS_TRIAL_KEY", "TOAPIS_STANDARD_TRIAL_KEY"):
@@ -178,7 +192,13 @@ async def run_worker():
     from staging_kie_delivery import consume as consume_kie_delivery
     for model in ("seedance25-480p", "seedance25-720p"):
         await adapter._routing_backend("toapis", model=model)
+    from happywan_first_frame_stage import WORKER as happywan_stage_worker, allowed as happywan_stage_allowed
+    from happywan_worker import run_happywan_worker
+
+    if not happywan_stage_allowed(happywan_stage_worker):
+        raise RuntimeError("HappyWan first-frame stub requires isolated staging")
     await asyncio.gather(
+        run_happywan_worker(),
         consume_voiceover(),
         enqueue_voiceover_fixtures(),
         verify_restart(),

@@ -104,7 +104,7 @@ def toapis_request(request, job_id):
     return body
 
 
-async def poll_toapis(*, client, task_id, token):
+async def poll_toapis(*, client, task_id, token, staging_fixture=False):
     from seedance_standard_toapis import _media_url, _valid_task_id
     if not _valid_task_id(task_id):
         raise HappyWanPending("Invalid stored ToAPIs task ID")
@@ -121,6 +121,12 @@ async def poll_toapis(*, client, task_id, token):
                 raise HappyWanFailed("ToAPIs отклонил запрос или готовый ролик при проверке безопасности.")
             raise HappyWanFailed("ToAPIs confirmed terminal HappyWan failure")
         if body.get("status") == "completed":
+            if staging_fixture:
+                from happywan_first_frame_stage import FIXTURE, WORKER, allowed
+
+                if not allowed(WORKER) or body.get("result") != {"data": [{"url": FIXTURE}]}:
+                    raise ValueError("Unexpected HappyWan staging result")
+                return {"result_urls": [FIXTURE]}
             url = _media_url(body)
             if url:
                 from staging_video_moderation import remember_toapis_output

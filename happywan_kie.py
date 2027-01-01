@@ -401,9 +401,17 @@ async def run_happywan_video(
         raise HappyWanKieError("HappyWan generation is disabled pending safety verification")
     if tier != "standard":
         raise HappyWanKieError("HappyWan Prime is disabled until its separate input/output rates are verified")
-    if backend not in {"kie", "toapis"}:
+    from happywan_first_frame_stage import BACKEND as FRAME_STUB
+    stub = backend == FRAME_STUB
+    if backend not in {"kie", "toapis", FRAME_STUB}:
         raise HappyWanTaskPendingError("Unknown stored HappyWan backend")
     token = os.getenv("TOAPIS_HAPPYWAN_KEY", "").strip() if backend == "toapis" else KIE_API_TOKEN
+    mock_transport = None
+    if stub:
+        from happywan_first_frame_stage import transport
+
+        mock_transport = transport(str(job_id))
+        token = "staging-fixture"
     if backend == "toapis" and not token:
         raise HappyWanTaskPendingError("HappyWan ToAPIs credentials unavailable")
     if not token:
@@ -413,7 +421,7 @@ async def run_happywan_video(
 
     import httpx
     timeout = httpx.Timeout(max(60.0, HAPPYWAN_TIMEOUT_SECONDS + 120.0), connect=60.0)
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=backend == "kie") as client:
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=backend == "kie", transport=mock_transport) as client:
         if task_id:
             await _notify_task_id(on_task_id, task_id)
         else:
@@ -429,7 +437,13 @@ async def run_happywan_video(
             ff_url = str(first_frame_url or "").strip()
             lf_url = str(last_frame_url or "").strip()
             if first_frame:
-                ff_url = await asyncio.to_thread(upload_happywan_reference_bytes, user_id, "frame", 1, bytes(first_frame))
+                if stub:
+                    from happywan_first_frame_stage import upload_frame
+
+                    _, content_type = validate_happywan_image_bytes(first_frame)
+                    ff_url = await asyncio.to_thread(upload_frame, user_id, first_frame, content_type)
+                else:
+                    ff_url = await asyncio.to_thread(upload_happywan_reference_bytes, user_id, "frame", 1, bytes(first_frame))
             if last_frame:
                 lf_url = await asyncio.to_thread(upload_happywan_reference_bytes, user_id, "frame", 2, bytes(last_frame))
             request = build_happywan_request(
@@ -444,7 +458,7 @@ async def run_happywan_video(
                 output_format=output_format, return_last_frame=bool(return_last_frame),
             )
             from happywan_billing import mark_happywan_submission_started
-            if backend == "toapis":
+            if backend == "toapis" or stub:
                 from happywan_transport import toapis_request
                 request = toapis_request(request, str(job_id))
             can_create = await asyncio.to_thread(
@@ -462,9 +476,9 @@ async def run_happywan_video(
         last_error = ""
         while True:
             try:
-                if backend == "toapis":
+                if backend == "toapis" or stub:
                     from happywan_transport import poll_toapis
-                    result = await poll_toapis(client=client, task_id=task_id, token=token)
+                    result = await poll_toapis(client=client, task_id=task_id, token=token, staging_fixture=stub)
                 else:
                     result = await poll_happywan(client=client, task_id=task_id, token=token)
                 if result:
