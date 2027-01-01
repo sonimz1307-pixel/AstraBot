@@ -26,8 +26,31 @@ KIE_TTS_VOICE_IDS = frozenset(voice["voice_id"] for voice in KIE_TTS_VOICES)
 KIE_TTS_VOICE_UNAVAILABLE = "Этот голос недоступен. Обновите список голосов и выберите доступный."
 
 
+_CREATE_REJECTION_CODES = frozenset({"400", "401", "402", "403", "422", "433"})
+
+
 class ElevenTTSTaskFailed(RuntimeError):
-    """The provider confirmed terminal failure for an accepted task."""
+    """The provider confirmed that the request cannot produce a result."""
+
+
+def _created_task_id(response: httpx.Response) -> str:
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    data = body.get("data") if isinstance(body, dict) else None
+    task_id = data.get("taskId") if isinstance(data, dict) else None
+    code = body.get("code") if isinstance(body, dict) else None
+    # An accepted ID or a server failure leaves the outcome uncertain. Never refund those here.
+    if not task_id and (
+        str(response.status_code) in _CREATE_REJECTION_CODES
+        or (response.is_success and str(code) in _CREATE_REJECTION_CODES)
+    ):
+        raise ElevenTTSTaskFailed("KIE отклонил запрос до создания озвучки.")
+    response.raise_for_status()
+    if str(code) != "200" or not isinstance(task_id, str) or not task_id.strip():
+        raise RuntimeError("KIE TTS submission not confirmed")
+    return task_id
 
 
 class ElevenTTS:
@@ -90,11 +113,7 @@ class ElevenTTS:
                     headers=headers,
                     json=payload,
                 )
-                response.raise_for_status()
-                created = response.json()
-                task_id = (created.get("data") or {}).get("taskId")
-                if created.get("code") != 200 or not task_id:
-                    raise RuntimeError("KIE TTS submission not confirmed")
+                task_id = _created_task_id(response)
 
                 if on_task_id is not None:
                     result = on_task_id(task_id)
