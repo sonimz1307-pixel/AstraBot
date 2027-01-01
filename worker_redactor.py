@@ -507,10 +507,13 @@ async def _enqueue_recognized_voice_to_chat(job: Dict[str, Any], recognized_text
         raise
 
 
-async def tg_send_video_url(chat_id: int, video_url: str, *, caption: Optional[str] = None) -> None:
+async def tg_send_video_url(
+    chat_id: int, video_url: str, *, caption: Optional[str] = None, moderation_confirmed: bool = False,
+) -> None:
     from staging_video_moderation import review_url
 
-    await review_url(video_url)
+    if not moderation_confirmed:
+        await review_url(video_url)
     if not TG_API:
         raise RuntimeError("TELEGRAM_BOT_TOKEN not set")
     payload: Dict[str, Any] = {"chat_id": int(chat_id), "video": str(video_url)}
@@ -808,6 +811,71 @@ async def _seedance25_finalize_tg_failure(
                 f"[redactor/seedance25] failed state write warning job={job_id}: {state_exc}",
                 flush=True,
             )
+
+
+class _KieVideoReviewPending(RuntimeError):
+    """Keep the existing reliable entry pending until review or its deadline."""
+
+
+async def _review_seedance_kie_telegram(state, video_url, chat_id, user_id, job_id):
+    from staging_kie_video_review import create_ticket, ticket_status, user_keyboard
+    from staging_video_moderation import review_kie_output, verify_kie_output
+
+    async def update(**fields):
+        await set_reliable_job_state(
+            queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id, updates=fields,
+        )
+
+    async def notice(text, **kwargs):
+        if not await tg_send_message(chat_id, text, **kwargs):
+            raise _KieVideoReviewPending("Telegram did not confirm the moderation notice")
+
+    if state.get("kie_output_approved"):
+        return "approved"
+
+    if state.get("phase") == "kie_manual_review":
+        outcome = await ticket_status(job_id)
+        if outcome == "pending":
+            if not state.get("kie_manual_notice"):
+                await notice(
+                    "Нужна дополнительная проверка. Можно отправить в поддержку номер заявки и таймкод.",
+                    reply_markup=user_keyboard(job_id),
+                )
+                await update(kie_manual_notice=True)
+            raise _KieVideoReviewPending("manual review is pending")
+        if outcome == "approved":
+            digest = str(state.get("kie_video_digest") or "")
+            try:
+                verified = bool(digest) and await verify_kie_output(video_url, digest)
+            except Exception:
+                verified = False
+            if not verified:
+                return "unavailable"
+            await update(kie_output_approved=True)
+            return "approved"
+        if outcome not in {"expired", "rejected"}:
+            return "unavailable"
+        return outcome
+
+    async def checking(seconds):
+        if not state.get("kie_checking_notice"):
+            await notice("Проверяем готовое видео")
+            await update(kie_checking_notice=True)
+
+    decision = await review_kie_output(video_url, checking)
+    if decision.outcome == "approved":
+        await update(kie_output_approved=True)
+        return "approved"
+    if decision.outcome == "manual":
+        await create_ticket(job_id, user_id, decision.seconds, decision.digest)
+        await update(phase="kie_manual_review", kie_video_digest=decision.digest)
+        await notice(
+            "Нужна дополнительная проверка. Можно отправить в поддержку номер заявки и таймкод.",
+            reply_markup=user_keyboard(job_id),
+        )
+        await update(kie_manual_notice=True)
+        raise _KieVideoReviewPending("manual review is pending")
+    return "rejected"
 
 
 async def _handle_seedance25(job: Dict[str, Any]) -> None:
@@ -1164,8 +1232,8 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
                 queue_name=SEEDANCE25_QUEUE_NAME,
                 job_id=job_id,
                 updates={
-                    "phase": "delivery_pending",
-                    "video_url": video_url[:1500],
+                    "phase": "kie_manual_review" if failure_phase == "kie_manual_review" else "delivery_pending",
+                    "video_url": video_url,
                     "delivery_attempts": delivery_attempts,
                 },
             )
@@ -1173,8 +1241,37 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
             print(f"[redactor/seedance25] result state persist warning job={job_id}: {state_exc}", flush=True)
 
     if chat_id:
+        from staging_video_moderation import enabled as stage_video_review_enabled
+
+        moderation_confirmed = False
+        if not route and job_id and stage_video_review_enabled():
+            outcome = await _review_seedance_kie_telegram(state, video_url, chat_id, user_id, job_id)
+            if outcome != "approved":
+                details = {
+                    "rejected": "Проверка готового ролика отклонила результат.",
+                    "expired": "Не успели завершить проверку готового ролика.",
+                    "unavailable": "Не удалось подтвердить оригинал готового ролика для отправки.",
+                }
+                message = details[outcome]
+                await set_reliable_job_state(
+                    queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id,
+                    updates={"phase": "failing", "error": message, "video_url": ""},
+                )
+                await _seedance25_refund_once(
+                    user_id, charge_tokens, refund_reason, charge_ref_id,
+                    {"origin": "seedance25", "job_id": job_id, "stage": outcome},
+                )
+                await _seedance25_finalize_tg_failure(
+                    job_id=job_id, chat_id=chat_id, detail=message,
+                    recovery_snapshot=job.get("recovery_snapshot"),
+                )
+                return
+            moderation_confirmed = True
         try:
-            await tg_send_video_url(chat_id, video_url, caption="✅ Seedance 2.5 готов")
+            await tg_send_video_url(
+                chat_id, video_url, caption="✅ Seedance 2.5 готов",
+                moderation_confirmed=moderation_confirmed,
+            )
         except Exception as delivery_exc:
             delivery_attempts += 1
             if job_id:

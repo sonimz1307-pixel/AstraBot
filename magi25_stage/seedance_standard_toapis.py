@@ -257,12 +257,15 @@ async def _wait(client, task_id, *, polls=12):
         if status in {"failed", "error"}:
             error = result.get("error")
             if isinstance(error, dict) and error.get("reason") == "content_policy_rejected":
-                raise ToAPIsFailed("Текст запроса отклонён проверкой безопасности Seedance. Измените описание и отправьте новый запрос.")
+                raise ToAPIsFailed("ToAPIs отклонил запрос или готовый ролик при проверке безопасности.")
         if status in {"failed", "canceled", "cancelled"}:
             raise ToAPIsFailed(f"ToAPIs task ended with status {status}")
         if status == "completed":
             url = _media_url(result)
             if url:
+                from staging_video_moderation import remember_toapis_output
+
+                await remember_toapis_output(url)
                 return url
         if index + 1 < polls:
             await asyncio.sleep(5)

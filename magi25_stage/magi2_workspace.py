@@ -189,8 +189,6 @@ def _settle(ww, uid, generation_id, tokens, fingerprint, action):
 
 
 async def _archive_exact_video(ww, uid, generation_id, url, duration, resolution, *, require_audio=False):
-    import staging_video_moderation as video_review
-
     source, _, _ = await ww._download_video_to_tempfile(url)
     try:
         with TemporaryDirectory(prefix="nabex-magi2-") as directory:
@@ -199,7 +197,6 @@ async def _archive_exact_video(ww, uid, generation_id, url, duration, resolution
             if require_audio:
                 options["require_audio"] = True
             path = await fit_duration(Path(source), output, duration, **options)
-            await video_review.review_file(path)
             parts = ww.staging_video_parts
             size = Path(path).stat().st_size
             if resolution == "4K" and parts.enabled() and size > parts.SINGLE_OBJECT_LIMIT:
@@ -225,7 +222,6 @@ async def _archive_exact_video(ww, uid, generation_id, url, duration, resolution
 
 async def process(job):
     from app.routers import web_workspace_api as ww
-    from staging_video_moderation import VideoOutputRejected
 
     uid = int(job["user_id"])
     generation_id = job["generation_id"]
@@ -275,7 +271,7 @@ async def process(job):
             ww, uid, generation_id, url, request["duration"], request.get("resolution", "1080p"),
             **result_options,
         )
-    except (transport.ToAPIsFailed, InvalidMagi2Video, VideoOutputRejected) as exc:
+    except (transport.ToAPIsFailed, InvalidMagi2Video) as exc:
         refund = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "refund")
         if refund not in {"refunded", "already_refunded"}:
             raise RuntimeError("MAGI-2 refund was not confirmed")
@@ -283,10 +279,7 @@ async def process(job):
             "Не удалось подготовить видео выбранной длительности или разрешения."
         )
         error_code = "video_duration_error"
-        if isinstance(exc, VideoOutputRejected):
-            message = str(exc)
-            error_code = "moderation_denied"
-        elif isinstance(exc, transport.ToAPIsFailed):
+        if isinstance(exc, transport.ToAPIsFailed):
             message = "ToAPIs отклонил задачу."
             error_code = "provider_error"
         ww._mark_workspace_generation_failed(generation_id, message + refund_message, error_code=error_code)

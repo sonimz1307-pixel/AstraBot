@@ -78,9 +78,6 @@ def _register_test(router, store, path, business_id, build_payload, title=None, 
 
     @router.get(path + "/task")
     def status():
-        from anyio import from_thread
-        from staging_video_moderation import VideoOutputRejected, enabled, review_url
-
         key, _ = config()
         state = store.get(key_name)
         if not state:
@@ -102,17 +99,16 @@ def _register_test(router, store, path, business_id, build_payload, title=None, 
         except OSError as exc:
             raise HTTPException(502, "Не удалось получить статус ToAPIs.") from exc
         media = (result.get("result") or {}).get("data") or [{}]
-        video = media[0].get("fallback_url") or media[0].get("url")
+        if result.get("id") != state:
+            raise HTTPException(502, "ToAPIs вернул статус другой задачи.")
+        video = None
+        if result.get("status") == "completed":
+            video = media[0].get("fallback_url") or media[0].get("url")
         if video and (
             urlsplit(video).scheme != "https"
             or urlsplit(video).hostname not in {"files.toapis.xyz", "files.toapis.com"}
         ):
             video = None
-        if video and enabled():
-            try:
-                from_thread.run(review_url, video)
-            except VideoOutputRejected as exc:
-                return {"id": state, "status": "failed", "error": str(exc), "video": None}
         return {"id": state, "status": result.get("status"), "billing": result.get("billing"), "video": video}
 
     @router.post(path + "/task")

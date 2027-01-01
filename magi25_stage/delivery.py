@@ -4,7 +4,6 @@ from . import seedance_standard_toapis
 from worker_gen import tg_send_message, tg_send_video_bytes
 
 async def _deliver_magi2_telegram(job: Dict[str, Any]) -> None:
-    from staging_video_moderation import review_url
     label, filename = {
         "magi-2.5": ("MAGI‑2.5", "magi2-5.mp4"),
         "muse-video-2": ("Muse Video 2", "muse-video-2.mp4"),
@@ -24,7 +23,6 @@ async def _deliver_magi2_telegram(job: Dict[str, Any]) -> None:
         url = workspace._build_workspace_video_access_urls(
             storage_path=row["storage_path"], fallback_url=None, expires_in=86400,
         )["video_url"]
-        await review_url(url)
         size = int(row.get("file_size_bytes") or 0)
         if 0 < size < 50_000_000:
             path, downloaded_bytes, _ = await workspace._download_video_to_tempfile(url)
