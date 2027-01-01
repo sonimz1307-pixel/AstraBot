@@ -251,7 +251,7 @@ async def _notice(payload, text, **kwargs):
         )
 
 
-async def _publish(payload, digest):
+async def _publish(payload, digest, *, job_id=None):
     if payload["chat"]:
         from app.services.workspace_worker_jobs import _tg_post, _tg_send_message
 
@@ -263,11 +263,21 @@ async def _publish(payload, digest):
             media = Path(directory) / "result.mp4"
             if await _fetch_kie_file(payload["url"], media) != digest:
                 raise RuntimeError("The reviewed KIE video changed")
+            markup = None
+            if job_id and payload.get("reason") == "seedance_video_refund":
+                from video_voiceover import telegram_result_keyboard
+
+                markup = await telegram_result_keyboard(
+                    chat_id=payload["chat"], user_id=payload["owner"], job_id=job_id,
+                    video_url=payload["url"], provider="kie", model="seedance-2.0", reviewed_file=media,
+                )
+            options = {"reply_markup": markup} if markup else {}
             if media.stat().st_size > 49 * 1024 * 1024:
-                await _tg_send_message(payload["chat"], f"{payload['caption']}\n{payload['url']}")
+                await _tg_send_message(payload["chat"], f"{payload['caption']}\n{payload['url']}", **options)
             else:
                 await _tg_post("sendVideo", json_payload={
                     "chat_id": payload["chat"], "video": payload["url"], "caption": payload["caption"],
+                    **options,
                 })
         return
     from app.routers import web_workspace_api as web
@@ -381,7 +391,10 @@ async def settle(redis, job_id):
         return True
     if phase in {"approved", "sending"}:
         await redis.hset(key, "phase", "sending")
-        await _publish(payload, state["digest"])
+        if payload.get("chat") and payload.get("reason") == "seedance_video_refund":
+            await _publish(payload, state["digest"], job_id=job_id)
+        else:
+            await _publish(payload, state["digest"])
         await redis.hset(key, "phase", "sent")
         return True
     raise RuntimeError("Unexpected KIE output phase")

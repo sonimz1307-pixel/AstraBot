@@ -507,12 +507,16 @@ async def _enqueue_recognized_voice_to_chat(job: Dict[str, Any], recognized_text
         raise
 
 
-async def tg_send_video_url(chat_id: int, video_url: str, *, caption: Optional[str] = None) -> None:
+async def tg_send_video_url(
+    chat_id: int, video_url: str, *, caption: Optional[str] = None, reply_markup: Optional[dict] = None,
+) -> None:
     if not TG_API:
         raise RuntimeError("TELEGRAM_BOT_TOKEN not set")
     payload: Dict[str, Any] = {"chat_id": int(chat_id), "video": str(video_url)}
     if caption:
         payload["caption"] = redact_secrets(caption)
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
     async with httpx.AsyncClient(timeout=120.0) as client:
         resp = await client.post(f"{TG_API}/sendVideo", json=payload)
     try:
@@ -523,7 +527,8 @@ async def tg_send_video_url(chat_id: int, video_url: str, *, caption: Optional[s
         # Use the caller's model-specific caption. The old hard-coded Kling text
         # caused Seedance 2.5 fallback messages to be mislabeled.
         ready_text = str(caption or "✅ Видео готово").strip()
-        await tg_send_message(chat_id, f"{ready_text}. Видео: {video_url}")
+        options = {"reply_markup": reply_markup} if reply_markup else {}
+        await tg_send_message(chat_id, f"{ready_text}. Видео: {video_url}", **options)
 
 
 
@@ -1210,7 +1215,16 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
 
     if chat_id:
         try:
-            await tg_send_video_url(chat_id, video_url, caption="✅ Seedance 2.5 готов")
+            from video_voiceover import telegram_result_keyboard
+
+            markup = await telegram_result_keyboard(
+                chat_id=chat_id, user_id=user_id, job_id=job_id, video_url=video_url,
+                provider="toapis" if route else "kie", model=model, duration_sec=duration,
+            )
+            await tg_send_video_url(
+                chat_id, video_url, caption="✅ Seedance 2.5 готов",
+                **({"reply_markup": markup} if markup else {}),
+            )
         except Exception as delivery_exc:
             delivery_attempts += 1
             if job_id:
