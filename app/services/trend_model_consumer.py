@@ -100,13 +100,15 @@ async def run_model_group(name: str, model_keys: list[str], semaphore: asyncio.S
         owner = f'{worker_id}:{slot}'
         while True:
             await enabled.wait()
+            if pause is not None:
+                await pause.open.wait()
             run = None
             try:
                 async with semaphore:
                     read = asyncio.to_thread
                     if pause is not None:
                         from functools import partial
-                        read = partial(pause.receive, "sql", read)
+                        read = partial(pause.receive, "sql", read, wait=False)
                     run = await read(finance.claim_model_run, worker_id=owner,
                                                   model_keys=model_keys, lease_seconds=LEASE_SECONDS)
                     if run:
