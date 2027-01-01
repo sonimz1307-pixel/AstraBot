@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import video_moderation as moderation
 import base64
 import hashlib
 import hmac
@@ -1457,6 +1458,7 @@ async def handle_topaz_image_job(job: Dict[str, Any]) -> None:
         out_ext = _ext_from_url(out_url, default="jpg")
         out_bytes = await download_bytes(workspace_storage_download_url(out_url), timeout_sec=300.0)
 
+        await moderation.review_bytes(out_bytes, video=False)
         public_output_url = ""
         try:
             public_output_url = await supabase_upload_public_bytes(
@@ -1650,6 +1652,7 @@ async def handle_gpt_image2_job(job: Dict[str, Any]) -> None:
                 await tg_edit_message_text(chat_id, msg_id, f"✅ {label}: готово.")
             except Exception:
                 pass
+        await moderation.review_bytes(out_bytes, video=False)
         token = await register_dl2k_slot(chat_id, user_id, out_bytes)
         reply_markup = None
         if token:
@@ -1714,6 +1717,7 @@ async def handle_seedream_t2i_job(job: Dict[str, Any]) -> None:
                 await tg_edit_message_text(chat_id, msg_id, "✅ Seedream: готово.")
             except Exception:
                 pass
+        await moderation.review_bytes(out_bytes, video=False)
         token = await register_dl2k_slot(chat_id, user_id, out_bytes)
         reply_markup = None
         if token:
@@ -1771,6 +1775,7 @@ async def handle_nano_banana_job(job: Dict[str, Any]) -> None:
                 await tg_edit_message_text(chat_id, msg_id, "✅ Nano Banana: готово.")
             except Exception:
                 pass
+        await moderation.review_bytes(out_bytes, video=False)
         token = await register_dl2k_slot(chat_id, user_id, out_bytes)
         reply_markup = None
         if token:
