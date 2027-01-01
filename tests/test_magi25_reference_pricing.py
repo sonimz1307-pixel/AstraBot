@@ -68,5 +68,6 @@ class ReferencePricing(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HTTPException) as error:
             await self.submit(True, 7)
         self.assertEqual(error.exception.status_code, 422)
+        self.assertIn("12 ток.", error.exception.detail)
         self.enqueue.assert_not_awaited()
         self.ledger.assert_not_called()

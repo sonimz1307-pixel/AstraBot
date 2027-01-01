@@ -16,7 +16,7 @@ import subprocess
 import tempfile
 import time
 import warnings
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 from urllib.parse import urlparse
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
@@ -161,12 +161,13 @@ def _validated_media(raw: bytes, result_type: str, *, max_bytes: int = MAX_MEDIA
         raise TrendAssetError("Audio must be an MP3 or WAV file")
     demuxer, mime, ext = ("mov", "video/mp4", "mp4") if mp4 else (("wav", "audio/wav", "wav") if wav else ("mp3", "audio/mpeg", "mp3"))
     try:
-        with tempfile.NamedTemporaryFile(suffix=f".{ext}") as temporary:
-            temporary.write(raw)
-            temporary.flush()
+        with tempfile.TemporaryDirectory(prefix="nabex-media-probe-") as directory:
+            # ffprobe must be able to reopen the file on Windows.
+            media_path = Path(directory) / f"input.{ext}"
+            media_path.write_bytes(raw)
             probe = subprocess.run(
                 ["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-format_whitelist", demuxer,
-                 "-f", demuxer, "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json", temporary.name],
+                 "-f", demuxer, "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json", str(media_path)],
                 check=False, capture_output=True, timeout=20,
             )
         if probe.returncode != 0:
