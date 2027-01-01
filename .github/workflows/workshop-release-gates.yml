@@ -9,6 +9,7 @@ on:
       - app/services/trend_service.py
       - production/timeweb/site/trends*
       - scripts/run_workshop_local_checks.py
+      - sql/workshop_catalog_bundle.sql
       - tests/test_workshop_postgres_drafts.py
       - tests/fixtures/workshop_drafts/**
       - tests/test_workshop_*.mjs
@@ -27,6 +28,7 @@ on:
       - app/services/trend_service.py
       - production/timeweb/site/trends*
       - scripts/run_workshop_local_checks.py
+      - sql/workshop_catalog_bundle.sql
       - tests/test_workshop_postgres_drafts.py
       - tests/fixtures/workshop_drafts/**
       - tests/test_workshop_*.mjs
