@@ -1,9 +1,13 @@
 """Durable text-to-video voiceover. Video Studio and the Telegram mini app share one result."""
 
 import asyncio
+import hashlib
+import hmac
 import os
+import re
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from app.services.eleven_tts import ElevenTTS, ElevenTTSTaskFailed, KIE_TTS_VOICE_IDS, KIE_TTS_VOICES
 from app.services.video_editor_service import (
@@ -92,8 +96,19 @@ async def launch(user_id, job_id, fields, quoted_tokens):
         row = await asyncio.to_thread(get_job, job_id, user_id)
     if row is None or row["cost_tokens"] != quoted_tokens or any(row[k] != value for k, value in fields.items()):
         raise ValueError("Этот номер уже связан с другой заявкой. Обновите параметры.")
+    await _enqueue_queued(row)
+    return row
+
+
+async def _enqueue_queued(row):
     if row["status"] == "queued":
-        await enqueue({"kind": QUEUE, "job_id": job_id}, QUEUE)
+        await enqueue({"kind": QUEUE, "job_id": row["id"]}, QUEUE)
+
+
+async def resume(job_id, user_id):
+    row = await asyncio.to_thread(get_job, job_id, user_id)
+    if row is not None:
+        await _enqueue_queued(row)
     return row
 
 
@@ -116,16 +131,48 @@ def _settle(job_id, action):
     return supabase.rpc("nabex_video_voiceover_balance", {"p_id": job_id, "p_action": action}).execute().data
 
 
+def callback_signature(job_id):
+    secret = os.getenv("NABEX_VIDEO_VOICEOVER_CALLBACK_SECRET") or os.getenv("WORKSPACE_AUTH_SECRET")
+    if not secret:
+        raise RuntimeError("Не настроен секрет обратного вызова озвучки.")
+    return hmac.new(secret.encode(), f"video-voiceover:{job_id}".encode(), hashlib.sha256).hexdigest()
+
+
+def callback_url(job_id):
+    base = (os.getenv("NABEX_VIDEO_VOICEOVER_PUBLIC_URL") or os.getenv("PUBLIC_BASE_URL") or "").rstrip("/")
+    origin = urlsplit(base)
+    if origin.scheme != "https" or not origin.hostname or origin.username or origin.path or origin.query or origin.fragment:
+        raise RuntimeError("Для обратного вызова озвучки нужен публичный HTTPS-адрес API.")
+    return f"{base}/api/video-editor-v2/voiceover/callback/{job_id}/{callback_signature(job_id)}"
+
+
+def record_task_id(job_id, task_id):
+    if not isinstance(task_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,200}", task_id):
+        raise ValueError("Неверный ID задачи озвучки.")
+    updated = (supabase.table(TABLE).update({"task_id": task_id}).eq("id", job_id)
+               .eq("status", "processing").is_("task_id", "null")
+               .not_.is_("submission_started_at", "null").execute().data)
+    if updated:
+        return True
+    row = get_job(job_id)
+    return bool(row and row.get("task_id") == task_id)
+
+
 async def _synthesize(row, *, stub_path, api_key):
     job_id = row["id"]
     task_id = row.get("task_id")
-    if not task_id and not await asyncio.to_thread(
-        _update, job_id, {"submission_started_at": utc_now_iso()}, reserve=True,
-    ):
-        raise RuntimeError("Подтверждение создания озвучки ещё не получено.")
+    notify_url = None
+    if not task_id:
+        notify_url = None if stub_path else callback_url(job_id)
+        if not await asyncio.to_thread(_update, job_id, {"submission_started_at": utc_now_iso()}, reserve=True):
+            # The provider may have accepted the first POST. Wait for its callback or reuse its recorded ID.
+            current = await asyncio.to_thread(get_job, job_id)
+            task_id = current.get("task_id") if current else None
+            if not task_id:
+                raise RuntimeError("Подтверждение создания озвучки ещё не получено.")
 
     async def persist_task(provider_task_id):
-        if not await asyncio.to_thread(_update, job_id, {"task_id": provider_task_id}):
+        if not await asyncio.to_thread(record_task_id, job_id, provider_task_id):
             raise RuntimeError("Не удалось сохранить ID озвучки.")
 
     if stub_path:
@@ -137,6 +184,7 @@ async def _synthesize(row, *, stub_path, api_key):
     return await ElevenTTS(api_key=api_key).tts(
         text=row["text"], voice_id=row["voice_id"], model_id="eleven_multilingual_v2",
         output_format="mp3_44100_128", resume_task_id=task_id, on_task_id=persist_task,
+        callback_url=notify_url,
     )
 
 

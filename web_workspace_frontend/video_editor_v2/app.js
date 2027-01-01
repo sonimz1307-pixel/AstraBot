@@ -99,6 +99,24 @@ function saveAuthSilently() {
 }
 
 const VOICEOVER_JOB_KEY = 'nabex:voiceover:active-job';
+const VOICEOVER_SUBMISSION_KEY = 'nabex:voiceover:pending-submission';
+let voiceoverAccountId = '';
+
+async function voiceoverSessionKey() {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(state.token));
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function sendVoiceover(payload) {
+  return api('/api/video-editor-v2/voiceover/jobs', {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify(payload),
+  });
+}
+
+function clearVoiceoverSubmission(jobId) {
+  const pending = JSON.parse(window.sessionStorage.getItem(VOICEOVER_SUBMISSION_KEY) || 'null');
+  if (pending?.payload?.job_id === jobId) window.sessionStorage.removeItem(VOICEOVER_SUBMISSION_KEY);
+}
 
 function voiceoverRequest() {
   const clip = state.project.video_clips[0];
@@ -145,9 +163,27 @@ async function pollVoiceover() {
   if (!jobId) return;
   const status = $('voiceoverStatus');
   try {
-    const item = await api(`/api/video-editor-v2/voiceover/jobs/${encodeURIComponent(jobId)}`, {
+    let item = await api(`/api/video-editor-v2/voiceover/jobs/${encodeURIComponent(jobId)}`, {
       headers: authHeaders(false),
+    }).catch(async (error) => {
+      if (error.status !== 404) throw error;
+      return null;
     });
+    if (item?.status === 'queued') {
+      // A persisted job can be enqueued again by its owner even after Telegram refreshes the session.
+      item = await api(`/api/video-editor-v2/voiceover/jobs/${encodeURIComponent(jobId)}/resume`, {
+        method: 'POST', headers: authHeaders(false),
+      });
+    } else if (!item) {
+      const pending = JSON.parse(window.sessionStorage.getItem(VOICEOVER_SUBMISSION_KEY) || 'null');
+      if (pending?.payload?.job_id === jobId && (pending.accountId
+        ? pending.accountId === voiceoverAccountId
+        : pending.session === await voiceoverSessionKey())) {
+        item = await sendVoiceover(pending.payload);
+      }
+    }
+    if (!item) throw Object.assign(new Error('Заявка на озвучку не найдена.'), { status: 404 });
+    clearVoiceoverSubmission(jobId);
     if (item.status === 'completed' || item.status === 'failed') {
       state.voiceoverJobId = '';
       state.voiceoverQuote = null;
@@ -158,9 +194,12 @@ async function pollVoiceover() {
     }
     status.textContent = 'Создаём озвучку и собираем MP4…';
   } catch (error) {
-    if (error.status === 404 || error.status === 401 || error.status === 428) {
+    if ([400, 401, 404, 422, 428].includes(error.status)) {
       state.voiceoverJobId = '';
-      window.localStorage.removeItem(VOICEOVER_JOB_KEY);
+      if (error.status !== 401 && error.status !== 428) {
+        if (window.localStorage.getItem(VOICEOVER_JOB_KEY) === jobId) window.localStorage.removeItem(VOICEOVER_JOB_KEY);
+        clearVoiceoverSubmission(jobId);
+      }
       status.textContent = error.message;
       return;
     }
@@ -180,15 +219,29 @@ async function startVoiceover() {
   state.voiceoverJobId = quoted.job_id;
   button.disabled = true;
   try {
-    await api('/api/video-editor-v2/voiceover/jobs', {
-      method: 'POST', headers: authHeaders(), body: JSON.stringify(quoted),
-    });
+    window.sessionStorage.setItem(VOICEOVER_SUBMISSION_KEY, JSON.stringify({
+      accountId: voiceoverAccountId, payload: quoted,
+    }));
     window.localStorage.setItem(VOICEOVER_JOB_KEY, quoted.job_id);
-    button.classList.add('hidden');
-    await pollVoiceover();
   } catch (error) {
     state.voiceoverJobId = '';
+    button.disabled = false;
     throw error;
+  }
+  try {
+    button.classList.add('hidden');
+    try {
+      await sendVoiceover(quoted);
+      clearVoiceoverSubmission(quoted.job_id);
+    } catch (error) {
+      if (error.status === 400 || error.status === 422) {
+        clearVoiceoverSubmission(quoted.job_id);
+        if (window.localStorage.getItem(VOICEOVER_JOB_KEY) === quoted.job_id) window.localStorage.removeItem(VOICEOVER_JOB_KEY);
+        state.voiceoverJobId = '';
+        throw error;
+      }
+    }
+    await pollVoiceover();
   } finally {
     button.disabled = false;
   }
@@ -196,8 +249,9 @@ async function startVoiceover() {
 
 async function initTextVoiceover() {
   if (!voiceoverMode) return;
-  const { enabled, voices } = await api('/api/video-editor-v2/voiceover/options', { headers: authHeaders(false) });
+  const { enabled, voices, account_id } = await api('/api/video-editor-v2/voiceover/options', { headers: authHeaders(false) });
   if (!enabled) return;
+  voiceoverAccountId = String(account_id || '');
   const form = $('textVoiceoverForm');
   $('voiceoverVoice').replaceChildren(...voices.map(({ name, voice_id }) => new Option(name, voice_id)));
   form.classList.remove('hidden');

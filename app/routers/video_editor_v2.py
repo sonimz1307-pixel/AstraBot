@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -65,7 +66,7 @@ def _voiceover_user(user: Dict[str, Any]) -> int:
 
 @router.get("/voiceover/options")
 async def voiceover_options(user: Dict[str, Any] = Depends(get_current_workspace_user)):
-    return voiceover.options()
+    return {**voiceover.options(), "account_id": str(user["telegram_user_id"])}
 
 
 @router.post("/voiceover/quote")
@@ -98,6 +99,35 @@ async def voiceover_status(job_id: UUID, user: Dict[str, Any] = Depends(get_curr
     if row is None:
         raise HTTPException(status_code=404, detail="Заявка на озвучку не найдена.")
     return await asyncio.to_thread(voiceover.public_status, row)
+
+
+@router.post("/voiceover/jobs/{job_id}/resume")
+async def voiceover_resume(job_id: UUID, user: Dict[str, Any] = Depends(get_current_workspace_user)):
+    row = await voiceover.resume(str(job_id), _voiceover_user(user))
+    if row is None:
+        raise HTTPException(status_code=404, detail="Заявка на озвучку не найдена.")
+    return await asyncio.to_thread(voiceover.public_status, row)
+
+
+@router.post("/voiceover/callback/{job_id}/{signature}", include_in_schema=False)
+async def voiceover_callback(job_id: UUID, signature: str, request: Request):
+    job_key = str(job_id)
+    if not voiceover.enabled() or not hmac.compare_digest(signature, voiceover.callback_signature(job_key)):
+        raise HTTPException(status_code=403)
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw.extend(chunk)
+        if len(raw) > 65536:
+            raise HTTPException(status_code=413)
+    try:
+        task_id = json.loads(raw)["data"]["taskId"]
+        # Store the ID only. The worker reads the actual result from KIE with its API credentials.
+        recorded = await asyncio.to_thread(voiceover.record_task_id, job_key, task_id)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Неверный обратный вызов озвучки.") from exc
+    if not recorded:
+        raise HTTPException(status_code=409, detail="ID задачи озвучки не совпадает.")
+    return {"ok": True}
 
 
 @page_router.get("/workspace/video-editor-v2")

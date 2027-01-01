@@ -94,6 +94,7 @@ def create_app():
     configure(STAGING_SERVICE)
     origin = "https://nabex-backend-stage.onrender.com"
     os.environ["NABEX_VIDEO_VOICEOVER_PUBLIC_URL"] = origin
+    os.environ.setdefault("NABEX_VIDEO_VOICEOVER_CALLBACK_SECRET", os.environ["TELEGRAM_BOT_TOKEN"])
     os.environ["NABEX_VIDEO_VOICEOVER_ENABLED"] = "1"
     os.environ["NABEX_VIDEO_VOICEOVER_TOKENS_PER_1000_CHARS"] = "1"
     os.environ["WORKSPACE_ALLOWED_ORIGINS"] = ",".join(filter(None, (
@@ -538,6 +539,8 @@ document.querySelector('#tests').addEventListener('click', async event => {
         if request.method == "GET" and (path == "/workspace/video-editor-v2" or path.startswith("/workspace/video-editor-v2/")):
             return await call_next(request)
         if path == "/api/workspace/auth/telegram/webapp" and request.method == "POST":
+            return await call_next(request)
+        if request.method == "POST" and path.startswith("/api/video-editor-v2/voiceover/callback/"):
             return await call_next(request)
         if path.startswith("/api/video-editor-v2/") or (
             path.startswith("/api/workspace/history/") and request.method == "GET"
