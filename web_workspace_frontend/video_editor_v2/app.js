@@ -296,7 +296,8 @@ function setPlayhead(sec, { syncPreview = true } = {}) {
 function positionPlayhead() {
   const line = $('timelinePlayhead');
   if (!line) return;
-  line.style.left = `${TRACK_LEFT_OFFSET + Math.round(state.playheadSec * state.pxPerSec)}px`;
+  const position = Math.round(state.playheadSec * state.pxPerSec);
+  line.style.left = `calc(var(--timeline-track-offset) + ${position}px)`;
 }
 function previewSourceForItem(item, type) {
   if (!item) return '';
@@ -584,7 +585,6 @@ function renderRuler() {
   const ruler = $('timelineRuler');
   if (!ruler) return;
   ruler.style.width = `${timelineWidthPx()}px`;
-  ruler.style.marginLeft = `${TRACK_LEFT_OFFSET}px`;
   ruler.innerHTML = Array.from({ length: total + 1 }, (_, i) => {
     const left = i * state.pxPerSec;
     return `<div class="tick" style="left:${left}px"><span>${i}с</span></div>`;
@@ -663,7 +663,7 @@ function renderAudioTrack() {
 }
 function renderTimeline() {
   const canvas = $('timelineCanvas');
-  if (canvas) canvas.style.width = `${timelineWidthPx() + TRACK_LEFT_OFFSET}px`;
+  if (canvas) canvas.style.width = `calc(var(--timeline-track-offset) + ${timelineWidthPx()}px)`;
   if ($('zoomLabel')) $('zoomLabel').textContent = `${state.pxPerSec} px/с`;
   renderRuler();
   renderVideoTrack();
