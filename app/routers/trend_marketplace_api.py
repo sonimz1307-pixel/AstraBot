@@ -5,14 +5,17 @@ import asyncio
 import hashlib
 import html
 import json
+import logging
 import os
 import re
 from pathlib import Path
 from threading import Lock
+from time import perf_counter
 from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.routing import APIRoute
 
@@ -22,6 +25,29 @@ from app.services import trend_assets as assets
 from app.services import trend_media
 from app.services.admin_auth import require_admin_request
 from app.services.workspace_auth import get_current_workspace_user, get_optional_workspace_user
+
+
+LOG = logging.getLogger(__name__)
+
+
+def _workshop_timing(request: Request, operation: str, start: float, status: int) -> str:
+    surface = (
+        request.headers.get("X-Nabex-Workshop-Surface") if operation == "catalog"
+        else request.query_params.get("workshop_surface")
+    )
+    if surface not in {"web", "telegram"}:
+        surface = "unknown"
+    duration_ms = (perf_counter() - start) * 1000
+    wait_ms = getattr(request.state, "thumbnail_wait_ms", 0.0)
+    attempts = getattr(request.state, "thumbnail_attempts", 0)
+    LOG.info(
+        "Workshop timing operation=%s surface=%s status=%d duration_ms=%.1f queue_wait_ms=%.1f queue_attempts=%d",
+        operation, surface, status, duration_ms, wait_ms, attempts,
+    )
+    timing = f"workshop_{operation};dur={duration_ms:.1f}"
+    if operation == "thumbnail":
+        timing += f", workshop_thumbnail_queue;dur={wait_ms:.1f}"
+    return timing
 
 
 class TrendRoute(APIRoute):
@@ -69,7 +95,29 @@ class TrendRoute(APIRoute):
                     if key in str(exc):
                         raise HTTPException(status, message) from exc
                 raise HTTPException(503, "Операция не завершена. Обновите страницу и проверьте её статус перед повтором.") from exc
-        return handler
+        measured = {
+            "/api/trends": "catalog",
+            "/api/trends/media/{asset_id}": "thumbnail",
+        }.get(self.path)
+        if not measured or self.methods != {"GET"}:
+            return handler
+
+        async def timed_handler(request: Request):
+            if measured == "thumbnail" and request.query_params.get("display") != "thumb":
+                return await handler(request)
+            started = perf_counter()
+            try:
+                response = await handler(request)
+            except HTTPException as error:
+                _workshop_timing(request, measured, started, error.status_code)
+                raise
+            except RequestValidationError:
+                _workshop_timing(request, measured, started, 422)
+                raise
+            response.headers.append("Server-Timing", _workshop_timing(request, measured, started, response.status_code))
+            return response
+
+        return timed_handler
 
 
 router = APIRouter(route_class=TrendRoute, tags=["trend-workshop"])
@@ -387,7 +435,13 @@ def published_media(asset_id: str, request: Request, display: str = ""):
         if display != "thumb":
             return _read_published_media(asset_id, request, display)
         # Bound contention per API process. Release before retry backoff.
-        if not _thumbnail_read.acquire(timeout=5):
+        started = perf_counter()
+        acquired = _thumbnail_read.acquire(timeout=5)
+        request.state.thumbnail_wait_ms = getattr(request.state, "thumbnail_wait_ms", 0.0) + (
+            perf_counter() - started
+        ) * 1000
+        request.state.thumbnail_attempts = getattr(request.state, "thumbnail_attempts", 0) + 1
+        if not acquired:
             raise HTTPException(503, "Thumbnail busy", headers={"Retry-After": "1"})
         try:
             return _read_published_media(asset_id, request, display)
