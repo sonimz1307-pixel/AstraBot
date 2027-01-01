@@ -3,6 +3,7 @@ import json
 import os
 import secrets
 import sys
+from itertools import count
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
@@ -848,7 +849,52 @@ def check_view_retry():
     print("Workshop view: settings retry, lost RPC response before and after commit, one guest view")
 
 
+def check_workshop_timings():
+    thumbnail = f"/api/trends/media/{TREND}?display=thumb"
+    lock = Mock()
+    lock.acquire.side_effect = [True, True, True, False]
+    clock = count(1, 0.025)
+    with (
+        patch.object(routes, "perf_counter", side_effect=lambda: next(clock)),
+        patch.object(routes, "_thumbnail_read", lock),
+        patch.object(routes, "_read_published_media", side_effect=[
+            routes.Response(status_code=304),
+            ReadError("simulated read failure"),
+            routes.Response(b"thumbnail", media_type="image/webp"),
+        ]),
+        patch.object(routes.svc, "list_public", return_value={"items": []}),
+        patch.object(routes.svc, "sleep"),
+        patch.object(routes.LOG, "info") as log,
+        TestClient(app) as client,
+    ):
+        for surface in ("web", "telegram", "unrecognised"):
+            response = client.get("/api/trends?q=ignored", headers={"X-Nabex-Workshop-Surface": surface})
+            assert response.status_code == 200
+            assert response.headers["Server-Timing"] == "workshop_catalog;dur=25.0"
+        web = client.get(thumbnail + "&workshop_surface=web")
+        assert web.status_code == 304
+        assert web.headers["Server-Timing"] == "workshop_thumbnail;dur=75.0, workshop_thumbnail_queue;dur=25.0"
+        telegram = client.get(thumbnail + "&workshop_surface=telegram")
+        assert telegram.status_code == 200
+        assert telegram.headers["Server-Timing"] == "workshop_thumbnail;dur=125.0, workshop_thumbnail_queue;dur=50.0"
+        busy = client.get(thumbnail + "&workshop_surface=telegram")
+        assert busy.status_code == 503 and busy.headers["Retry-After"] == "1"
+
+    records = [call.args[0] % call.args[1:] for call in log.call_args_list]
+    assert records == [
+        "Workshop timing operation=catalog surface=web status=200 duration_ms=25.0 queue_wait_ms=0.0 queue_attempts=0",
+        "Workshop timing operation=catalog surface=telegram status=200 duration_ms=25.0 queue_wait_ms=0.0 queue_attempts=0",
+        "Workshop timing operation=catalog surface=unknown status=200 duration_ms=25.0 queue_wait_ms=0.0 queue_attempts=0",
+        "Workshop timing operation=thumbnail surface=web status=304 duration_ms=75.0 queue_wait_ms=25.0 queue_attempts=1",
+        "Workshop timing operation=thumbnail surface=telegram status=200 duration_ms=125.0 queue_wait_ms=50.0 queue_attempts=2",
+        "Workshop timing operation=thumbnail surface=telegram status=503 duration_ms=75.0 queue_wait_ms=25.0 queue_attempts=1",
+    ]
+    assert lock.release.call_count == 3
+    print("Workshop timing: separate web and Telegram metrics, cumulative thumbnail wait, 304 and busy 503")
+
+
 if __name__ == "__main__":
+    check_workshop_timings()
     check_view_retry()
     check_fresh_read_sessions()
     check_public_mp4_sign_retry()

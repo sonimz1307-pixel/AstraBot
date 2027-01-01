@@ -7,7 +7,7 @@ const origin = 'http://127.0.0.1:18433';
 const site = new URL('../production/timeweb/site/', import.meta.url);
 const cover = fileURLToPath(new URL('./fixtures/ya-lechu/cover.png', import.meta.url));
 const thumbnailPath = '/api/trends/media/00000000-0000-4000-8000-000000000301';
-const thumbnail = `${origin}${thumbnailPath}?display=thumb`;
+const thumbnail = `${origin}${thumbnailPath}?workshop_surface=web&display=thumb`;
 const card = {
   id: '00000000-0000-4000-8000-000000000201',
   title: 'Встреча с собой',
@@ -48,7 +48,10 @@ try {
     }
     if (url.pathname === '/api/workspace/me') return route.fulfill({status: 401, json: {detail: 'Guest'}});
     if (url.pathname === '/api/trends/config') return route.fulfill({json: {marketplace_enabled: true}});
-    if (url.pathname === '/api/trends') return route.fulfill({json: {items: [card]}});
+    if (url.pathname === '/api/trends') {
+      assert.equal(request.headers()['x-nabex-workshop-surface'], 'web');
+      return route.fulfill({json: {items: [card]}});
+    }
     if (url.pathname === '/trends') {
       pageLoads++;
       return route.fulfill({path: fileURLToPath(new URL('trends.html', site))});
@@ -65,6 +68,10 @@ try {
   await image.scrollIntoViewIfNeeded();
   const retry = tile.getByRole('button', {name: 'Повторить загрузку', exact: true});
   await retry.waitFor();
+  const timings = await page.evaluate(() => performance.getEntriesByName('nabex.workshop.catalog.first.web')
+    .map(entry => entry.duration));
+  assert.equal(timings.length, 1);
+  assert.ok(timings[0] > 0);
   assert.deepEqual(statuses, [503, 503, 503]);
 
   allowThumbnail = true;

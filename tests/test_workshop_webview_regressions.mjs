@@ -170,6 +170,7 @@ async function retryAbortedStudio() {
 
 async function telegramCatalogDuringSignIn() {
   const page = await browser.newPage({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true});
+  const publicThumbnail = '/api/trends/media/00000000-0000-4000-8000-000000000301';
   let releaseCatalog;
   const catalogWait = new Promise(resolve => { releaseCatalog = resolve; });
   const creatorReads = [];
@@ -197,8 +198,16 @@ async function telegramCatalogDuringSignIn() {
       }
       if (url.pathname === '/api/trends/config') return route.fulfill({json: {marketplace_enabled: true}});
       if (url.pathname === '/api/trends') {
+        assert.equal(request.headers()['x-nabex-workshop-surface'], 'telegram');
         await catalogWait;
-        return route.fulfill({json: {items: [{id: 'public-example', title: 'Тренд в каталоге', type: 'video'}]}});
+        return route.fulfill({json: {items: [{
+          id: 'public-example', title: 'Тренд в каталоге', type: 'photo', preview_url: publicThumbnail,
+        }]}});
+      }
+      if (url.pathname === publicThumbnail) {
+        assert.equal(url.searchParams.get('workshop_surface'), 'telegram');
+        assert.equal(url.searchParams.get('display'), 'thumb');
+        return route.fulfill({path: cover});
       }
       if (url.pathname === '/api/creator/trends') {
         creatorReads.push(request.headers().authorization);
@@ -210,8 +219,14 @@ async function telegramCatalogDuringSignIn() {
     await page.goto(origin + '/trends?sort=new#tgWebAppPlatform=ios&tgWebAppData=fixture');
     await catalogRequest;
     await page.waitForFunction(() => !location.hash.includes('tgWebAppData'));
+    const thumbnailRequest = page.waitForRequest(request => new URL(request.url()).pathname === publicThumbnail);
     releaseCatalog();
     await page.getByRole('heading', {name: 'Тренд в каталоге'}).waitFor({timeout: 6000});
+    await thumbnailRequest;
+    const timings = await page.evaluate(() => performance.getEntriesByName('nabex.workshop.catalog.first.telegram')
+      .map(entry => entry.duration));
+    assert.equal(timings.length, 1);
+    assert.ok(timings[0] > 0);
     assert.equal(new URL(page.url()).searchParams.get('sort'), 'new');
     assert.equal(await page.evaluate(() => new URLSearchParams('type=photo').size), undefined);
 

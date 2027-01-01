@@ -10,6 +10,7 @@
   const telegramSessionKey = 'nabex:workshopTelegramSession';
   const nativeTelegram = window.TelegramWebviewProxy?.postEvent
     || window.webkit?.messageHandlers?.performAction?.postMessage;
+  const workshopSurface = nativeTelegram ? 'telegram' : 'web';
   let telegramSession = '';
   let exchangedTelegramLaunch = null;
   if (nativeTelegram) {
@@ -82,6 +83,7 @@
   }
   async function api(path, body, method, signal) {
     const options = {method: method || (body === undefined ? 'GET' : 'POST'), credentials:'include', cache:'no-store', headers:{Accept:'application/json'}, signal};
+    if (path.startsWith(`${API}?`)) options.headers['X-Nabex-Workshop-Surface'] = workshopSurface;
     const session = path.startsWith('/api/') && path !== telegramAuthPath ? telegramSession : '';
     if (session) options.headers.Authorization = 'Bearer ' + session;
     if (body !== undefined) { options.body = body instanceof FormData ? body : JSON.stringify(body); if (!(body instanceof FormData)) options.headers['Content-Type'] = 'application/json'; }
@@ -165,10 +167,17 @@
   function media(item, detail = false) {
     const type = item.type || item.trend_type;
     const cover = publicPreviewUrl(item, item.cover_url);
-    const src = type === 'video' && !detail ? cover : previewUrl(item);
+    let src = type === 'video' && !detail ? cover : previewUrl(item);
     if (!src) return '<div class="tw-media-empty">Результат появится после тестовой генерации</div>';
     const renderer = window.NabexTrendMedia;
     if (typeof renderer?.image !== 'function') return `<img src="${attr(src)}" alt="${attr(item.title || '')}">`;
+    if (!detail) {
+      const url = new URL(src);
+      if (url.origin === location.origin && /^\/api\/trends\/media\/[^/]+$/.test(url.pathname)) {
+        url.searchParams.set('workshop_surface', workshopSurface);
+        src = url.href;
+      }
+    }
     return renderer.image(src, {alt:item.title || 'Результат генерации', variant:detail ? 'preview' : 'thumb', lazy:!detail});
   }
   function viewBadge(item) {
@@ -363,16 +372,26 @@
     }
 
     if (append) query.set('cursor',state.cursor);
+    const timingMark = `nabex.workshop.catalog.start.${request}`;
+    const timingMeasure = `nabex.workshop.catalog.${append ? 'next' : 'first'}.${workshopSurface}`;
+    performance.mark(timingMark);
     const data = await publicRead(`${API}?${query}`, 8000).catch(error => {
+      performance.clearMarks(timingMark);
       if (isCurrent()) throw error;
     });
-    if (!isCurrent()) return;
+    if (!isCurrent()) {
+      performance.clearMarks(timingMark);
+      return;
+    }
     state.items = append ? [...state.items,...list(data)] : list(data); state.cursor = data.next_cursor;
     const photoFilters = type === 'video' ? '' : `<div class="tw-photo-filters">
       <div class="tw-tabs" role="group" aria-label="Подборки фототрендов">${photoCollections.map(([key, label]) => `<button type="button" class="tw-tab" data-action="filter-collection" data-collection="${key}" aria-pressed="${collection === key}">${label}</button>`).join('')}</div>
       <button type="button" class="tw-tab" data-action="filter-launchable" aria-pressed="${launchable}" title="Фототренды, доступные после входа">Можно запустить</button>
     </div>`;
     app.innerHTML = `<div class="tw-heading"><div><div class="tw-eyebrow">Nabex / Мастерская</div><h1>Выберите эффект.<br>Сделайте его своим.</h1><p>Готовые рецепты фото и видео: загрузите свои материалы и создайте результат.</p></div><span id="tw-catalog-create"${state.config.marketplace_enabled && state.config.creation_enabled ? '' : ' hidden'}><a class="tw-button" href="/trends?create=1">+ Создать тренд</a></span></div><div class="tw-filters"><div class="tw-tabs" aria-label="Тип тренда">${[['','Все'],['video','Видео'],['photo','Фото']].map(([v,t])=>`<button class="tw-tab" data-action="filter-type" data-type="${v}" aria-pressed="${(params.get('type') || '') === v}">${t}</button>`).join('')}</div><form class="tw-search" id="tw-search"><input aria-label="Поиск тренда" name="q" type="search" value="${attr(params.get('q') || '')}" placeholder="Найти тренд…"></form><select id="tw-sort" aria-label="Сортировка">${sorts.map(([v,t])=>`<option value="${v}"${selected(v,query.get('sort'))}>${t}</option>`).join('')}</select>${photoFilters}</div>${state.items.length ? `<div class="tw-grid">${state.items.map(i=>card(i)).join('')}</div>` : query.has('collection') || launchable ? '<div class="tw-empty"><h2>Подходящих фототрендов нет</h2></div>': '<div class="tw-empty"><h2>Трендов пока нет</h2><p>Здесь появятся опубликованные рецепты авторов.</p></div>'}${state.cursor ? '<div class="tw-pager"><button class="tw-button tw-quiet" data-action="load-more">Показать ещё</button></div>' : ''}`;
+    performance.clearMeasures(timingMeasure);
+    performance.measure(timingMeasure, timingMark);
+    performance.clearMarks(timingMark);
     void loadLikes();
   }
   function inputSlots(slots, test = false) { return (slots || []).map(s => `<div class="tw-upload"><strong>${esc(s.title || 'Ваш файл')}${s.required ? ' <span class="tw-required">*</span>' : ''}</strong>${s.instruction ? `<p>${esc(s.instruction)}</p>` : ''}<input type="file" data-slot="${attr(s.id)}" data-input-type="${attr(s.input_type || 'image')}" data-test="${test}" aria-label="${attr(s.title || 'Ваш файл')}" accept="${(s.input_type || 'image')==='image' ? 'image/jpeg,image/png,image/webp' : `${attr(s.input_type)}/*`}"${Number(s.max_files || 1) > 1 ? ' multiple' : ''}><p>Файлов: ${Number(s.min_files ?? (s.required ? 1 : 0))}–${Number(s.max_files || 1)}. ${s.input_type === 'video' ? 'Видео' : s.input_type === 'audio' ? 'Аудио' : 'JPG, PNG, WEBP'}.${s.validation_json?.max_bytes ? ` До ${n(s.validation_json.max_bytes/1048576)} МБ.` : ''}${s.validation_json?.min_width || s.validation_json?.min_height ? ` Минимум ${n(s.validation_json.min_width || 1)} × ${n(s.validation_json.min_height || 1)} px.` : ''}</p><div id="tw-slot-${attr(s.id)}" class="tw-file-list"></div></div>`).join(''); }
