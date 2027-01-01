@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 from time import time
 from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -250,8 +251,19 @@ async def _notice(payload, text, **kwargs):
         )
 
 
+def archived_voiceover_markup(generation_id):
+    if os.getenv("RENDER_SERVICE_ID") != "srv-d8md6pjtqb8s73bugts0":
+        return None
+    generation_id = str(UUID(str(generation_id)))
+    editor = "https://nabex-backend-stage.onrender.com/workspace/video-editor-v2"
+    return {"inline_keyboard": [[{"text": "Озвучить это видео", "web_app": {
+        "url": f"{editor}?mode=voiceover&generation_id={generation_id}",
+    }}]]}
+
+
 async def _voiceover_markup(payload, delivery_id):
-    if payload["chat"] != payload["owner"]:
+    if (os.getenv("RENDER_SERVICE_ID") != "srv-d8md6pjtqb8s73bugts0"
+            or payload["chat"] <= 0 or payload["chat"] != payload["owner"]):
         return None
     from app.routers import web_workspace_api as web
 
@@ -261,7 +273,7 @@ async def _voiceover_markup(payload, delivery_id):
     if existing and existing.get("deleted_at"):
         return None
     if not existing:
-        values = {"id": generation_id, "user_id": str(owner), "provider": "kie", "model": "telegram-video",
+        values = {"id": generation_id, "user_id": str(owner), "provider": payload.get("provider", "kie"), "model": "telegram-video",
                   "mode": "edit", "status": "processing", "origin": "workspace_edit",
                   "prompt": payload["caption"] or "Видео из Telegram"}
         await asyncio.to_thread(
@@ -274,10 +286,16 @@ async def _voiceover_markup(payload, delivery_id):
             generation_id=generation_id, user_id=owner, provider_video_url=payload["url"],
             moderation_confirmed=True,
         )
-    editor = "https://nabex-backend-stage.onrender.com/workspace/video-editor-v2"
-    return {"inline_keyboard": [[{"text": "Озвучить это видео", "web_app": {
-        "url": f"{editor}?mode=voiceover&generation_id={generation_id}",
-    }}]]}
+    return archived_voiceover_markup(generation_id)
+
+
+async def prepare_voiceover_markup(payload, delivery_id):
+    try:
+        return await asyncio.wait_for(_voiceover_markup(payload, delivery_id), timeout=30)
+    except Exception as exc:
+        # Optional archiving must not prevent delivery of a completed result.
+        print(f"Staging voiceover source unavailable: {type(exc).__name__}", flush=True)
+        return None
 
 
 async def _publish(payload, delivery_id):
@@ -295,12 +313,7 @@ async def _publish(payload, delivery_id):
     if payload["chat"]:
         from app.services.workspace_worker_jobs import _tg_send_video_url
 
-        markup = None
-        try:
-            markup = await asyncio.wait_for(_voiceover_markup(payload, delivery_id), timeout=30)
-        except Exception as exc:
-            # Archiving is optional for delivering an already completed video.
-            print(f"Staging voiceover source unavailable: {type(exc).__name__}", flush=True)
+        markup = await prepare_voiceover_markup(payload, delivery_id)
         await _tg_send_video_url(
             payload["chat"], payload["url"], caption=payload["caption"], moderation_confirmed=True,
             reply_markup=markup,

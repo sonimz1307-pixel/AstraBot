@@ -509,6 +509,7 @@ async def _enqueue_recognized_voice_to_chat(job: Dict[str, Any], recognized_text
 
 async def tg_send_video_url(
     chat_id: int, video_url: str, *, caption: Optional[str] = None, moderation_confirmed: bool = False,
+    voiceover_job_id: str = "", owner_id: int = 0,
 ) -> None:
     from staging_video_moderation import review_url
 
@@ -519,6 +520,16 @@ async def tg_send_video_url(
     payload: Dict[str, Any] = {"chat_id": int(chat_id), "video": str(video_url)}
     if caption:
         payload["caption"] = redact_secrets(caption)
+    markup = None
+    if voiceover_job_id:
+        from staging_kie_delivery import prepare_voiceover_markup
+
+        markup = await prepare_voiceover_markup(
+            {"chat": chat_id, "owner": owner_id, "provider": "toapis", "url": video_url, "caption": caption},
+            f"toapis:seedance25:{voiceover_job_id}",
+        )
+    if markup:
+        payload["reply_markup"] = markup
     async with httpx.AsyncClient(timeout=120.0) as client:
         resp = await client.post(f"{TG_API}/sendVideo", json=payload)
     try:
@@ -529,7 +540,7 @@ async def tg_send_video_url(
         # Use the caller's model-specific caption. The old hard-coded Kling text
         # caused Seedance 2.5 fallback messages to be mislabeled.
         ready_text = str(caption or "✅ Видео готово").strip()
-        await tg_send_message(chat_id, f"{ready_text}. Видео: {video_url}")
+        await tg_send_message(chat_id, f"{ready_text}. Видео: {video_url}", reply_markup=markup)
 
 
 
@@ -1279,7 +1290,7 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
         try:
             await tg_send_video_url(
                 chat_id, video_url, caption="✅ Seedance 2.5 готов",
-                moderation_confirmed=moderation_confirmed,
+                moderation_confirmed=moderation_confirmed, voiceover_job_id=job_id if route else "", owner_id=user_id,
             )
         except Exception as delivery_exc:
             delivery_attempts += 1

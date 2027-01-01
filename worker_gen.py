@@ -401,6 +401,7 @@ async def tg_send_video_bytes(
     *,
     filename: str = "video.mp4",
     caption: Optional[str] = None,
+    reply_markup: Optional[dict] = None,
 ) -> None:
     """Send a video as multipart upload (most reliable)."""
     if not TG_API:
@@ -408,6 +409,8 @@ async def tg_send_video_bytes(
     data = {"chat_id": str(chat_id)}
     if caption:
         data["caption"] = caption
+    if reply_markup is not None:
+        data["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
     files = {"video": (filename, video_bytes, "video/mp4")}
     async with httpx.AsyncClient(timeout=180.0) as client:
         r = await client.post(f"{TG_API}/sendVideo", data=data, files=files)
@@ -715,8 +718,14 @@ async def _seedance_progress_message(job, chat_id, toapis_job_id):
     raise seedance_standard_toapis.ToAPIsPending("Legacy Telegram progress message needs reconciliation")
 
 
-async def _edit_seedance_video(chat_id, message_id, url):
+async def _edit_seedance_video(chat_id, message_id, url, *, owner_id, job_id):
     await video_review.review_url(url)
+    from staging_kie_delivery import prepare_voiceover_markup
+
+    markup = await prepare_voiceover_markup(
+        {"chat": chat_id, "owner": owner_id, "url": url, "provider": "toapis", "caption": "Seedance 2.0"},
+        f"toapis:seedance2:{job_id}",
+    )
     # Every attempt targets the original acknowledgement, including binary fallback.
     # An ambiguous response can therefore be retried without creating another post.
     target = {"chat_id": chat_id, "message_id": message_id}
@@ -735,7 +744,10 @@ async def _edit_seedance_video(chat_id, message_id, url):
                     (msg.get("video") or animation.get("mime_type") == "video/mp4"))
 
     async with httpx.AsyncClient(timeout=180) as client:
-        reply = await client.post(endpoint, json={**target, "media": media})
+        payload = {**target, "media": media}
+        if markup:
+            payload["reply_markup"] = markup
+        reply = await client.post(endpoint, json=payload)
         if confirmed(reply):
             return
         if reply.status_code not in (200, 400):
@@ -747,8 +759,10 @@ async def _edit_seedance_video(chat_id, message_id, url):
                     video.write(chunk)
             video.seek(0)
             media["media"] = "attach://video"
-            reply = await client.post(endpoint, data={**target, "media": json.dumps(media)},
-                                      files={"video": ("seedance.mp4", video, "video/mp4")})
+            form = {**target, "media": json.dumps(media)}
+            if markup:
+                form["reply_markup"] = json.dumps(markup, ensure_ascii=False)
+            reply = await client.post(endpoint, data=form, files={"video": ("seedance.mp4", video, "video/mp4")})
             if not confirmed(reply):
                 raise RuntimeError(f"Telegram video upload edit unconfirmed ({reply.status_code})")
 
@@ -1698,7 +1712,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
                 if recovery_lock is not None and not await recovery_lock.owned():
                     return  # The recovery sweep now owns delivery.
                 if toapis_job_id:
-                    await _edit_seedance_video(chat_id, msg_id, url)
+                    await _edit_seedance_video(chat_id, msg_id, url, owner_id=user_id, job_id=toapis_job_id)
                     await seedance_standard_toapis.delivery_complete(toapis_job_id, mark=True)
                     return
                 if await queue_result(

@@ -11,6 +11,7 @@ async def _deliver_magi2_telegram(job: Dict[str, Any]) -> None:
     from pathlib import Path
     from app.routers import web_workspace_api as workspace
     from billing_db import get_balance
+    from staging_kie_delivery import archived_voiceover_markup
 
     chat_id = int(job["telegram_chat_id"])
     if chat_id <= 0 or chat_id != int(job["user_id"]):
@@ -20,6 +21,7 @@ async def _deliver_magi2_telegram(job: Dict[str, Any]) -> None:
         return
     row = workspace.get_workspace_generation_row(chat_id, generation_id)
     if row and row["status"] == "completed" and row.get("storage_path"):
+        markup = archived_voiceover_markup(generation_id)
         url = workspace._build_workspace_video_access_urls(
             storage_path=row["storage_path"], fallback_url=None, expires_in=86400,
         )["video_url"]
@@ -28,14 +30,16 @@ async def _deliver_magi2_telegram(job: Dict[str, Any]) -> None:
             path, downloaded_bytes, _ = await workspace._download_video_to_tempfile(url)
             try:
                 if downloaded_bytes >= 50_000_000:
-                    if not await tg_send_message(chat_id, f"🎬 {label} готово. Скачать MP4: {url}"):
+                    if not await tg_send_message(chat_id, f"🎬 {label} готово. Скачать MP4: {url}", reply_markup=markup):
                         raise RuntimeError("Telegram did not confirm the MAGI-2 link")
                 else:
                     with Path(path).open("rb") as content:
-                        await tg_send_video_bytes(chat_id, content, filename=filename, caption=f"🎬 {label} готово")
+                        await tg_send_video_bytes(
+                            chat_id, content, filename=filename, caption=f"🎬 {label} готово", reply_markup=markup,
+                        )
             finally:
                 Path(path).unlink(missing_ok=True)
-        elif not await tg_send_message(chat_id, f"🎬 {label} готово. Скачать MP4: {url}"):
+        elif not await tg_send_message(chat_id, f"🎬 {label} готово. Скачать MP4: {url}", reply_markup=markup):
             raise RuntimeError("Telegram did not confirm the MAGI-2 link")
     elif row and row["status"] == "failed":
         balance = await asyncio.to_thread(get_balance, chat_id)
