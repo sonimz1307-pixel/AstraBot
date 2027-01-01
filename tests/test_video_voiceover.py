@@ -10,6 +10,8 @@ class VideoVoiceoverTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.dict(os.environ, {
             "NABEX_VIDEO_VOICEOVER_PROVIDER": "kie",
             "KIE_API_TOKEN": "unit-test-key",
+            "NABEX_VIDEO_VOICEOVER_PUBLIC_URL": "https://voiceover.test",
+            "NABEX_VIDEO_VOICEOVER_CALLBACK_SECRET": "unit-test-secret",
         }))
         self.row = {
             "id": "job", "user_id": 7, "status": "queued", "cost_tokens": 3,
@@ -20,6 +22,7 @@ class VideoVoiceoverTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(voiceover, "get_job", side_effect=lambda _: self.row.copy()))
         self.enterContext(patch.object(voiceover, "_settle", side_effect=self.settle))
         self.enterContext(patch.object(voiceover, "_update", side_effect=self.update))
+        self.enterContext(patch.object(voiceover, "record_task_id", side_effect=self.record_task_id))
         self.store_audio = self.enterContext(patch.object(voiceover, "_upload_storage_bytes"))
         self.render = self.enterContext(patch.object(voiceover, "_render"))
         self.tts = self.enterContext(patch.object(voiceover.ElevenTTS, "tts", new_callable=AsyncMock))
@@ -35,6 +38,11 @@ class VideoVoiceoverTests(unittest.IsolatedAsyncioTestCase):
             return False
         self.row.update(fields)
         return True
+
+    def record_task_id(self, job_id, task_id):
+        if self.row.get("task_id"):
+            return self.row["task_id"] == task_id
+        return self.update(job_id, {"task_id": task_id})
 
     def settle(self, job_id, action):
         if action == "charge":
@@ -80,6 +88,33 @@ class VideoVoiceoverTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "Подтверждение"):
             await self.run_worker()
         self.tts.assert_not_awaited()
+        self.assertEqual(self.ledger, [-3])
+
+    async def test_callback_restores_accepted_job_after_lost_response_and_restart(self):
+        submissions = []
+
+        async def provider(*, resume_task_id, callback_url, **kwargs):
+            if not resume_task_id:
+                submissions.append(callback_url)
+                raise TimeoutError("provider accepted the job but the response was lost")
+            self.assertEqual(resume_task_id, "accepted-task")
+            return b"test audio"
+
+        self.tts.side_effect = provider
+        with self.assertRaises(TimeoutError):
+            await self.run_worker()
+        with self.assertRaisesRegex(RuntimeError, "Подтверждение"):
+            await self.run_worker()
+        self.assertTrue(voiceover.record_task_id("job", "accepted-task"))
+        self.assertTrue(voiceover.record_task_id("job", "accepted-task"))
+        self.assertFalse(voiceover.record_task_id("job", "different-task"))
+        await self.run_worker()
+        await self.run_worker()
+
+        self.assertEqual(submissions, [voiceover.callback_url("job")])
+        self.assertEqual(self.row["status"], "completed")
+        self.assertEqual(self.row["output_path"], "7/voiceover/job/video.mp4")
+        self.render.assert_called_once()
         self.assertEqual(self.ledger, [-3])
 
     async def test_confirmed_export_failure_refunds_once(self):
