@@ -257,7 +257,10 @@ async def _wait(client, task_id, *, polls=12):
         if status in {"failed", "error"}:
             error = result.get("error")
             if isinstance(error, dict) and error.get("reason") == "content_policy_rejected":
-                raise ToAPIsFailed("Текст запроса отклонён проверкой безопасности Seedance. Измените описание и отправьте новый запрос.")
+                from video_moderation import VideoModerationDenied
+
+                detail = "Проверка безопасности ToAPIs отклонила запрос или результат. Измените описание или референсы."
+                raise ToAPIsFailed(detail) from VideoModerationDenied(detail)
         if status in {"failed", "canceled", "cancelled"}:
             raise ToAPIsFailed(f"ToAPIs task ended with status {status}")
         if status == "completed":

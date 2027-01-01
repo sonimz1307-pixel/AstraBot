@@ -1,2 +1,2 @@
-nudenet==3.4.2
+onnxruntime==1.32.0
 imageio-ffmpeg==0.6.0

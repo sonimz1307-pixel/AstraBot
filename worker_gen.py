@@ -1529,6 +1529,7 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
             "duration": duration,
             "parent_task_id": parent_task_id,
             "charge_tokens": charge_tokens,
+            "charge_ref_id": job.get("charge_ref_id"),
             "service_mode": str(job.get("service_mode") or "public").strip() or "public",
         }
 
@@ -1547,7 +1548,7 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
         service_mode = str(job.get("service_mode") or "public").strip() or "public"
 
         charge_tokens = int(job.get("charge_tokens") or 0)
-        charge_ref_id = str(job.get("charge_ref_id") or "").strip() if provider_kind == "seedance_kie" else ""
+        charge_ref_id = str(job.get("charge_ref_id") or job.get("job_id") or "").strip()
         task_id: Optional[str] = None
         use_seedance_kie = provider_kind == "seedance_kie" or seedance_model == "seedance-kie-mini" or task_type == "seedance-2-mini"
         toapis_job_id = str(job.get("job_id") or "") if job.get("seedance_backend") == "toapis" else ""
