@@ -40,6 +40,8 @@ _EXPLICIT_STILL_SCORE = 0.85
 _EXPLICIT_CLASS_INDICES = (1, 3)  # hentai, porn
 _EXPOSED_GENITALIA_CLASSES = {"FEMALE_GENITALIA_EXPOSED", "MALE_GENITALIA_EXPOSED"}
 _EXPOSED_GENITALIA_SCORE = 0.65
+_TELEGRAM_SEEDANCE25_SINGLE_FRAME_SCORE = 0.80
+_TELEGRAM_SEEDANCE25_CONFIRM_WINDOW_SAMPLES = 2  # One second at the output review sampling rate.
 _TELEGRAM_SEEDANCE25 = ContextVar("telegram_seedance25", default=False)
 _OUTPUT_DETECTOR_LOCK = Lock()
 _OUTPUT_SERVICES = {
@@ -148,12 +150,32 @@ def _exposed_genitalia_detector():
     return NudeDetector()
 
 
-def _has_exposed_genitalia(detector, frame: Path) -> bool:
-    return any(
-        finding["class"] in _EXPOSED_GENITALIA_CLASSES
-        and float(finding["score"]) >= _EXPOSED_GENITALIA_SCORE
-        for finding in detector.detect(str(frame))
+def _exposed_genitalia_score(detector, frame: Path) -> float:
+    return max(
+        (float(finding["score"]) for finding in detector.detect(str(frame))
+         if finding["class"] in _EXPOSED_GENITALIA_CLASSES),
+        default=0.0,
     )
+
+
+def _has_exposed_genitalia(detector, frame: Path) -> bool:
+    return _exposed_genitalia_score(detector, frame) >= _EXPOSED_GENITALIA_SCORE
+
+
+def _has_confirmed_telegram_seedance25_exposure(detector, frames) -> bool:
+    last_borderline_sample = None
+    for index, frame in enumerate(frames):
+        exposure = _exposed_genitalia_score(detector, frame)
+        if exposure < _EXPOSED_GENITALIA_SCORE:
+            continue
+        confirmed = (
+            last_borderline_sample is not None
+            and index - last_borderline_sample <= _TELEGRAM_SEEDANCE25_CONFIRM_WINDOW_SAMPLES
+        )
+        if exposure >= _TELEGRAM_SEEDANCE25_SINGLE_FRAME_SCORE or confirmed:
+            return True
+        last_borderline_sample = index
+    return False
 
 
 def _ffmpeg() -> str:
@@ -183,7 +205,10 @@ def _review_frames(path: Path, directory: Path, *, video: bool, exposed_genitali
         try:
             with _OUTPUT_DETECTOR_LOCK:
                 detector = _exposed_genitalia_detector()
-                exposed = any(_has_exposed_genitalia(detector, frame) for frame in frames)
+                if video and _TELEGRAM_SEEDANCE25.get():
+                    exposed = _has_confirmed_telegram_seedance25_exposure(detector, frames)
+                else:
+                    exposed = any(_has_exposed_genitalia(detector, frame) for frame in frames)
         except Exception as exc:
             raise VideoModerationDenied(_UNAVAILABLE) from exc
         if exposed:
