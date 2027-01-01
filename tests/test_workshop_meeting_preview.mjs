@@ -14,6 +14,7 @@ const preview = '/api/trends/media/69bf6ae8-a113-4c30-93e6-499c74dd832d';
 const trend = {
   id: slug, slug, title: 'Встреча с собой', type: 'video', price_tokens: 10,
   preview_url: preview, cover_url: '/api/trends/media/cover',
+  views_count: 4,
 };
 
 async function listen(handler) {
@@ -24,6 +25,8 @@ async function listen(handler) {
 
 const reads = {api: 0, storage: 0, partial: 0};
 const writes = [];
+let viewRequests = 0;
+let quoteRequests = 0;
 const storage = await listen((req, res) => {
   ++reads.storage;
   // The first redirected connection opens but never delivers any video bytes.
@@ -47,10 +50,11 @@ const app = await listen(async (req, res) => {
     res.end(JSON.stringify(data));
   };
   if (path === '/api/trends/' + slug + '/view' && req.method === 'POST') {
-    return json({recorded: false});
+    return json({recorded: ++viewRequests === 1});
   }
   if (path === '/api/trends/' + slug + '/quote' && req.method === 'POST') {
-    return json({price_tokens: 10});
+    if (++quoteRequests <= 2) return json({detail: 'Temporary pricing outage'}, 503);
+    return json({total_tokens: 10});
   }
   if (req.method !== 'GET') {
     writes.push(path);
@@ -84,11 +88,18 @@ try {
   await page.route('**/*', route => [app.origin, storage.origin].includes(new URL(route.request().url()).origin)
     ? route.continue() : route.abort());
   await page.addInitScript(() => {
+    Object.defineProperty(AbortSignal, 'timeout', {value: undefined});
     window.webkit = {messageHandlers: {performAction: {postMessage() {}}}};
     sessionStorage.setItem('nabex:workshopTelegramSession', 'test-workshop-session');
   });
   await page.goto(app.origin + '/trend/' + slug + '#tgWebAppPlatform=ios');
   await page.getByRole('heading', {name: trend.title, exact: true}).waitFor();
+  const generate = page.getByRole('button', {name: /Создать за 10 токенов/});
+  await generate.waitFor({timeout: 8000});
+  await page.waitForFunction(() => !document.querySelector('#tw-generate')?.disabled, null, {timeout: 8000});
+  await page.getByRole('img', {name: 'Просмотры: 5'}).waitFor({timeout: 8000});
+  assert.equal(viewRequests, 1);
+  assert.equal(quoteRequests, 3);
   assert.equal(await page.locator('video').count(), 0, 'no background preload on the detail page');
   assert.equal(reads.api, 0);
   await page.clock.install();
@@ -110,7 +121,7 @@ try {
   assert.equal(await page.evaluate(() => performance.timeOrigin), navigation);
   assert.ok(reads.api >= 2 && reads.storage >= 2 && reads.partial >= 1, JSON.stringify(reads));
   assert.deepEqual(writes, []);
-  console.log(`Telegram iOS profile in mobile Edge: 307, storage timeout, retry, HTTP 206, ended at ${end.time}/${end.duration}s, no launch or wallet requests.`);
+  console.log(`Old iOS WebView in Edge: one view, quote recovered after two 503s, MP4 reached ${end.time}/${end.duration}s after retry, no launch or wallet requests.`);
 } finally {
   for (const server of [app.server, storage.server]) {
     server.close();
