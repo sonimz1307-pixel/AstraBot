@@ -2,6 +2,7 @@ import os
 import base64
 import time
 import asyncio
+import video_moderation as video_review
 import re
 import json
 import urllib.parse
@@ -8886,6 +8887,7 @@ async def tg_send_photo_bytes(
     caption: Optional[str] = None,
     reply_markup: Optional[dict] = None,
 ) -> Optional[int]:
+    await video_review.review_bytes(image_bytes, video=False)
     if not TELEGRAM_BOT_TOKEN:
         raise RuntimeError("TELEGRAM_BOT_TOKEN is not configured")
     if not image_bytes:
@@ -8998,6 +9000,7 @@ async def tg_send_photo_bytes_return_message_id(
     """
     sendPhoto, но возвращает message_id (нужен для editMessageCaption/editMessageMedia).
     """
+    await video_review.review_bytes(image_bytes, video=False)
     if not TELEGRAM_BOT_TOKEN:
         return None
     files = {"photo": ("image.png", image_bytes, "image/png")}
@@ -9045,6 +9048,7 @@ async def tg_edit_message_media_photo(chat_id: int, message_id: int, image_bytes
     Заменяет фото в существующем сообщении (эффект: был силуэт/превью → стало финальное изображение).
     Бросает исключение, если Telegram не принял editMessageMedia — вызывающий код сможет сделать fallback.
     """
+    await video_review.review_bytes(image_bytes, video=False)
     if not TELEGRAM_BOT_TOKEN:
         return
     if not image_bytes:
