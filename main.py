@@ -6794,6 +6794,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             )
             return {"ok": True}
     seedance_model = str(settings.get("seedance_model") or ("happywan/video" if provider_kind == "happywan" else ("seedance-kie-480p" if provider_kind == "seedance_kie" else "preview"))).strip()
+    seedance_version = "2.6" if seedance_model.startswith("seedance26-") else "2.5"
     task_type = str(settings.get("task_type") or ("happywan/video" if provider_kind == "happywan" else ("seedance-2-fast" if seedance_model == "seedance-kie-480p" else ("seedance-2" if provider_kind == "seedance_kie" else "seedance-2-preview")))).strip()
     if seedance_model.lower() in {"seedance-kie-mini", "seedance-2-mini", "seedance-mini", "mini"} or task_type.lower() == "seedance-2-mini":
         seedance_model = "seedance-kie-mini"
@@ -6997,7 +6998,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             stale_text = (
                 "⚠️ Подтверждение Wan 3.0 устарело. Нажми «Запустить», чтобы заново проверить цену."
                 if provider_kind == "wan3"
-                else ("⚠️ Подтверждение HappyWan устарело. Нажми «Запустить», чтобы заново проверить цену." if provider_kind == "happywan" else "⚠️ Подтверждение Seedance 2.5 устарело. Нажми «Запустить», чтобы заново проверить цену.")
+                else ("⚠️ Подтверждение HappyWan устарело. Нажми «Запустить», чтобы заново проверить цену." if provider_kind == "happywan" else f"⚠️ Подтверждение Seedance {seedance_version} устарело. Нажми «Запустить», чтобы заново проверить цену.")
             )
             await _seedance_send_for_provider(
                 provider_kind,
@@ -7069,7 +7070,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 f"\nВходное video: {seedance_input_video_sec:g} сек"
             )
         confirmation_text = (
-            (("🎬 HappyWan — подтверждение\n\n" if provider_kind == "happywan" else "🎬 Wan 3.0 — подтверждение\n\n") if provider_kind in {"happywan", "wan3"} else f"🎬 Seedance {'2.6' if seedance_model.startswith('seedance26-') else '2.5'} — подтверждение\n\n")
+            (("🎬 HappyWan — подтверждение\n\n" if provider_kind == "happywan" else "🎬 Wan 3.0 — подтверждение\n\n") if provider_kind in {"happywan", "wan3"} else f"🎬 Seedance {seedance_version} — подтверждение\n\n")
             + f"Режим: {mode_label}\n"
             f"Качество: {resolution_label}\n"
             f"Длительность результата: {duration_label}\n"
@@ -7203,7 +7204,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             if provider_kind == "seedance25":
                 seedance25_wait_message_id = await _seedance25_send_required(
                     chat_id,
-                    "⏳ Проверяю баланс и ставлю Seedance 2.5 в очередь…",
+                    f"⏳ Проверяю баланс и ставлю Seedance {seedance_version} в очередь…",
                     reply_markup=_seedance_prompt_collect_kb(mode_now),
                 )
                 existing_settlement = await get_reliable_user_settlement_block(
@@ -7811,7 +7812,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             try:
                 await _seedance25_send_required(
                     chat_id,
-                    "⏳ Задача Seedance 2.5 уже принята очередью. Генерация продолжится без повторного списания.",
+                    f"⏳ Задача Seedance {seedance_version} уже принята очередью. Генерация продолжится без повторного списания.",
                     reply_markup=_help_menu_for(user_id),
                 )
                 if seedance25_wait_message_id:
@@ -7885,7 +7886,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 try:
                     await _seedance25_send_required(
                         chat_id,
-                        "⏳ Задача Seedance 2.5 принята очередью. Генерация может занять от 5 до 30 минут.",
+                        f"⏳ Задача Seedance {seedance_version} принята очередью. Генерация может занять от 5 до 30 минут.",
                         reply_markup=_help_menu_for(user_id),
                     )
                     if seedance25_wait_message_id:
@@ -7929,7 +7930,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                     )
                 await _seedance25_send_required(
                     chat_id,
-                    "⚠️ Seedance 2.5: очередь временно не отвечает, поэтому статус запуска нельзя подтвердить. "
+                    f"⚠️ Seedance {seedance_version}: очередь временно не отвечает, поэтому статус запуска нельзя подтвердить. "
                     "Не запускай задачу повторно. Промпт сохранён; сообщи поддержке код "
                     f"{charge_ref_id[-8:] or job_id[-8:]} — списание и очередь нужно сверить.",
                     reply_markup=_seedance25_settlement_kb(),

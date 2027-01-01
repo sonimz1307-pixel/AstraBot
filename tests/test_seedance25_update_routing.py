@@ -2,6 +2,7 @@
 import ast
 import asyncio
 import copy
+import hashlib
 import json
 import os
 import re
@@ -9,10 +10,16 @@ import time
 import unittest
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 import seedance26
+from seedance_25_kie import (
+    normalize_seedance25_duration,
+    seedance25_prompt_length,
+    seedance25_resolution_from_model,
+    seedance25_tokens_for_run,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +43,10 @@ ROUTER = definitions("main.py", """
 """)
 LOCK = definitions("queue_redis.py", "try_lock_seedance25_draft _seedance25_draft_key _generation_lock_key")
 WORKER = definitions("worker_tg_update.py", "_handle_job")
+CONFIRMATION = definitions("main.py", """
+    _seedance25_confirm_kb _seedance25_confirmation_matches_callback _seedance25_draft_fingerprint
+    _seedance25_confirmation_for_draft _seedance_start_generation_from_prompt
+""")
 
 
 def message(**fields):
@@ -64,6 +75,42 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.dispatch = self.s["_process_telegram_update_impl"]
         self.notice = self.s["_seedance25_send_required"]
         self.release = self.s["_seedance25_release_draft_update_lock"]
+
+    async def test_seedance26_telegram_displays_each_tariff_and_requotes_before_charge(self):
+        notice = AsyncMock()
+        charge = AsyncMock()
+        scope = dict(
+            globals(), _now=time.time, _seedance25_send_required=notice,
+            _seedance25_charge_with_lease=charge, _busy_start=Mock(), _busy_is_active=Mock(return_value=False),
+            _seedance_uses_kie_backend=Mock(return_value=True),
+            _seedance_setting_int=lambda settings, key, default, **_: int(settings.get(key, default)),
+            _seedance_prompt_limit_from_settings=Mock(return_value=2000),
+        )
+        exec(CONFIRMATION, scope)
+        handler = scope["_seedance_start_generation_from_prompt"]
+        tariffs = {"720p": 10000, "1080p": 14000, "4k": 24000}
+        for quality, kopecks in tariffs.items():
+            with self.subTest(quality=quality):
+                settings = {"provider_kind": "seedance25", "seedance_model": f"seedance26-{quality}", "duration": 5}
+                state = {"mode": "seedance_t2v", "seedance_settings": settings}
+                table = {"nabex_token_kopecks": 1000, "syntx_kopecks": {quality: {"5,0": kopecks}}}
+                with patch.dict(os.environ, {"SEEDANCE26_PRICE_TABLE": json.dumps(table)}):
+                    self.assertEqual(await handler(8, 9, state, "A paper boat"), {"ok": True})
+                old_tokens = kopecks * 9 // 10000
+                self.assertIn(f"Качество: {quality}", notice.await_args.args[1])
+                self.assertIn(f"Стоимость: {old_tokens} токенов", notice.await_args.args[1])
+                callback = notice.await_args.kwargs["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+                self.assertTrue(scope["_seedance25_confirmation_matches_callback"](state, callback))
+                self.assertEqual(state["seedance25_confirmation"]["cost_tokens"], old_tokens)
+
+                table["syntx_kopecks"][quality]["5,0"] += 2000
+                with patch.dict(os.environ, {"SEEDANCE26_PRICE_TABLE": json.dumps(table)}):
+                    self.assertEqual(await handler(8, 9, state, "A paper boat", confirmed=True), {"ok": True})
+                new_tokens = (kopecks + 2000) * 9 // 10000
+                self.assertEqual(state["seedance25_confirmation"]["cost_tokens"], new_tokens)
+                self.assertIn(f"Стоимость: {new_tokens} токенов", notice.await_args.args[1])
+        charge.assert_not_awaited()
+        scope["_busy_start"].assert_not_called()
 
     async def test_idle_message_reaches_normal_handler_without_a_draft_lease(self):
         self.client.eval.return_value = -1
