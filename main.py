@@ -50,6 +50,7 @@ from queue_redis import (
     set_reliable_user_settlement_block,
 )
 import seedance_standard_toapis
+import seedance26
 from chat_file_text import extract_file_text
 from chat_memory_redis import reset_tg_chat_memory
 from kie_gpt_chat import KIE_GPT_MODEL, KIE_GPT_TITLE
@@ -6824,6 +6825,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             )
             return {"ok": True}
     seedance_model = str(settings.get("seedance_model") or ("happywan/video" if provider_kind == "happywan" else ("seedance-kie-480p" if provider_kind == "seedance_kie" else "preview"))).strip()
+    seedance_version = "2.6" if seedance_model.startswith("seedance26-") else "2.5"
     task_type = str(settings.get("task_type") or ("happywan/video" if provider_kind == "happywan" else ("seedance-2-fast" if seedance_model == "seedance-kie-480p" else ("seedance-2" if provider_kind == "seedance_kie" else "seedance-2-preview")))).strip()
     if seedance_model.lower() in {"seedance-kie-mini", "seedance-2-mini", "seedance-mini", "mini"} or task_type.lower() == "seedance-2-mini":
         seedance_model = "seedance-kie-mini"
@@ -6994,11 +6996,15 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
         elif provider_kind == "wan3":
             cost_tokens = int(wan3_tokens_for_run(settings.get("resolution") or "720p", duration))
         elif provider_kind == "seedance25":
-            cost_tokens = int(seedance25_tokens_for_run(
-                seedance25_resolution_from_model(seedance_model),
-                duration,
-                input_video_duration_sec=seedance_input_video_sec,
-            ))
+            try:
+                cost_tokens = int(seedance25_tokens_for_run(
+                    seedance_model,
+                    duration,
+                    input_video_duration_sec=seedance_input_video_sec,
+                ))
+            except seedance26.PriceUnavailable as exc:
+                await tg_send_message(chat_id, str(exc))
+                return {"ok": False}
         else:
             cost_tokens = int(seedance_kie_tokens_for_duration(
                 seedance_model,
@@ -7023,7 +7029,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             stale_text = (
                 "⚠️ Подтверждение Wan 3.0 устарело. Нажми «Запустить», чтобы заново проверить цену."
                 if provider_kind == "wan3"
-                else ("⚠️ Подтверждение HappyWan устарело. Нажми «Запустить», чтобы заново проверить цену." if provider_kind == "happywan" else "⚠️ Подтверждение Seedance 2.5 устарело. Нажми «Запустить», чтобы заново проверить цену.")
+                else ("⚠️ Подтверждение HappyWan устарело. Нажми «Запустить», чтобы заново проверить цену." if provider_kind == "happywan" else f"⚠️ Подтверждение Seedance {seedance_version} устарело. Нажми «Запустить», чтобы заново проверить цену.")
             )
             await _seedance_send_for_provider(
                 provider_kind,
@@ -7095,7 +7101,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 f"\nВходное video: {seedance_input_video_sec:g} сек"
             )
         confirmation_text = (
-            (("🎬 HappyWan — подтверждение\n\n" if provider_kind == "happywan" else "🎬 Wan 3.0 — подтверждение\n\n") if provider_kind in {"happywan", "wan3"} else "🎬 Seedance 2.5 — подтверждение\n\n")
+            (("🎬 HappyWan — подтверждение\n\n" if provider_kind == "happywan" else "🎬 Wan 3.0 — подтверждение\n\n") if provider_kind in {"happywan", "wan3"} else f"🎬 Seedance {seedance_version} — подтверждение\n\n")
             + f"Режим: {mode_label}\n"
             f"Качество: {resolution_label}\n"
             f"Длительность результата: {duration_label}\n"
@@ -7229,7 +7235,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             if provider_kind == "seedance25":
                 seedance25_wait_message_id = await _seedance25_send_required(
                     chat_id,
-                    "⏳ Проверяю баланс и ставлю Seedance 2.5 в очередь…",
+                    f"⏳ Проверяю баланс и ставлю Seedance {seedance_version} в очередь…",
                     reply_markup=_seedance_prompt_collect_kb(mode_now),
                 )
                 existing_settlement = await get_reliable_user_settlement_block(
@@ -7842,7 +7848,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             try:
                 await _seedance25_send_required(
                     chat_id,
-                    "⏳ Задача Seedance 2.5 уже принята очередью. Генерация продолжится без повторного списания.",
+                    f"⏳ Задача Seedance {seedance_version} уже принята очередью. Генерация продолжится без повторного списания.",
                     reply_markup=_help_menu_for(user_id),
                 )
                 if seedance25_wait_message_id:
@@ -7916,7 +7922,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 try:
                     await _seedance25_send_required(
                         chat_id,
-                        "⏳ Задача Seedance 2.5 принята очередью. Генерация может занять от 5 до 30 минут.",
+                        f"⏳ Задача Seedance {seedance_version} принята очередью. Генерация может занять от 5 до 30 минут.",
                         reply_markup=_help_menu_for(user_id),
                     )
                     if seedance25_wait_message_id:
@@ -7960,7 +7966,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                     )
                 await _seedance25_send_required(
                     chat_id,
-                    "⚠️ Seedance 2.5: очередь временно не отвечает, поэтому статус запуска нельзя подтвердить. "
+                    f"⚠️ Seedance {seedance_version}: очередь временно не отвечает, поэтому статус запуска нельзя подтвердить. "
                     "Не запускай задачу повторно. Промпт сохранён; сообщи поддержке код "
                     f"{charge_ref_id[-8:] or job_id[-8:]} — списание и очередь нужно сверить.",
                     reply_markup=_seedance25_settlement_kb(),
@@ -13877,6 +13883,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             "seedance-kie-480p", "seedance-kie-720p", "seedance-kie-1080p",
             "seedance-kie", "seedance-kie-fast", "seedance-2", "seedance-2-fast",
             "seedance25-480p", "seedance25-720p", "seedance-2-5",
+            *seedance26.MODELS,
         )
         is_seedance = (
             seedance_type_raw in ("seedance_settings", "seedance2_settings", "seedance_2_settings")
@@ -13887,7 +13894,16 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
         if is_seedance:
             provider_kind = "seedance"
-            if _seedance25_selection(payload):
+            is_seedance26 = seedance_model_raw.startswith("seedance26") or seedance_task_type_raw == "seedance-2-6"
+            if is_seedance26:
+                if seedance_model_raw not in seedance26.MODELS:
+                    await tg_send_message(chat_id, "Seedance 2.6 доступен в 720p, 1080p и 4K.")
+                    return True
+                if not seedance26.prices_available():
+                    await tg_send_message(chat_id, "Тарифы Seedance 2.6 ещё не подтверждены.")
+                    return True
+                provider_kind = "seedance25"
+            elif _seedance25_selection(payload):
                 provider_kind = "seedance25"
             elif (
                 seedance_provider_raw in ("seedance_kie", "seedance-kie")
@@ -13918,8 +13934,12 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     aspect_ratio = "adaptive"
                 if aspect_ratio not in ("1:1", "4:3", "3:4", "16:9", "9:16", "21:9", "adaptive"):
                     aspect_ratio = "adaptive"
-                seedance_model = "seedance25-480p" if "480" in seedance_model_raw else "seedance25-720p"
-                task_type = "seedance-2-5"
+                if is_seedance26:
+                    seedance_model = seedance_model_raw
+                    task_type = "seedance-2-6"
+                else:
+                    seedance_model = "seedance25-480p" if "480" in seedance_model_raw else "seedance25-720p"
+                    task_type = "seedance-2-5"
                 max_images = 30 if flow == "omni" else 0
                 max_videos = (1 if video_editing else 10) if flow == "omni" else 0
                 max_audios = 10 if flow == "omni" else 0
@@ -21601,6 +21621,7 @@ def _seedance25_selection(payload: Dict[str, Any]) -> bool:
         provider in ("seedance25", "seedance_25", "seedance-2-5")
         or variant in ("25", "2.5", "seedance25")
         or model in ("seedance25-480p", "seedance25-720p", "seedance-2-5")
+        or model in seedance26.MODELS
     )
 
 
