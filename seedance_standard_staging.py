@@ -79,10 +79,21 @@ async def run_worker():
     os.environ["NABEX_VIDEO_VOICEOVER_STUB_AUDIO"] = voiceover_audio
     instance = uuid4().hex
 
+    def prepare_audio_bucket():
+        storage = voiceover.supabase.storage
+        existing = next((bucket for bucket in storage.list_buckets() if bucket.id == voiceover.AUDIO_BUCKET), None)
+        if existing is None:
+            storage.create_bucket(voiceover.AUDIO_BUCKET, options={
+                "public": False, "allowed_mime_types": ["audio/mpeg"], "file_size_limit": 10 * 1024 * 1024,
+            })
+        elif existing.public or "audio/mpeg" not in (existing.allowed_mime_types or []):
+            raise RuntimeError("Staging voiceover requires a private MP3 bucket")
+
     async def consume_voiceover():
         from queue_redis import get_redis
         from seedance_standard_toapis import consume
 
+        await asyncio.to_thread(prepare_audio_bucket)
         redis = await get_redis(voiceover.QUEUE)
         synthesize = voiceover._synthesize
 

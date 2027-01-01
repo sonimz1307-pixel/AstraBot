@@ -176,20 +176,20 @@ def _storage_path_for_edited_video(user_id: int, generation_id: str, ext: str = 
     return f"{user_id}/edited/{now:%Y/%m/%d}/{generation_id}.{safe_ext}"
 
 
-def _upload_storage_bytes(storage_path: str, raw_bytes: bytes, content_type: str) -> None:
+def _upload_storage_bytes(storage_path: str, raw_bytes: bytes, content_type: str, *, bucket: str = WORKSPACE_VIDEOS_BUCKET) -> None:
     if supabase is None:
         raise RuntimeError("Supabase client is not configured")
-    supabase.storage.from_(WORKSPACE_VIDEOS_BUCKET).upload(
+    supabase.storage.from_(bucket).upload(
         path=storage_path,
         file=raw_bytes,
         file_options={"content-type": content_type or "application/octet-stream", "upsert": "true"},
     )
 
 
-def _download_storage_bytes(storage_path: str) -> bytes:
+def _download_storage_bytes(storage_path: str, *, bucket: str = WORKSPACE_VIDEOS_BUCKET) -> bytes:
     if supabase is None:
         raise RuntimeError("Supabase client is not configured")
-    data = supabase.storage.from_(WORKSPACE_VIDEOS_BUCKET).download(storage_path)
+    data = supabase.storage.from_(bucket).download(storage_path)
     if isinstance(data, (bytes, bytearray)):
         return bytes(data)
     if hasattr(data, "read"):

@@ -23,6 +23,7 @@ from seedance_standard_toapis import enqueue
 
 TABLE = "video_voiceover_jobs"
 QUEUE = "video_voiceover"
+AUDIO_BUCKET = "workspace-voiceover-audio"
 MAX_DURATION_SEC = 60
 MAX_TEXT_LENGTH = 4000
 
@@ -146,7 +147,7 @@ def _render(row, audio_path, output_path):
         download = _download_generation_to_temp if row["source_type"] == "generation" else _download_upload_to_temp
         video = download(source, directory)
         audio = Path(directory) / "speech.mp3"
-        audio.write_bytes(_download_storage_bytes(audio_path))
+        audio.write_bytes(_download_storage_bytes(audio_path, bucket=AUDIO_BUCKET))
         output = Path(directory) / "voiceover.mp4"
         try:
             video_duration = float(probe_media(video).get("duration") or 0)
@@ -183,7 +184,7 @@ async def process(job, queue_name):
     try:
         if not row.get("audio_path"):
             audio = await _synthesize(row, stub_path=stub_path, api_key=api_key)
-            await asyncio.to_thread(_upload_storage_bytes, audio_path, audio, "audio/mpeg")
+            await asyncio.to_thread(_upload_storage_bytes, audio_path, audio, "audio/mpeg", bucket=AUDIO_BUCKET)
             if not await asyncio.to_thread(_update, job_id, {"audio_path": audio_path}):
                 raise RuntimeError("Не удалось подтвердить сохранение звуковой дорожки.")
         await asyncio.to_thread(_render, row, audio_path, output_path)
