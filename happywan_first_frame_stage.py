@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
-from PIL import Image
+from PIL import Image, ImageOps
 
 
 API = "srv-d8m6vjjsq97s73a41fhg"
@@ -38,10 +38,17 @@ def upload_frame(user_id, raw, content_type):
         raise RuntimeError("HappyWan fixture upload requires the isolated staging services")
     from billing_db import supabase
 
-    suffix = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[content_type]
-    path = f"happywan-first-frame/{int(user_id)}/{sha256(raw).hexdigest()}.{suffix}"
+    _valid_image(raw)
+    if content_type != "image/png":
+        with Image.open(BytesIO(raw)) as image:
+            buffer = BytesIO()
+            ImageOps.exif_transpose(image).convert("RGB").save(buffer, format="PNG")
+            raw = buffer.getvalue()
+    if len(raw) > 30 * 1024 * 1024:
+        raise ValueError("Staging first frame exceeds HappyWan limits")
+    path = f"happywan-first-frame/{int(user_id)}/{sha256(raw).hexdigest()}.png"
     bucket = supabase.storage.from_(BUCKET)
-    bucket.upload(path, raw, file_options={"content-type": content_type, "upsert": "true"})
+    bucket.upload(path, raw, file_options={"content-type": "image/png", "upsert": "true"})
     signed = bucket.create_signed_url(path, 24 * 60 * 60)
     url = signed.get("signedURL") or signed.get("signedUrl")
     if not url or not _is_staging_frame(url):
