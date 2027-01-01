@@ -1705,7 +1705,8 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
                                 "duration_sec": duration,
                                 "charge_ref_id": charge_ref_id,
                                 "repeat_job": {name: job[name] for name in (*_SEEDANCE_KIE_REPEAT_FIELDS,
-                                    "job_id", "user_id", "chat_id", "provider_kind") if name in job},
+                                    "job_id", "user_id", "chat_id", "provider_kind") if name in job}
+                                if job.get("job_id") else None,
                             }))
                             if charge_ref_id and charge_tokens > 0:
                                 linked = await asyncio.to_thread(record_seedance_kie_task_id, charge_ref_id, task_id)
