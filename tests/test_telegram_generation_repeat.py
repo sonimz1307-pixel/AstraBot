@@ -48,6 +48,21 @@ class TelegramGenerationRepeatTests(unittest.IsolatedAsyncioTestCase):
     def quote(self):
         return self.send.await_args.kwargs["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
 
+    async def test_seedance_repeat_buttons_preserve_the_voiceover_button(self):
+        from worker_gen import _seedance_kie_repeat_keyboard
+
+        existing = {"inline_keyboard": [[{"text": "Озвучить видео", "url": "https://editor.test/video"}]]}
+        job = {"job_id": uuid4().hex, "chat_id": self.user, "user_id": self.user,
+               "provider_kind": "seedance_kie", "seedance_model": "seedance-kie-480p", "prompt": "A bird"}
+
+        keyboard = await _seedance_kie_repeat_keyboard(job, keyboard=existing)
+
+        self.assertEqual(keyboard["inline_keyboard"][0], existing["inline_keyboard"][0])
+        repeat_buttons = keyboard["inline_keyboard"][1]
+        self.assertEqual(len(repeat_buttons), 2)
+        self.assertTrue(repeat_buttons[0]["callback_data"].startswith("genagain:open:"))
+        self.assertTrue(repeat_buttons[1]["callback_data"].startswith("genagain:edit:"))
+
     async def test_kling_turbo_shows_price_and_accepts_one_concurrent_confirmation(self):
         first, _ = await self.button_pair("kling3_turbo", {
             "mode": "text_to_video", "prompt": "Clouds drifting", "resolution": "720p", "duration": 5,

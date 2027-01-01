@@ -1,11 +1,48 @@
 import os
 import unittest
 from unittest.mock import AsyncMock, patch
+from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
 
 import httpx
 
 import video_voiceover as voiceover
 from app.services.eleven_tts import _created_task_id
+
+
+class VoiceoverResultButtonTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(patch.object(voiceover, "enabled", return_value=True))
+        self.enterContext(patch.dict(os.environ, {"NABEX_VIDEO_VOICEOVER_PUBLIC_URL": "https://editor.test"}))
+        self.lookup = self.enterContext(patch.object(voiceover, "get_workspace_generation_row"))
+        self.archive = self.enterContext(patch.object(voiceover, "_store_telegram_result", new_callable=AsyncMock))
+        self.result = dict(chat_id=7, user_id=7, job_id="receipt", video_url="https://video.test/ready.mp4",
+                           provider="toapis", model="seedance-2.5", duration_sec=5)
+
+    async def test_completed_result_is_selected_and_replay_reuses_archive(self):
+        self.lookup.side_effect = [None, {"status": "completed", "storage_path": "7/video.mp4"}]
+        first = await voiceover.telegram_result_keyboard(**self.result)
+        second = await voiceover.telegram_result_keyboard(**self.result)
+        self.assertEqual(first, second)
+        button = first["inline_keyboard"][0][0]
+        self.assertEqual(button["text"], "Озвучить это видео")
+        url = urlsplit(button["web_app"]["url"])
+        self.assertEqual((url.hostname, url.path), ("editor.test", "/workspace/video-editor-v2"))
+        query = parse_qs(url.query)
+        self.assertEqual(query["mode"], ["voiceover"])
+        source_id = str(UUID(query["generation_id"][0]))
+        self.archive.assert_awaited_once_with(source_id, 7, self.result["video_url"], "toapis", "seedance-2.5", 5)
+
+    async def test_other_chat_and_legacy_delivery_without_owner_have_no_button(self):
+        for owner in (None, 9):
+            self.assertIsNone(await voiceover.telegram_result_keyboard(**{**self.result, "user_id": owner}))
+        self.lookup.assert_not_called()
+        self.archive.assert_not_awaited()
+
+    async def test_failed_archive_keeps_delivery_available_without_a_button(self):
+        self.lookup.return_value = None
+        self.archive.side_effect = OSError("archive unavailable")
+        self.assertIsNone(await voiceover.telegram_result_keyboard(**self.result))
 
 
 class VideoVoiceoverTests(unittest.IsolatedAsyncioTestCase):

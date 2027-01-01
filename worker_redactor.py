@@ -1245,6 +1245,17 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
     if chat_id:
         try:
             version = "2.6" if model in SEEDANCE26_MODELS else "2.5"
+            if version == "2.5":
+                from video_voiceover import telegram_result_keyboard
+
+                voiceover_markup = await telegram_result_keyboard(
+                    chat_id=chat_id, user_id=user_id, job_id=job_id, video_url=video_url,
+                    provider="toapis" if route else "kie", model=model, duration_sec=duration,
+                )
+                if voiceover_markup:
+                    repeat_markup = {"inline_keyboard": [
+                        *(repeat_markup or {}).get("inline_keyboard", []), *voiceover_markup["inline_keyboard"],
+                    ]}
             await tg_send_video_url(
                 chat_id, video_url, caption=f"✅ Seedance {version} готов",
                 **({"reply_markup": repeat_markup} if repeat_markup else {}),

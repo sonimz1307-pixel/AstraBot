@@ -127,6 +127,7 @@ jobs:
       - name: Test text-to-video voiceover recovery and billing
         run: |
           python -m unittest discover -s tests -p 'test_video_voiceover.py' -v
+          python -m unittest discover -s tests -p 'test_gen_video_fallback.py' -v
           node --test tests/test_video_voiceover_editor.mjs
       - name: Test device-scoped Telegram video preferences
         run: node --test tests/test_telegram_video_preferences.cjs
