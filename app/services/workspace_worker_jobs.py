@@ -426,6 +426,7 @@ async def process_workspace_switchx_ref_job(job: Dict[str, Any]) -> None:
             aspect_ratio=str(job.get("aspect_ratio") or "match_input_image"),
             safety_level=safety_level,
         )
+        await moderation.review_bytes(out_bytes, video=False)
         output_path = ww._workspace_image_output_path(user_id, ext)
         image_url = ww.upload_bytes_to_supabase(output_path, out_bytes, ww._workspace_image_content_type(ext))
         now_iso = ww._utc_now_iso()
@@ -1656,8 +1657,12 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
             storage_paths: List[str] = []
             total_size = 0
             mime_type = "image/jpeg"
+            reviewed_images = []
             for remote_url in image_urls:
                 out_bytes, ext = await ww._download_workspace_image_bytes(remote_url)
+                await moderation.review_bytes(out_bytes, video=False)
+                reviewed_images.append((out_bytes, ext))
+            for out_bytes, ext in reviewed_images:
                 total_size += len(out_bytes or b"")
                 mime_type = ww._workspace_image_content_type(ext)
                 output_path = ww._workspace_image_output_path(user_id, ext)
@@ -1912,6 +1917,7 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
         else:
             raise RuntimeError(f"Unsupported workspace image provider: {provider}")
 
+        await moderation.review_bytes(out_bytes, video=False)
         output_path = ww._workspace_image_output_path(user_id, ext)
         image_url = ww.upload_bytes_to_supabase(output_path, out_bytes, ww._workspace_image_content_type(ext))
         after_image_url = image_url

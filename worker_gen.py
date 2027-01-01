@@ -893,6 +893,8 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
                 except Exception:
                     pass
 
+            await moderation.review_bytes(out_bytes, video=False)
+
             token = await register_dl2k_slot(chat_id, user_id, out_bytes)
 
             reply_markup = None
@@ -998,6 +1000,8 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
                     await tg_edit_message_text(chat_id, msg_id, "✅ Seedream 4.5: готово.")
                 except Exception:
                     pass
+
+            await moderation.review_bytes(out_bytes, video=False)
 
             token = await register_dl2k_slot(chat_id, user_id, out_bytes)
             reply_markup = None
@@ -1105,6 +1109,8 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
                 except Exception:
                     pass
 
+            await moderation.review_bytes(out_bytes, video=False)
+
             token = await register_dl2k_slot(chat_id, user_id, out_bytes)
             reply_markup = None
             if token:
@@ -1211,6 +1217,8 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
                     await tg_edit_message_text(chat_id, msg_id, "✅ Nano Banana 2: готово. Отправляю файл…")
                 except Exception:
                     pass
+
+            await moderation.review_bytes(out_bytes, video=False)
 
             token = await register_dl2k_slot(chat_id, user_id, out_bytes)
             reply_markup = None
@@ -1333,6 +1341,8 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
                     await tg_edit_message_text(chat_id, msg_id, "✅ Nano Banana Pro - NEW: готово. Отправляю файл…")
                 except Exception:
                     pass
+
+            await moderation.review_bytes(out_bytes, video=False)
 
             token = await register_dl2k_slot(chat_id, user_id, out_bytes)
             reply_markup = None
@@ -1466,6 +1476,7 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
                     pass
 
             # Register download slot in main to keep old UX: photo + inline button "Скачать оригинал 2К"
+            await moderation.review_bytes(out_bytes, video=False)
             token = await register_dl2k_slot(chat_id, user_id, out_bytes)
             reply_markup = None
             if token:
