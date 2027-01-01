@@ -51,7 +51,7 @@ MODEL_SURFACE_CONTRACTS = {
             "frontend_path": "web_workspace_frontend/app.js",
             "frontend_marker": "seedance25: {",
             "api_path": "app/routers/web_workspace_api.py",
-            "api_marker": 'if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:',
+            "api_marker": "elif not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:",
         },
         "telegram": {
             "menu_marker": "seedance25-480p",

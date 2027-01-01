@@ -166,12 +166,12 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn('os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0").strip() == "1"', workspace_api)
         video_run = workspace_api.split('@router.post("/video/run")', 1)[1]
         self.assertLess(
-            video_run.index('if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:'),
+            video_run.index("elif not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:"),
             video_run.index("seedance_price_limit = _workspace_seedance_price_limit"),
         )
         self.assertIn(
-            'if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:',
-            workspace_api,
+            'if provider == "seedance25":',
+            video_run[:video_run.index("elif not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:")],
         )
 
 
@@ -349,13 +349,12 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("'seedance25-480p'", frontend)
         self.assertIn("'seedance25-720p'", frontend)
         self.assertIn("20 480", frontend)
-        self.assertIn("state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW", frontend)
-        self.assertIn('if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:', api)
+        self.assertIn("state.video.provider === 'seedance25' && !isSeedance26Model() && SEEDANCE25_PREVIEW", frontend)
         self.assertIn("SEEDANCE25_WORKSPACE_GENERATION_ENABLED = _seedance25_workspace_generation_enabled()", api)
         self.assertIn('os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0").strip() == "1"', api)
         video_run = api.split('@router.post("/video/run")', 1)[1]
         self.assertLess(
-            video_run.index('if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:'),
+            video_run.index("elif not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:"),
             video_run.index("seedance_price_limit = _workspace_seedance_price_limit"),
         )
         self.assertIn("validate_seedance25_prompt(prompt)", api)
