@@ -539,6 +539,7 @@ async def _moderated_result(url: str) -> str:
 
 async def wait_seedance25_toapis_task(task_id: str, model: str) -> str:
     import seedance_standard_toapis as adapter
+    from video_moderation import seedance25_exposed_genitalia_only
 
     try:
         url = await adapter.resume(task_id, model=normalize_seedance25_model(model))
@@ -546,7 +547,7 @@ async def wait_seedance25_toapis_task(task_id: str, model: str) -> str:
         raise Seedance25TaskFailedError(str(exc)) from exc
     except Exception as exc:
         raise Seedance25TaskPendingError(str(exc)) from exc
-    return await _moderated_result(url)
+    return url if seedance25_exposed_genitalia_only() else await _moderated_result(url)
 
 
 async def _run_task(*, input_payload: Dict[str, Any], on_task_id: Optional[Callable[[str], Any]] = None, resume_task_id: str = "", toapis_job_id: str = "") -> str:
@@ -560,6 +561,7 @@ async def _run_task(*, input_payload: Dict[str, Any], on_task_id: Optional[Calla
             raise Seedance25TaskFailedError(str(exc)) from exc
     if toapis_job_id:
         import seedance_standard_toapis as adapter
+        from video_moderation import seedance25_exposed_genitalia_only
         model = normalize_seedance25_model(input_payload["resolution"])
         if task_id:
             return await wait_seedance25_toapis_task(task_id, model)
@@ -574,7 +576,7 @@ async def _run_task(*, input_payload: Dict[str, Any], on_task_id: Optional[Calla
         except Exception as exc:
             # After reserving a job the submission outcome may be unknown.
             raise Seedance25TaskPendingError(str(exc)) from exc
-        return await _moderated_result(url)
+        return url if seedance25_exposed_genitalia_only() else await _moderated_result(url)
     if not task_id:
         body: Dict[str, Any] = {"model": SEEDANCE25_MODEL_ID, "input": input_payload}
         if SEEDANCE25_CALLBACK_URL:

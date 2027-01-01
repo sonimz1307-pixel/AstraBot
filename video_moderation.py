@@ -1,6 +1,8 @@
 """Shared, opt-in moderation for generated video and its visual references."""
 
 import asyncio
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 import os
 from pathlib import Path
@@ -35,6 +37,9 @@ _NEGATED_EXPLICIT = re.compile(r"(?:\bwithout|\bno|\bavoid|\bбез|\bникак
 _EXPLICIT_VIDEO_SCORE = 0.88
 _EXPLICIT_STILL_SCORE = 0.85
 _EXPLICIT_CLASS_INDICES = (1, 3)  # hentai, porn
+_EXPOSED_GENITALIA_CLASSES = {"FEMALE_GENITALIA_EXPOSED", "MALE_GENITALIA_EXPOSED"}
+_EXPOSED_GENITALIA_SCORE = 0.65
+_TELEGRAM_SEEDANCE25 = ContextVar("telegram_seedance25", default=False)
 _MEDIA_HOSTS = {
     "files.toapis.com", "files.toapis.xyz", "files2.toapis.xyz", "storage.nabex.ru",
     "tempfile.aiquickdraw.com", "media.pixverse.ai", "replicate.delivery",
@@ -50,6 +55,19 @@ def enabled() -> bool:
 
 def all_models_enabled() -> bool:
     return os.getenv("NABEX_VIDEO_MODERATION_ENABLED") == "1"
+
+
+@contextmanager
+def seedance25_result_policy(*, telegram: bool):
+    token = _TELEGRAM_SEEDANCE25.set(telegram)
+    try:
+        yield
+    finally:
+        _TELEGRAM_SEEDANCE25.reset(token)
+
+
+def seedance25_exposed_genitalia_only() -> bool:
+    return enabled() and _TELEGRAM_SEEDANCE25.get()
 
 
 async def review_prompt(prompt: str) -> None:
@@ -108,6 +126,21 @@ def _explicit_score(detector, image_path: Path) -> float:
     return float(max(scores[index] for index in _EXPLICIT_CLASS_INDICES))
 
 
+@lru_cache(maxsize=1)
+def _exposed_genitalia_detector():
+    from nudenet import NudeDetector
+
+    return NudeDetector()
+
+
+def _has_exposed_genitalia(detector, frame: Path) -> bool:
+    return any(
+        finding["class"] in _EXPOSED_GENITALIA_CLASSES
+        and float(finding["score"]) >= _EXPOSED_GENITALIA_SCORE
+        for finding in detector.detect(str(frame))
+    )
+
+
 def _ffmpeg() -> str:
     executable = shutil.which("ffmpeg")
     if executable:
@@ -116,7 +149,7 @@ def _ffmpeg() -> str:
     return get_ffmpeg_exe()
 
 
-def _review_frames(path: Path, directory: Path, *, video: bool) -> None:
+def _review_frames(path: Path, directory: Path, *, video: bool, exposed_genitalia_only: bool = False) -> None:
     if video:
         subprocess.run(
             [_ffmpeg(), "-nostdin", "-v", "error", "-threads", "1", "-filter_threads", "1",
@@ -131,6 +164,17 @@ def _review_frames(path: Path, directory: Path, *, video: bool) -> None:
             raise VideoModerationDenied(_UNAVAILABLE)
     else:
         frames = [path]
+    if exposed_genitalia_only:
+        try:
+            detector = _exposed_genitalia_detector()
+            exposed = any(_has_exposed_genitalia(detector, frame) for frame in frames)
+        except Exception as exc:
+            raise VideoModerationDenied(_UNAVAILABLE) from exc
+        if exposed:
+            raise VideoModerationDenied(
+                "Проверка NABEX отклонила видео: обнаружены признаки видимых половых органов."
+            )
+        return
     detector = _detector()
     if len(frames) == 1:
         if _explicit_score(detector, frames[0]) >= _EXPLICIT_STILL_SCORE:
@@ -144,7 +188,7 @@ def _review_frames(path: Path, directory: Path, *, video: bool) -> None:
         previous_explicit = explicit
 
 
-async def review_media(url: str, *, video: bool) -> None:
+async def review_media(url: str, *, video: bool, exposed_genitalia_only: bool = False) -> None:
     try:
         source = urlsplit(url)
         extra_hosts = set(os.getenv("NABEX_MODERATION_MEDIA_HOSTS", "").lower().split())
@@ -165,7 +209,10 @@ async def review_media(url: str, *, video: bool) -> None:
                                 if size > _MAX_BYTES:
                                     raise VideoModerationDenied(_UNAVAILABLE)
                                 handle.write(chunk)
-            await asyncio.to_thread(_review_frames, path, directory, video=video)
+            await asyncio.to_thread(
+                _review_frames, path, directory, video=video,
+                exposed_genitalia_only=exposed_genitalia_only,
+            )
     except VideoModerationDenied:
         raise
     except (httpx.HTTPError, OSError, ValueError, ImportError, RuntimeError,
@@ -253,7 +300,10 @@ async def review_toapis_submission(redis, state_key: str, payload: dict) -> None
 
 async def review_result(url: str) -> str:
     if enabled():
-        await review_media(url, video=True)
+        if seedance25_exposed_genitalia_only():
+            await review_media(url, video=True, exposed_genitalia_only=True)
+        else:
+            await review_media(url, video=True)
     return url
 
 
