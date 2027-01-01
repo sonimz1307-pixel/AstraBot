@@ -1,5 +1,6 @@
 import asyncio
 import video_moderation as moderation
+from telegram_generation_repeat import result_keyboard
 import base64
 import json
 import os
@@ -631,12 +632,16 @@ async def process_telegram_midjourney_job(job: Dict[str, Any]) -> None:
             f"Скорость: {speed_mode.title()}\n"
             "Выбери изображение для просмотра или remix."
         )
+        keyboard = await result_keyboard(job, "midjourney", (
+            "prompt", "run_prompt", "model", "aspect_ratio", "speed_mode", "settings",
+            "mj_action", "source_task_id", "selected_image_no", "variation_type",
+        ), keyboard=_midjourney_grid_keyboard(session_token) if session_token else None)
         if session_token:
             await tg_send_photo_bytes(
                 chat_id,
                 grid_bytes,
                 caption=caption,
-                reply_markup=_midjourney_grid_keyboard(session_token),
+                reply_markup=keyboard,
                 filename="midjourney_grid.jpg",
                 mime_type="image/jpeg",
             )
@@ -644,8 +649,8 @@ async def process_telegram_midjourney_job(job: Dict[str, Any]) -> None:
             await tg_send_photo_bytes(
                 chat_id,
                 grid_bytes,
-                caption=caption + "\n\n⚠️ Интерактивные кнопки недоступны: main server не зарегистрировал галерею. Отправляю 4 оригинала файлами.",
-                reply_markup=None,
+                caption=caption + "\n\n⚠️ Не удалось зарегистрировать галерею. Отправляю 4 оригинала файлами.",
+                reply_markup=keyboard,
                 filename="midjourney_grid.jpg",
                 mime_type="image/jpeg",
             )
@@ -755,7 +760,9 @@ async def process_telegram_nano_banana_2_lite_job(job: Dict[str, Any]) -> None:
             chat_id,
             out_bytes,
             caption="✅ Готово (Nano Banana 2 Lite • 1K)",
-            reply_markup=reply_markup,
+            reply_markup=await result_keyboard(job, "nano_banana_2_lite", (
+                "prompt", "aspect_ratio", "photo_file_id", "photo_file_ids",
+            ), keyboard=reply_markup),
             filename=f"nano_banana_2_lite.{ext or 'jpg'}",
             mime_type=_image_mime_type(ext or "jpg"),
         )
@@ -854,7 +861,9 @@ async def process_telegram_seedream_5_pro_kie_job(job: Dict[str, Any]) -> None:
             chat_id,
             out_bytes,
             caption=f"✅ Готово (Seedream 5.0 Pro • {resolution})",
-            reply_markup=reply_markup,
+            reply_markup=await result_keyboard(job, "seedream_5_pro", (
+                "prompt", "mode", "resolution", "aspect_ratio", "photo_file_ids", "photo_urls",
+            ), keyboard=reply_markup),
             filename=f"seedream_5_pro.{ext or 'jpg'}",
             mime_type=_image_mime_type(ext or "jpg"),
         )
@@ -1005,7 +1014,9 @@ async def process_telegram_gpt_image_2_kie_job(job: Dict[str, Any]) -> None:
             chat_id,
             out_bytes,
             caption=f"✅ Готово (Gpt Image 2 • {resolution})",
-            reply_markup=reply_markup,
+            reply_markup=await result_keyboard(job, "gpt_image_2_kie", (
+                "prompt", "mode", "resolution", "aspect_ratio", "photo_file_ids", "photo_urls",
+            ), keyboard=reply_markup),
             filename=f"gpt_image_2.{ext or 'jpg'}",
             mime_type=_image_mime_type(ext or "jpg"),
         )
@@ -1277,7 +1288,9 @@ async def process_telegram_gpt_image_26_job(
         chat_id,
         out_bytes,
         caption=f"✅ GPT Image 2.6 {model} • 1K",
-        reply_markup=_download_keyboard(token, "1K"),
+        reply_markup=await result_keyboard(job, "gpt_image_26", (
+            "prompt", "mode", "model", "aspect_ratio", "quality", "background", "output_format", "photo_file_ids",
+        ), keyboard=_download_keyboard(token, "1K")),
         filename=f"gpt_image_26_{model}.{ext or 'png'}",
         mime_type=_image_mime_type(ext or "png"),
     )
@@ -1376,7 +1389,9 @@ async def process_telegram_nano_banana_3_job(
         chat_id,
         out_bytes,
         caption=f"✅ Готово (Nano Banana 3 • {resolution})",
-        reply_markup=_download_keyboard(token, resolution),
+        reply_markup=await result_keyboard(job, "nano_banana_3", (
+            "prompt", "mode", "resolution", "aspect_ratio", "background", "output_format", "photo_file_ids",
+        ), keyboard=_download_keyboard(token, resolution)),
         filename=f"nano_banana_3.{ext or 'png'}",
         mime_type=_image_mime_type(ext or "png"),
     )
