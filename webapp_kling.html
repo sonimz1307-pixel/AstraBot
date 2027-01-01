@@ -571,6 +571,7 @@
 
     <nav class="videoActions" aria-label="Видео будущего">
       <button id="videoDubbingBtn" hidden type="button">Перевести видео</button>
+      <button id="videoVoiceoverBtn" hidden type="button">Озвучить видео</button>
     </nav>
 
     <!-- Provider compact tabs -->
@@ -2511,6 +2512,17 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
 
     // Telegram init (safe)
     const tg = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+    qs('#videoVoiceoverBtn')?.addEventListener('click', () => {
+      const editor = '/workspace/video-editor-v2?mode=voiceover';
+      if (tg?.initData) {
+        window.location.href = editor + window.location.hash;
+      } else if (tg?.platform && tg.platform !== 'unknown') {
+        tg.sendData(JSON.stringify({ action: 'open_video_voiceover' }));
+        tg.close();
+      } else {
+        window.location.href = editor;
+      }
+    });
     qs('#videoDubbingBtn')?.addEventListener('click', () => {
       if (!tg || typeof tg.sendData !== 'function') return;
       tg.sendData(JSON.stringify({ action: 'open_video_dubbing' }));

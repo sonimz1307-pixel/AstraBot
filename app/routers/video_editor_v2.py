@@ -4,6 +4,8 @@ import asyncio
 import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
@@ -26,6 +28,7 @@ from app.services.video_editor_v2_service import (
 )
 from app.services.video_editor_service import create_workspace_upload_record
 from queue_redis import enqueue_job
+import video_voiceover as voiceover
 
 router = APIRouter(prefix="/api/video-editor-v2", tags=["video-editor-v2"])
 page_router = APIRouter(tags=["video-editor-v2-page"])
@@ -39,6 +42,62 @@ class ProjectPayload(BaseModel):
 
 class RenderPayload(BaseModel):
     project_id: str
+
+
+class VoiceoverQuote(BaseModel):
+    source_type: Literal["upload", "generation"]
+    source_id: UUID
+    text: str = Field(min_length=1, max_length=voiceover.MAX_TEXT_LENGTH)
+    voice_id: str = Field(min_length=1, max_length=64)
+
+
+class VoiceoverLaunch(VoiceoverQuote):
+    job_id: UUID
+    quoted_tokens: int = Field(gt=0)
+    original_volume: int = Field(ge=0, le=100)
+
+
+def _voiceover_user(user: Dict[str, Any]) -> int:
+    if not voiceover.enabled():
+        raise HTTPException(status_code=404, detail="Озвучка из текста пока недоступна.")
+    return int(user["telegram_user_id"])
+
+
+@router.get("/voiceover/options")
+async def voiceover_options(user: Dict[str, Any] = Depends(get_current_workspace_user)):
+    return voiceover.options()
+
+
+@router.post("/voiceover/quote")
+async def voiceover_quote(payload: VoiceoverQuote, user: Dict[str, Any] = Depends(get_current_workspace_user)):
+    uid = _voiceover_user(user)
+    try:
+        tokens = await asyncio.to_thread(
+            voiceover.quote, uid, payload.source_type, str(payload.source_id), payload.text, payload.voice_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"cost_tokens": tokens}
+
+
+@router.post("/voiceover/jobs")
+async def voiceover_launch(payload: VoiceoverLaunch, user: Dict[str, Any] = Depends(get_current_workspace_user)):
+    uid = _voiceover_user(user)
+    fields = payload.model_dump(mode="json", exclude={"job_id", "quoted_tokens"})
+    fields["text"] = fields["text"].strip()
+    try:
+        row = await voiceover.launch(uid, str(payload.job_id), fields, payload.quoted_tokens)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return await asyncio.to_thread(voiceover.public_status, row)
+
+
+@router.get("/voiceover/jobs/{job_id}")
+async def voiceover_status(job_id: UUID, user: Dict[str, Any] = Depends(get_current_workspace_user)):
+    row = await asyncio.to_thread(voiceover.get_job, str(job_id), _voiceover_user(user))
+    if row is None:
+        raise HTTPException(status_code=404, detail="Заявка на озвучку не найдена.")
+    return await asyncio.to_thread(voiceover.public_status, row)
 
 
 @page_router.get("/workspace/video-editor-v2")
