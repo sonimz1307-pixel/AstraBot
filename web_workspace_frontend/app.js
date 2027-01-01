@@ -5951,7 +5951,7 @@ function renderVideoWorkspace() {
       <video class="preview-media" src="${escapeHtml(previewUrl)}" controls playsinline poster="${escapeHtml(state.video.coverUrl || '')}"></video>
       <div class="actions compact-gap" style="justify-content:center; flex-wrap:wrap; margin-top:14px;">
         <a class="btn primary" href="${escapeHtml(state.video.downloadUrl || previewUrl)}" download>Скачать видео</a>
-        ${voiceoverSourceId ? `<button class="btn outline" type="button" data-action="open-video-voiceover" data-generation-id="${escapeHtml(voiceoverSourceId)}">Озвучить видео</button>` : ''}
+        ${voiceoverSourceId ? `<button class="btn outline" type="button" data-action="open-video-voiceover" data-generation-id="${escapeHtml(voiceoverSourceId)}">Озвучить это видео</button>` : ''}
         <button class="btn outline" data-action="clear-video-run">Очистить</button>
       </div>
     </div>

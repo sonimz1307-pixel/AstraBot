@@ -223,11 +223,17 @@ def create_app():
 <label>ID готовой заявки Kling <input id="kling-result" type="text" maxlength="36"></label>
 <button type="button" id="open-kling-result">Открыть готовый Kling</button>
 <a id="download-kling-result" download hidden>Скачать MP4</a>
-<p id="generation" aria-live="polite"></p><video controls playsinline hidden style="width:100%"></video></section></main>
+<p id="generation" aria-live="polite"></p><video controls playsinline hidden style="width:100%"></video>
+<a id="voiceover-result" hidden>Озвучить это видео</a></section></main>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script>
 const statusBox = document.querySelector('[role=status]');
 const submit = document.querySelector('button');
+const voiceoverResult = document.querySelector('#voiceover-result');
+function showVoiceoverResult(generationId) {
+  voiceoverResult.href = '/workspace/video-editor-v2?' + new URLSearchParams({mode:'voiceover', generation_id:generationId});
+  voiceoverResult.hidden = false;
+}
 async function playKlingFixture(generationId) {
   const url = '/api/workspace/history/'+encodeURIComponent(generationId)+'/download';
   const response = await fetch(url);
@@ -262,8 +268,10 @@ async function playKlingFixture(generationId) {
     : URL.createObjectURL(new Blob([bytes], {type:'video/mp4'}));
   player.hidden = false;
   player.load();
+  showVoiceoverResult(generationId);
 }
 document.querySelector('#open-kling-result').addEventListener('click', async () => {
+    voiceoverResult.hidden = true;
     const klingReceipt = document.querySelector('#kling-result').value.trim();
     const status = document.querySelector('#generation');
     if (!/^[0-9a-f-]{36}$/i.test(klingReceipt)) {
@@ -407,6 +415,7 @@ document.querySelector('#tests').addEventListener('click', async event => {
   if (!intent || !document.querySelector('#model').value) return;
   const controls = [...document.querySelectorAll('#tests button')];
   controls.forEach(button => button.disabled = true);
+  voiceoverResult.hidden = true;
   const status = document.querySelector('#generation');
   status.textContent = 'Отправляем задачу…';
   try {
@@ -443,6 +452,7 @@ document.querySelector('#tests').addEventListener('click', async event => {
           await playKlingFixture(job.generation_id);
           return;
         }
+        showVoiceoverResult(job.generation_id);
         const player=document.querySelector('video');
         player.src='/api/workspace/history/'+encodeURIComponent(job.generation_id)+'/download';
         player.hidden=false;
@@ -693,6 +703,26 @@ document.querySelector('#tests').addEventListener('click', async event => {
                 if pilot and command == "/nano_menu":
                     return JSONResponse({"method":"sendMessage","chat_id":chat["id"],"text":"Выберите модель",
                                          "reply_markup":{"keyboard":[["🍌 Nano Banana Pro - NEW"]],"resize_keyboard":True}})
+                if pilot and command.startswith("/voiceover_result "):
+                    from uuid import UUID
+                    from app.services.video_editor_service import get_workspace_generation_row
+                    try:
+                        generation_id = str(UUID(command.split(maxsplit=1)[1]))
+                    except ValueError:
+                        return JSONResponse({"ok": True})
+                    row = get_workspace_generation_row(int(sender["id"]), generation_id)
+                    if not row or row.get("status") != "completed":
+                        return JSONResponse({"ok": True})
+                    from app.routers.web_workspace_api import _serialize_workspace_generation
+                    video = _serialize_workspace_generation(row).get("video_url")
+                    if not video:
+                        return JSONResponse({"ok": True})
+                    return JSONResponse({"method": "sendVideo", "chat_id": chat["id"], "video": video,
+                                         "caption": "Готовый ролик · NABEX staging",
+                                         "reply_markup": {"inline_keyboard": [[{
+                                             "text": "Озвучить это видео",
+                                             "web_app": {"url": stage_origin + "/workspace/video-editor-v2?mode=voiceover&generation_id=" + generation_id},
+                                         }]]}})
                 if pilot and command == "/dubbing_menu":
                     return JSONResponse({"method": "sendMessage", "chat_id": chat["id"], "text": "Откройте «Видео будущего» для теста перевода.",
                                          "reply_markup": {"keyboard": [[{"text": "🎬 Видео будущего", "web_app": {"url": stage_origin + "/webapp/kling"}}]], "resize_keyboard": True}})
