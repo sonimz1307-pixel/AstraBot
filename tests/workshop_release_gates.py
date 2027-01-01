@@ -626,24 +626,39 @@ def check_wan3_preview_admission(single=False, *, published=False):
 
 
 def check_parallel_thumbnails():
+    from contextlib import contextmanager
+    from contextvars import ContextVar
     from uuid import UUID
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier, Lock
     from time import sleep
-    ids = [str(UUID(int=i)) for i in range(1, 4)]
-    start = Barrier(3)
-    upstream = Lock()
-    overlaps = []
+    ids = [str(UUID(int=i)) for i in range(1, 6)]
+    start = Barrier(len(ids))
+    upstream = {"shared": Lock(), "isolated": Lock()}
+    connection = ContextVar("fixture_thumbnail_connection", default="shared")
+    first_pair = Barrier(2)
+    reads = []
+
+    @contextmanager
+    def isolated():
+        token = connection.set("isolated")
+        try:
+            yield
+        finally:
+            connection.reset(token)
 
     def read(asset_id, request, display):
-        if not upstream.acquire(blocking=False):
-            overlaps.append(asset_id)
-            raise ReadError("concurrent upstream read")
+        lane = connection.get()
+        lock = upstream[lane]
+        assert lock.acquire(blocking=False), f"Two requests shared the {lane} transport"
         try:
+            reads.append(lane)
+            if len(reads) <= 2:
+                first_pair.wait(timeout=5)
             sleep(0.06)
             return routes.Response(asset_id, media_type="image/webp")
         finally:
-            upstream.release()
+            lock.release()
 
     def get(asset_id):
         start.wait(timeout=5)
@@ -651,11 +666,15 @@ def check_parallel_thumbnails():
 
     with patch.dict(os.environ, {"TREND_GENERATION_ENABLED": "0"}), patch.object(
         routes, "_read_published_media", read
-    ), patch.object(routes.svc, "sleep"), TestClient(app) as client, ThreadPoolExecutor(3) as pool:
+    ), patch.object(routes.svc, "isolated_public_read_connection", isolated), patch.object(
+        routes.svc, "sleep"
+    ), TestClient(app) as client, ThreadPoolExecutor(len(ids)) as pool:
         os.environ.pop("TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS", None)
         results = list(pool.map(get, ids))
-        assert [r.status_code for r in results] == [200]*3, [r.status_code for r in results]
-        assert [r.text for r in results] == ids and not overlaps
+        assert [r.status_code for r in results] == [200] * len(ids), [r.status_code for r in results]
+        assert [r.text for r in results] == ids
+        assert set(reads[:2]) == {"shared", "isolated"} and len(reads) == len(ids)
+    print("Parallel public thumbnails use two slots and separate upstream transports")
 
 
 def check_meeting_buyer_access():

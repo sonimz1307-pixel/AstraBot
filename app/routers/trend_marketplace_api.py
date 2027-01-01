@@ -8,7 +8,7 @@ import logging
 import os
 import re
 from pathlib import Path
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from time import perf_counter
 from urllib.parse import urlparse
 from uuid import UUID, uuid4
@@ -305,7 +305,8 @@ async def upload_asset(file: UploadFile = File(...), trend_id: str = Form(...), 
     return {key: row.get(key) for key in ("id", "kind", "result_type", "content_type", "size_bytes", "metadata")}
 
 
-_thumbnail_read = Lock()
+_thumbnail_read = BoundedSemaphore(2)
+_thumbnail_shared = Lock()
 
 
 @router.get("/api/trends/media/{asset_id}", dependencies=[Depends(require_workshop_admission)])
@@ -324,7 +325,14 @@ def published_media(asset_id: str, request: Request, display: str = ""):
         if not acquired:
             raise HTTPException(503, "Thumbnail busy", headers={"Retry-After": "1"})
         try:
-            return _read_published_media(asset_id, request, display)
+            if _thumbnail_shared.acquire(blocking=False):
+                try:
+                    return _read_published_media(asset_id, request, display)
+                finally:
+                    _thumbnail_shared.release()
+            # Only one thumbnail at a time uses the shared Supabase transport.
+            with svc.isolated_public_read_connection():
+                return _read_published_media(asset_id, request, display)
         finally:
             _thumbnail_read.release()
 
