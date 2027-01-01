@@ -115,11 +115,17 @@ async def poll_toapis(*, client, task_id, token):
         body = response.json()
         if body.get("id") != task_id:
             raise ValueError("Task identity mismatch")
-        if body.get("status") in {"failed", "canceled", "cancelled"}:
+        if body.get("status") in {"failed", "error", "canceled", "cancelled"}:
+            error = body.get("error")
+            if isinstance(error, dict) and error.get("reason") == "content_policy_rejected":
+                raise HappyWanFailed("ToAPIs отклонил запрос или готовый ролик при проверке безопасности.")
             raise HappyWanFailed("ToAPIs confirmed terminal HappyWan failure")
         if body.get("status") == "completed":
             url = _media_url(body)
             if url:
+                from staging_video_moderation import remember_toapis_output
+
+                await remember_toapis_output(url)
                 return {"result_urls": [url]}
         return None
     except HappyWanFailed:

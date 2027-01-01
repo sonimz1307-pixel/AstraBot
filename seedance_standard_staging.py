@@ -609,6 +609,20 @@ document.querySelector('#tests').addEventListener('click', async event => {
                     and str(chat.get("id")) == str(sender.get("id")) == os.environ["KLING45_PILOT_TELEGRAM_ID"]
                 )
                 callback = update.get("callback_query") or {}
+                if str(callback.get("data") or "").startswith("video_review:"):
+                    from main import ADMIN_IDS, tg_answer_callback_query, tg_send_message
+                    from staging_kie_video_review import handle_callback
+
+                    sender = callback.get("from") or {}
+                    callback_chat = (callback.get("message") or {}).get("chat") or {}
+                    if callback.get("id"):
+                        await tg_answer_callback_query(str(callback["id"]))
+                    await handle_callback(
+                        str(callback["data"]), user_id=int(sender.get("id") or 0),
+                        chat_id=int(callback_chat.get("id") or 0), chat_type=callback_chat.get("type"),
+                        admin_ids=ADMIN_IDS, send_message=tg_send_message,
+                    )
+                    return JSONResponse({"ok": True})
                 actor = (callback or message).get("from") or {}
                 magi_chat_info = (callback.get("message") or message).get("chat") or {}
                 if (str(actor.get("id")) == os.environ["KLING45_PILOT_TELEGRAM_ID"]
