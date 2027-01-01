@@ -17,7 +17,9 @@ _STAGING_STORAGE = "hdvxbqublximmgbmmybl.supabase.co"
 _STAGING_API = "nabex-backend-stage.onrender.com"
 _PROVIDER_MEDIA = {"files.toapis.com", "files.toapis.xyz", "files2.toapis.xyz"}
 _CLASSES = {"FEMALE_GENITALIA_EXPOSED", "MALE_GENITALIA_EXPOSED"}
-_THRESHOLD = 0.65
+_REVIEW_THRESHOLD = 0.65
+_SINGLE_FRAME_THRESHOLD = 0.80
+_CONFIRM_WINDOW_SAMPLES = 2  # One second at the two-frame-per-second review rate.
 _MAX_BYTES = 200 * 1024 * 1024
 _MAX_FRAMES = 602
 _REVIEW_SLOT = asyncio.Semaphore(1)
@@ -62,10 +64,22 @@ def _check_frames(path, frames):
     if not samples or len(samples) >= _MAX_FRAMES:
         raise ValueError("Unsupported finished video duration")
     detector = _detector()
-    for frame in samples:
-        if any(finding["class"] in _CLASSES and float(finding["score"]) >= _THRESHOLD
-               for finding in detector.detect(str(frame))):
+    last_borderline_sample = None
+    for index, frame in enumerate(samples):
+        exposure = max(
+            (float(finding["score"]) for finding in detector.detect(str(frame))
+             if finding["class"] in _CLASSES),
+            default=0.0,
+        )
+        if exposure < _REVIEW_THRESHOLD:
+            continue
+        confirmed = (
+            last_borderline_sample is not None
+            and index - last_borderline_sample <= _CONFIRM_WINDOW_SAMPLES
+        )
+        if exposure >= _SINGLE_FRAME_THRESHOLD or confirmed:
             raise VideoOutputRejected("Проверка NABEX остановила отправку: видны половые органы.")
+        last_borderline_sample = index
 
 
 async def _review(path, frames):
