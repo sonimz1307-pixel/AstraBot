@@ -122,7 +122,9 @@ jobs:
       - name: Test model settings state on disposable Redis
         run: python -m unittest discover -s tests -p 'test_telegram_model_settings_state.py' -v
       - name: Test text-to-video voiceover recovery and billing
-        run: python -m unittest discover -s tests -p 'test_video_voiceover.py' -v
+        run: |
+          python -m unittest discover -s tests -p 'test_video_voiceover.py' -v
+          node --test tests/test_video_voiceover_editor.mjs
       - name: Test device-scoped Telegram video preferences
         run: node --test tests/test_telegram_video_preferences.cjs
       - name: Test read-only generation center metadata adapter
