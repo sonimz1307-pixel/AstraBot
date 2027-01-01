@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from telegram_generation_repeat import result_keyboard
+
 import asyncio
 import json
 import logging
@@ -559,7 +561,7 @@ def _kling3_kie_download_keyboard(video_url: str) -> dict:
 
 
 async def tg_send_kling3_kie_4k_link(
-    chat_id: int, video_url: str, *, hold_on_ambiguous: bool = False,
+    chat_id: int, video_url: str, *, hold_on_ambiguous: bool = False, reply_markup: Optional[dict] = None,
 ) -> None:
     message_id = await tg_send_message(
         chat_id,
@@ -567,7 +569,7 @@ async def tg_send_kling3_kie_4k_link(
         "Качество: 4K\n"
         "Видео отправляю ссылкой, чтобы Telegram не упёрся в размер файла.\n\n"
         f"Ссылка: {video_url}",
-        reply_markup=_kling3_kie_download_keyboard(video_url),
+        reply_markup=reply_markup or _kling3_kie_download_keyboard(video_url),
         hold_on_ambiguous=hold_on_ambiguous,
     )
     if hold_on_ambiguous and not message_id:
@@ -656,11 +658,16 @@ async def _deliver_kling3_kie(
         chat_id = int(job.get("chat_id") or 0)
         if chat_id:
             kie_mode = str(job.get("kie_mode") or job.get("mode_quality") or "").strip().lower()
+            keyboard = await result_keyboard(job, "kling3_kie", (
+                "prompt", "mode", "kie_mode", "duration", "aspect_ratio", "enable_audio",
+                "start_image_url", "end_image_url", "multi_shots", "kling_elements",
+            ), keyboard=_kling3_kie_download_keyboard(video_url) if kie_mode == "4k" else None)
+            markup = {"reply_markup": keyboard} if keyboard else {}
             if kie_mode == "4k":
-                await tg_send_kling3_kie_4k_link(chat_id, video_url, hold_on_ambiguous=recoverable)
+                await tg_send_kling3_kie_4k_link(chat_id, video_url, hold_on_ambiguous=recoverable, **markup)
             else:
                 await tg_send_video_url(
-                    chat_id, video_url, caption="✅ Kling 3.0 - New готов", hold_on_ambiguous=recoverable,
+                    chat_id, video_url, caption="✅ Kling 3.0 - New готов", hold_on_ambiguous=recoverable, **markup,
                 )
 
 
@@ -1207,7 +1214,6 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
     repeat_data = f"seedance25_again:edit:{job_id}"
     can_repeat = (
         bool(job_id and chat_id and user_id > 0)
-        and model not in SEEDANCE26_MODELS
         and isinstance(snapshot, dict)
         and snapshot.get("job_id") == job_id
         and len(repeat_data.encode("utf-8")) <= 64

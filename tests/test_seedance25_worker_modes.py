@@ -57,6 +57,7 @@ class Seedance25WorkerModeTests(unittest.IsolatedAsyncioTestCase):
             "seedance_model": f"seedance26-{quality}", "duration": 5, "aspect_ratio": "16:9",
             "prompt": "A calm cinematic shot.",
         }
+        job["recovery_snapshot"] = {"job_id": job["job_id"]}
         state = {}
         submissions = []
         task_id = "tsk_vid_telegram26"
@@ -90,6 +91,8 @@ class Seedance25WorkerModeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(submissions[0]["resolution"], quality)
         self.assertEqual(state["task_id"], task_id)
         self.assertEqual(state["terminal"], "completed")
+        self.assertEqual(state["repeat_owner"], [42, 42])
+        self.assertEqual(state["recovery_snapshot"], job["recovery_snapshot"])
 
     async def _deliver_seedance26_fixture(self, client, job, provider, state, save_state, save_task, video_url):
         with (
@@ -106,7 +109,11 @@ class Seedance25WorkerModeTests(unittest.IsolatedAsyncioTestCase):
             await worker_redactor._handle_seedance25(job)
             await worker_redactor._handle_seedance25(dict(job))
 
-        send_video.assert_awaited_once_with(42, video_url, caption="✅ Seedance 2.6 готов")
+        keyboard = {"inline_keyboard": [
+            [{"text": "🔁 Повторить", "callback_data": f"seedance25_again:run:{job['job_id']}"}],
+            [{"text": "✏️ Изменить и повторить", "callback_data": f"seedance25_again:edit:{job['job_id']}"}],
+        ]}
+        send_video.assert_awaited_once_with(42, video_url, caption="✅ Seedance 2.6 готов", reply_markup=keyboard)
         refund.assert_not_awaited()
 
     async def test_image_to_video_uploads_image_and_uses_reference_api(self):

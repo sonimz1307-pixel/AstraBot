@@ -325,6 +325,7 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
                     queue_redis._reliable_stream_key(queue_name),
                     queue_redis._reliable_dedupe_key(queue_name, job_id),
                     queue_redis._reliable_state_key(queue_name, job_id),
+                    queue_redis._reliable_state_key(queue_redis.TELEGRAM_VIDEO_REPEAT_STATE, job_id),
                     journal._key(job_id),
                 )
         finally:
@@ -612,13 +613,15 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
     async def test_telegram_reliable_worker_to_fake_kie_and_video_delivery(self):
         user_id = 5252
         chat_id = 5252
-        job_id = "tg-happywan-" + uuid4().hex
+        job_id = uuid4().hex
         charge_ref_id = str(uuid4())
         queue_name = self._new_queue()
         self.created_jobs.append((queue_name, job_id))
+        snapshot = {"job_id": job_id}
         job = {
             "job_id": job_id,
             "kind": "tg_happywan_video_run",
+            "recovery_snapshot": snapshot,
             "provider": "happywan",
             "chat_id": chat_id,
             "user_id": user_id,
@@ -654,8 +657,17 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
             self._worker_patches(stack, queue_name)
             state = await self._run_worker_until_terminal(queue_name, job_id)
             send_video.assert_awaited_once_with(
-                chat_id, _FakeKieAsyncClient.result_url, caption="✅ HappyWan готов"
+                chat_id, _FakeKieAsyncClient.result_url, caption="✅ HappyWan готов",
+                reply_markup={"inline_keyboard": [
+                    [{"text": "🔁 Повторить", "callback_data": f"video_again:run:{job_id}"}],
+                    [{"text": "✏️ Изменить и повторить", "callback_data": f"video_again:edit:{job_id}"}],
+                ]},
             )
+            stored = await queue_redis.get_reliable_job_state(
+                queue_name=queue_redis.TELEGRAM_VIDEO_REPEAT_STATE, job_id=job_id,
+            )
+            self.assertEqual(stored.get("repeat_owner"), [chat_id, user_id])
+            self.assertEqual(stored.get("recovery_snapshot"), snapshot)
             self.assertEqual(state.get("task_id"), _FakeKieAsyncClient.task_id)
             self.assertEqual(
                 await RedisHappyWanJournal(self.redis).get_task_id(job_id),

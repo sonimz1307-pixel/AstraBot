@@ -13,6 +13,44 @@ import magi2_telegram as bot
 
 
 class Magi2TelegramTest(unittest.IsolatedAsyncioTestCase):
+    async def test_repeat_uses_current_price_and_edit_preserves_model(self):
+        generation_id = "20f21955-0a6a-48e1-82e2-3ca76a14f786"
+        actor = {"id": 123}
+        msg = {"chat": {"id": 123, "type": "private"}, "from": actor, "message_id": 99}
+        draft = {"model": bot.magi.MODEL_25, "duration": 5, "prompt": "Paper boat",
+                 "resolution": "720p", "price": 3, "photo": None,
+                 "video_file_id": "original", "reference_ms": 5000}
+        saved = {}
+        redis, send = AsyncMock(), AsyncMock()
+        redis.set.side_effect = lambda key, value, **_: saved.setdefault(key, value)
+        redis.get.side_effect = saved.get
+        with (
+            patch.object(bot, "get_redis", return_value=redis),
+            patch.object(bot, "get_balance", return_value=20),
+            patch.object(bot.workspace, "magi25_enabled", return_value=True),
+            patch.object(bot.workspace, "submit", new_callable=AsyncMock) as submit,
+        ):
+            rows = (await bot.completed_repeat_markup(123, generation_id, draft))["reply_markup"]["inline_keyboard"]
+            again, edit = [row[0]["callback_data"] for row in rows]
+            stranger = {"id": 456}
+            await bot.handle_callback(
+                {"message": {"chat": {"id": 456, "type": "private"}}, "from": stranger, "data": again, "id": "other"},
+                send, AsyncMock(),
+            )
+            self.assertNotIn("reply_markup", send.await_args.kwargs)
+            await bot.handle_callback({"message": msg, "from": actor, "data": again, "id": "same"}, send, AsyncMock())
+            self.assertEqual(send.await_args.kwargs["reply_markup"]["inline_keyboard"][0][0]["text"], "Запустить за 12 ток.")
+            await bot.handle_callback({"message": msg, "from": actor, "data": edit, "id": "edit"}, send, AsyncMock())
+            question = send.await_args.args[1]
+            self.assertTrue(send.await_args.kwargs["reply_markup"]["force_reply"])
+            await bot.handle_message({**msg, "text": "New prompt", "photo": [{"file_id": "new-photo"}],
+                                      "reply_to_message": {"from": {"is_bot": True}, "text": question}}, send)
+            self.assertEqual(send.await_args.kwargs["reply_markup"]["inline_keyboard"][0][0]["text"], "Запустить за 7 ток.")
+            edited = json.loads(redis.set.await_args.args[1])
+            self.assertEqual((edited["model"], edited["prompt"], edited["photo"]), (bot.magi.MODEL_25, "New prompt", "new-photo"))
+            self.assertNotIn("video_file_id", edited)
+            submit.assert_not_awaited()
+
     async def test_panel_magi25_reaches_confirmed_submission(self):
         for resolution in ("720p", "1080p", "4K"):
             with self.subTest(resolution=resolution):

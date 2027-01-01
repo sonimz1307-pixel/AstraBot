@@ -6,6 +6,7 @@ import os
 from typing import Any, Callable, Dict, List, Optional
 
 import httpx
+from telegram_generation_repeat import result_keyboard
 
 from nano_banana_2_piapi import handle_nano_banana_2
 from nano_banana_pro_new_kie import handle_nano_banana_pro_new
@@ -21,6 +22,7 @@ from nano_banana_3_billing import (
 )
 from seedream_5_pro_kie import handle_seedream_5_pro_kie
 from billing_db import add_tokens
+from queue_redis import TELEGRAM_VIDEO_REPEAT_STATE, set_reliable_job_state
 from wan3_billing import refund_wan3_once
 from wan3_kie import (
     Wan3KieError,
@@ -165,14 +167,47 @@ async def _tg_send_audio_bytes(
             raise RuntimeError(f"Telegram sendAudio failed: {detail}; sendDocument failed: {doc_detail}")
 
 
-async def _tg_send_video_url(chat_id: int, video_url: str, caption: Optional[str] = None) -> None:
+async def _tg_send_video_url(
+    chat_id: int, video_url: str, caption: Optional[str] = None, *, reply_markup: Optional[dict] = None,
+) -> None:
     payload: Dict[str, Any] = {"chat_id": int(chat_id), "video": str(video_url or "").strip()}
     if caption:
         payload["caption"] = str(caption)
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
     try:
         await _tg_post("sendVideo", json_payload=payload)
     except Exception:
-        await _tg_send_message(chat_id, f"✅ Видео готово: {video_url}")
+        if reply_markup:
+            await _tg_send_message(chat_id, f"✅ Видео готово: {video_url}", reply_markup=reply_markup)
+        else:
+            await _tg_send_message(chat_id, f"✅ Видео готово: {video_url}")
+
+
+async def _tg_completed_video_repeat_markup(job: Dict[str, Any]) -> dict:
+    job_id = str(job.get("job_id") or "")
+    snapshot = job.get("recovery_snapshot")
+    chat_id = int(job.get("chat_id") or 0)
+    user_id = int(job.get("user_id") or 0)
+    edit_data = f"video_again:edit:{job_id}"
+    if not (
+        job_id and chat_id and user_id > 0 and len(edit_data.encode("utf-8")) <= 64
+        and isinstance(snapshot, dict) and snapshot.get("job_id") == job_id
+    ):
+        return {}
+    try:
+        await set_reliable_job_state(
+            queue_name=TELEGRAM_VIDEO_REPEAT_STATE,
+            job_id=job_id,
+            updates={"terminal": "completed", "repeat_owner": [chat_id, user_id], "recovery_snapshot": snapshot},
+        )
+    except Exception:
+        # A repeat shortcut is optional. Still deliver the finished video.
+        return {}
+    return {"reply_markup": {"inline_keyboard": [
+        [{"text": "🔁 Повторить", "callback_data": f"video_again:run:{job_id}"}],
+        [{"text": "✏️ Изменить и повторить", "callback_data": edit_data}],
+    ]}}
 
 
 def _telegram_file_url(file_path: str) -> str:
@@ -506,7 +541,10 @@ async def process_tg_kling45_video_job(
         if not video_url:
             raise Kling45TaskPendingError("Kling 4.5 completed without a confirmed result URL")
         try:
-            await _tg_send_video_url(chat_id, video_url, caption="✅ Kling 4.5 готов")
+            keyboard = await result_keyboard(job, "kling45", ("prompt", "duration", "resolution", "aspect_ratio"))
+            await _tg_send_video_url(
+                chat_id, video_url, caption="✅ Kling 4.5 готов", **({"reply_markup": keyboard} if keyboard else {}),
+            )
         except Exception as exc:
             # Delivery can be retried by querying the same persisted provider task.
             raise Kling45TaskPendingError(f"Kling 4.5 result delivery needs retry: {exc}") from exc
@@ -715,7 +753,9 @@ async def process_tg_happywan_video_job(
         if not video_url:
             raise HappyWanTaskPendingError(f"HappyWan returned no result URL for taskId={known_task_id or 'unknown'}")
         try:
-            await _tg_send_video_url(chat_id, video_url, caption="✅ HappyWan готов")
+            await _tg_send_video_url(
+                chat_id, video_url, caption="✅ HappyWan готов", **await _tg_completed_video_repeat_markup(job),
+            )
         except Exception as exc:
             raise HappyWanTaskPendingError(f"HappyWan result delivery needs retry: {exc}") from exc
         return True
@@ -884,7 +924,9 @@ async def process_tg_wan3_video_job(
         if not provider_video_url:
             raise Wan3TaskPendingError(f"Wan 3.0 returned no result URL for taskId={known_task_id or 'unknown'}")
         try:
-            await _tg_send_video_url(chat_id, provider_video_url, caption="✅ Wan 3.0 готов")
+            await _tg_send_video_url(
+                chat_id, provider_video_url, caption="✅ Wan 3.0 готов", **await _tg_completed_video_repeat_markup(job),
+            )
         except Exception as exc:
             # Provider already succeeded. Retry delivery using the same taskId; never refund.
             raise Wan3TaskPendingError(f"Wan 3.0 result delivery needs retry: {exc}") from exc
@@ -952,7 +994,12 @@ async def process_tg_veo_relax_video_job(job: Dict[str, Any]) -> None:
         )
         if not video_url:
             raise Veo31FastRelaxError("Veo 3.1 Fast Relax did not return video url")
-        await _tg_send_video_url(chat_id, video_url, caption="✅ Veo 3.1 Fast Relax готов")
+        keyboard = await result_keyboard(job, "veo_relax", (
+            "prompt", "mode", "duration", "resolution", "aspect_ratio", "start_frame_url", "last_frame_url",
+        ))
+        await _tg_send_video_url(
+            chat_id, video_url, caption="✅ Veo 3.1 Fast Relax готов", **({"reply_markup": keyboard} if keyboard else {}),
+        )
     except Exception as e:
         if charge_tokens > 0:
             try:
@@ -1004,7 +1051,12 @@ async def process_tg_kling3_turbo_video_job(job: Dict[str, Any]) -> None:
         )
         if not video_url:
             raise RuntimeError("Kling 3.0 Turbo did not return video url")
-        await _tg_send_video_url(chat_id, video_url, caption="✅ Kling 3.0 Turbo готов")
+        keyboard = await result_keyboard(job, "kling3_turbo", (
+            "prompt", "mode", "duration", "resolution", "aspect_ratio", "start_frame_url",
+        ))
+        await _tg_send_video_url(
+            chat_id, video_url, caption="✅ Kling 3.0 Turbo готов", **({"reply_markup": keyboard} if keyboard else {}),
+        )
     except Exception as e:
         if charge_tokens > 0:
             try:
@@ -1086,7 +1138,12 @@ async def process_tg_grok_video_job(job: Dict[str, Any]) -> None:
             )
         if not video_url:
             raise GrokVideoError("Grok did not return video url")
-        await _tg_send_video_url(chat_id, video_url, caption=f"✅ {display_name} готов")
+        keyboard = await result_keyboard(job, "grok", (
+            "prompt", "mode", "model", "duration", "resolution", "aspect_ratio", "provider_mode", "start_frame_url",
+        ))
+        await _tg_send_video_url(
+            chat_id, video_url, caption=f"✅ {display_name} готов", **({"reply_markup": keyboard} if keyboard else {}),
+        )
     except Exception as e:
         if charge_tokens > 0:
             try:
@@ -1175,10 +1232,15 @@ async def process_tg_omni_flash_video_job(job: Dict[str, Any]) -> None:
         )
         if not video_url:
             raise GeminiOmniVideoError("Google Omni Flash did not return video url")
+        keyboard = await result_keyboard(job, "omni_flash", (
+            "prompt", "mode", "duration", "resolution", "aspect_ratio",
+            "reference_image_urls", "source_video_upload_id", "source_video_end",
+        ))
+        markup = {"reply_markup": keyboard} if keyboard else {}
         if resolution == "4k":
-            await _tg_send_message(chat_id, f"✅ Google Omni Flash готов:\n{video_url}")
+            await _tg_send_message(chat_id, f"✅ Google Omni Flash готов:\n{video_url}", **markup)
         else:
-            await _tg_send_video_url(chat_id, video_url, caption="✅ Google Omni Flash готов")
+            await _tg_send_video_url(chat_id, video_url, caption="✅ Google Omni Flash готов", **markup)
     except Exception as e:
         if charge_tokens > 0:
             try:
@@ -1236,7 +1298,7 @@ async def process_tg_tts_job(job: Dict[str, Any]) -> None:
             audio_bytes,
             filename="tts.mp3",
             caption=f"✅ Озвучка — {voice_name}",
-            reply_markup=main_menu_reply_markup,
+            reply_markup=await result_keyboard(job, "tts", ("text", "voice_id", "voice_name"), keyboard=main_menu_reply_markup),
         )
     except Exception as e:
         if free_tts_consumed:

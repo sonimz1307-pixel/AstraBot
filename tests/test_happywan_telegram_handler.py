@@ -177,6 +177,7 @@ class HappyWanTelegramHandlerE2ETests(unittest.IsolatedAsyncioTestCase):
                 "_seedance25_confirmation_for_draft",
                 "_seedance25_confirm_kb",
                 "_seedance25_confirmation_matches_callback",
+                "_seedance_remember_last_submission",
                 "_seedance_start_generation_from_prompt",
             },
             scope,

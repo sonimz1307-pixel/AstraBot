@@ -17,6 +17,7 @@ from typing import BinaryIO, Optional, Literal, Dict, Any, Tuple, List, Union
 
 import httpx
 from telegram_http_client import telegram_http_client
+import telegram_generation_repeat
 from telegram_seo_attribution import record_seo_start, seo_start_source
 from telegram_seo_counters import count_seo_start
 import telegram_model_settings_state as tg_model_preferences
@@ -26,6 +27,8 @@ install_secret_log_redaction()
 
 from nano_pro_queue import NanoProEnqueueUnknown, enqueue_nano_pro
 from queue_redis import (
+    TELEGRAM_VIDEO_REPEAT_STATE,
+    TelegramRepeatEnqueueUnknown,
     get_redis,
     acquire_generation_lock,
     claim_reliable_submission,
@@ -34,6 +37,7 @@ from queue_redis import (
     clear_reliable_user_settlement_block,
     enqueue_job,
     enqueue_job_delayed,
+    enqueue_telegram_repeat_once,
     enqueue_reliable_job,
     enqueue_reliable_submission_job,
     get_reliable_job_state,
@@ -3900,11 +3904,15 @@ async def _midjourney_charge_and_enqueue(
     source_task_id: str = "",
     selected_image_no: int = 0,
     variation_type: str = "subtle",
+    repeat_id: str | None = None,
+    expected_cost: int | None = None,
 ) -> Tuple[bool, str]:
     action_name = str(action or "generate").strip().lower() or "generate"
     model_key = normalize_midjourney_model(model)
     speed = normalize_midjourney_speed_mode(speed_mode, model=model_key)
     cost_tokens = int(_midjourney_user_cost(user_id, model_key, speed))
+    if expected_cost is not None and cost_tokens != expected_cost:
+        return False, "Цена изменилась. Откройте повтор ещё раз, чтобы подтвердить новую стоимость."
     if action_name == "generate":
         prompt_len = len(str(run_prompt or ""))
         if prompt_len <= 0:
@@ -3932,7 +3940,7 @@ async def _midjourney_charge_and_enqueue(
     elif action_name == "variation":
         reason = "midjourney_variation"
 
-    charge_ref_id = uuid4().hex if cost_tokens > 0 else ""
+    charge_ref_id = (repeat_id or uuid4().hex) if cost_tokens > 0 else ""
     charged = False
     try:
         if cost_tokens > 0:
@@ -3953,9 +3961,10 @@ async def _midjourney_charge_and_enqueue(
                 },
             )
             charged = True
-        await enqueue_job(
+        enqueue = enqueue_telegram_repeat_once if repeat_id else enqueue_job
+        await enqueue(
             {
-                "job_id": uuid4().hex,
+                "job_id": repeat_id or uuid4().hex,
                 "kind": "telegram_midjourney_run",
                 "type": "midjourney",
                 "chat_id": int(chat_id),
@@ -3976,6 +3985,8 @@ async def _midjourney_charge_and_enqueue(
             },
             queue_name=MIDJOURNEY_TG_QUEUE_NAME,
         )
+    except TelegramRepeatEnqueueUnknown:
+        raise
     except Exception as e:
         if charged:
             try:
@@ -4900,7 +4911,14 @@ def _build_music_piapi_payload(settings: dict, ai_choice: str) -> dict:
     }
 
 
-async def _enqueue_music_job(*, chat_id: int, user_id: int, settings: dict, charge_tokens: int = 0) -> dict:
+TG_SUNO_COST_TOKENS = 2
+TG_SORA_COST_TOKENS = {4: 5, 8: 10, 12: 15}
+TG_NANO_BANANA_PRO_COST_TOKENS = 2
+
+
+async def _enqueue_music_job(
+    *, chat_id: int, user_id: int, settings: dict, charge_tokens: int = 0, repeat_id: str | None = None,
+) -> dict:
     settings = dict(settings or {})
     ai_choice = _normalize_music_ai_choice(settings)
     provider = _normalize_music_provider(settings, ai_choice)
@@ -4915,7 +4933,7 @@ async def _enqueue_music_job(*, chat_id: int, user_id: int, settings: dict, char
         job_type = "music"
 
     job = {
-        "job_id": uuid4().hex,
+        "job_id": repeat_id or uuid4().hex,
         "type": job_type,
         "chat_id": int(chat_id),
         "user_id": int(user_id),
@@ -4931,7 +4949,8 @@ async def _enqueue_music_job(*, chat_id: int, user_id: int, settings: dict, char
     if int(charge_tokens or 0) > 0:
         job["charge_tokens"] = int(charge_tokens)
 
-    await enqueue_job(job, queue_name="music")
+    enqueue = enqueue_telegram_repeat_once if repeat_id else enqueue_job
+    await enqueue(job, queue_name="music")
     if _tg_generation_index_enabled() and int(chat_id) == int(user_id):
         try:
             await asyncio.wait_for(record_confirmed_music_job(int(chat_id), int(user_id), job), timeout=0.4)
@@ -4940,7 +4959,7 @@ async def _enqueue_music_job(*, chat_id: int, user_id: int, settings: dict, char
     return job
 
 
-async def _enqueue_tg_grok_job(*, chat_id: int, user_id: int, mode: str, prompt: str, settings: dict, image_bytes: bytes | None = None, image_name: str | None = None, charge_tokens: int = 0, charge_ref_id: str = "") -> dict:
+async def _enqueue_tg_grok_job(*, chat_id: int, user_id: int, mode: str, prompt: str, settings: dict, image_bytes: bytes | None = None, image_name: str | None = None, charge_tokens: int = 0, charge_ref_id: str = "", repeat_id: str | None = None, start_frame_url: str | None = None) -> dict:
     settings = dict(settings or {})
     model = normalize_grok_model(settings.get("model") or GROK_LEGACY_MODEL)
     if is_grok15_model(model):
@@ -4955,8 +4974,7 @@ async def _enqueue_tg_grok_job(*, chat_id: int, user_id: int, mode: str, prompt:
         resolution = normalize_grok_resolution(settings.get("resolution") or "480p")
         aspect_ratio = normalize_grok_aspect_ratio(settings.get("aspect_ratio") or "16:9")
         provider_mode = normalize_grok_provider_mode(settings.get("provider_mode") or "normal")
-    start_frame_url = None
-    if mode == "image_to_video":
+    if mode == "image_to_video" and not start_frame_url:
         if not image_bytes:
             raise RuntimeError("Для Grok Image → Video нужно стартовое фото")
         if is_grok15_model(model):
@@ -4985,7 +5003,7 @@ async def _enqueue_tg_grok_job(*, chat_id: int, user_id: int, mode: str, prompt:
         start_frame_url = upload_bytes_to_supabase(path, image_bytes, mime)
 
     job = {
-        "job_id": uuid4().hex,
+        "job_id": repeat_id or uuid4().hex,
         "kind": "tg_grok_video_run",
         "chat_id": int(chat_id),
         "user_id": int(user_id),
@@ -5004,11 +5022,12 @@ async def _enqueue_tg_grok_job(*, chat_id: int, user_id: int, mode: str, prompt:
         "origin": "telegram",
     }
     target_queue = WORKSPACE_GROK15_QUEUE_NAME if is_grok15_model(model) else WORKSPACE_MEDIA_QUEUE_NAME
-    await enqueue_job(job, queue_name=target_queue)
+    enqueue = enqueue_telegram_repeat_once if repeat_id else enqueue_job
+    await enqueue(job, queue_name=target_queue)
     return job
 
 
-async def _enqueue_tg_omni_flash_job(*, chat_id: int, user_id: int, mode: str, prompt: str, settings: dict, reference_images: list[tuple[bytes, str]] | None = None, reference_image_urls: list[str] | None = None, source_video_upload_id: str = "", source_video_end: int | None = None, charge_tokens: int = 0, charge_ref_id: str = "") -> dict:
+async def _enqueue_tg_omni_flash_job(*, chat_id: int, user_id: int, mode: str, prompt: str, settings: dict, reference_images: list[tuple[bytes, str]] | None = None, reference_image_urls: list[str] | None = None, source_video_upload_id: str = "", source_video_end: int | None = None, charge_tokens: int = 0, charge_ref_id: str = "", repeat_id: str | None = None) -> dict:
     settings = dict(settings or {})
     duration = normalize_gemini_omni_duration(settings.get("duration") or 8)
     resolution = normalize_gemini_omni_resolution(settings.get("resolution") or "1080p")
@@ -5060,7 +5079,7 @@ async def _enqueue_tg_omni_flash_job(*, chat_id: int, user_id: int, mode: str, p
             raise RuntimeError("Для Google Omni Flash нужен хотя бы один reference image")
 
     job = {
-        "job_id": uuid4().hex,
+        "job_id": repeat_id or uuid4().hex,
         "kind": "tg_omni_flash_video_run",
         "chat_id": int(chat_id),
         "user_id": int(user_id),
@@ -5079,7 +5098,8 @@ async def _enqueue_tg_omni_flash_job(*, chat_id: int, user_id: int, mode: str, p
         "refund_reason": "gemini_omni_video_refund",
         "origin": "telegram",
     }
-    await enqueue_job(job, queue_name=WORKSPACE_MEDIA_QUEUE_NAME)
+    enqueue = enqueue_telegram_repeat_once if repeat_id else enqueue_job
+    await enqueue(job, queue_name=WORKSPACE_MEDIA_QUEUE_NAME)
     return job
 
 
@@ -5669,6 +5689,856 @@ async def _tg_consume_free_tts_or_notify(chat_id: int, user_id: int, text: str) 
         return False
 
 
+async def _submit_tg_gpt_image_26(chat_id, user_id, chat, message_id, st, incoming_text, *, repeat_id=None, authorize=None):
+    mode_name = str(st.get("mode") or "")
+    is_i2i = mode_name.endswith("_i2i")
+    state_key = "gpt_image_26_i2i" if is_i2i else "gpt_image_26_t2i"
+    gi26 = st.get(state_key) or {}
+    user_prompt = incoming_text.strip()
+    refs = [str(x or "").strip() for x in (gi26.get("photo_file_ids") or []) if str(x or "").strip()]
+    if not user_prompt:
+        await tg_send_message(chat_id, "Напиши prompt для GPT Image 2.6.", reply_markup=_main_menu_for(user_id))
+        return {"ok": True}
+    if is_i2i and not refs:
+        await tg_send_message(chat_id, "Сначала пришли от 1 до 16 фото для GPT Image 2.6.", reply_markup=_main_menu_for(user_id))
+        return {"ok": True}
+    if not _gpt_image_26_telegram_enabled():
+        await tg_send_message(chat_id, "GPT Image 2.6 в Telegram пока выключена. Генерация не отправлена, токены не списаны.")
+        return {"ok": True}
+    model = str(gi26.get("model") or st.get("gpt_image_26_model") or "gpt-image-2.6-flare").strip().lower()
+    model = normalize_gpt_image_26_model(model)
+    cost_tokens = _gpt_image_26_telegram_cost(model)
+    if authorize and not await authorize(f"GPT Image 2.6 · {model}", cost_tokens):
+        return {"ok": True}
+    try:
+        ensure_user_row(user_id)
+        balance = int(get_balance(user_id) or 0)
+    except Exception:
+        balance = 0
+    if balance < cost_tokens:
+        await tg_send_message(chat_id, f"❌ Недостаточно токенов для GPT Image 2.6. Нужно: {cost_tokens}, баланс: {balance}.", reply_markup=_topup_packs_kb())
+        return {"ok": True}
+    charge_reason = "gpt_image_26_flare" if model.endswith("flare") else "gpt_image_26_sunburst"
+    refund_reason = charge_reason + "_refund"
+    charge_ref_id = str(uuid5(NAMESPACE_URL, f"nabex:telegram:gpt_image_26:{user_id}:{chat_id}:{'repeat-' + repeat_id if repeat_id else message_id}:{mode_name}:{model}"))
+    if ledger_ref_exists(reason=refund_reason, ref_id=charge_ref_id):
+        await tg_send_message(chat_id, "Этот запрос уже был возвращён. Для новой генерации отправь новый prompt.")
+        return {"ok": True}
+    charged = False
+    try:
+        if not ledger_ref_exists(reason=charge_reason, ref_id=charge_ref_id):
+            try:
+                add_tokens(user_id, -cost_tokens, reason=charge_reason, ref_id=charge_ref_id, meta={
+                    "provider": "gpt_image_26", "model": model, "mode": "image_to_image" if is_i2i else "text_to_image",
+                    "resolution": "1K", "aspect_ratio": str(gi26.get("aspect_ratio") or "auto"),
+                    "cost_tokens": cost_tokens, "surface": "telegram",
+                })
+            except Exception:
+                # The RPC response can be lost after commit. Reconcile by the stable ref before deciding.
+                if not ledger_ref_exists(reason=charge_reason, ref_id=charge_ref_id):
+                    raise
+        charged = True
+        job = {
+            "job_id": charge_ref_id, "generation_id": charge_ref_id,
+            "kind": "telegram_gpt_image_26_run", "provider": "gpt_image_26",
+            "model": model, "chat_id": int(chat_id), "user_id": int(user_id),
+            "prompt": user_prompt, "mode": "image_to_image" if is_i2i else "text_to_image",
+            "aspect_ratio": str(gi26.get("aspect_ratio") or "16:9"), "resolution": "1K",
+            "quality": str(gi26.get("quality") or "medium"),
+            "background": str(gi26.get("background") or "auto"),
+            "output_format": str(gi26.get("output_format") or "png"),
+            "photo_file_ids": refs[:16], "photo_urls": [],
+            "charge_tokens": cost_tokens, "charge_ref_id": charge_ref_id,
+            "charge_reason": charge_reason, "refund_reason": refund_reason,
+        }
+        await enqueue_image26_job(job)
+    except Image26EnqueueUnknown:
+        await tg_send_message(chat_id, "⏳ GPT Image 2.6: статус постановки в очередь проверяется. Не отправляй тот же запрос повторно; токены автоматически не возвращаю, пока результат не подтверждён.")
+        return {"ok": True}
+    except Exception as exc:
+        refund_ok = False
+        if charged and not ledger_ref_exists(reason=refund_reason, ref_id=charge_ref_id):
+            try:
+                await asyncio.to_thread(
+                    refund_seedance25_once, resolve_billing_user_id(user_id), cost_tokens,
+                    reason=refund_reason, ref_id=charge_ref_id,
+                    meta={"provider": "gpt_image_26", "model": model, "surface": "telegram", "stage": "enqueue_failed"},
+                )
+                refund_ok = ledger_ref_exists(reason=refund_reason, ref_id=charge_ref_id)
+            except Exception:
+                logging.exception("GPT Image 2.6 Telegram enqueue refund could not be confirmed")
+        await tg_send_message(chat_id, "❌ Не удалось поставить GPT Image 2.6 в очередь." + (" Токены возвращены." if refund_ok else " Статус возврата требует проверки.") + f"\n{str(exc)[:250]}", reply_markup=_main_menu_for(user_id))
+        return {"ok": True}
+    await _tg_index_confirmed_image_job(chat_id, user_id, chat, job)
+    await tg_send_message(chat_id, f"✅ GPT Image 2.6 {model}: запрос принят. Списано {cost_tokens} токен(а).", reply_markup=_main_menu_for(user_id))
+    st[state_key] = {**gi26, "step": "need_prompt" if not is_i2i else "need_image", "photo_file_ids": [] if is_i2i else gi26.get("photo_file_ids", [])}
+    st["ts"] = _now()
+    return {"ok": True}
+
+
+async def _submit_tg_nano_banana_3(chat_id, user_id, chat, message_id, st, incoming_text, *, repeat_id=None, authorize=None):
+    mode_name = str(st.get("mode") or "")
+    is_i2i = mode_name.endswith("_i2i")
+    state_key = "nano_banana_3_i2i" if is_i2i else "nano_banana_3_t2i"
+    nb3 = st.get(state_key) or {}
+    user_prompt = incoming_text.strip()
+    refs = [str(x or "").strip() for x in (nb3.get("photo_file_ids") or []) if str(x or "").strip()]
+    if not user_prompt:
+        await tg_send_message(chat_id, "Напиши prompt для Nano Banana 3.", reply_markup=_main_menu_for(user_id))
+        return {"ok": True}
+    if is_i2i and not refs:
+        await tg_send_message(chat_id, "Сначала пришли от 1 до 14 фото для Nano Banana 3.", reply_markup=_main_menu_for(user_id))
+        return {"ok": True}
+    status = _nano_banana_3_telegram_status()
+    if not status.get("available") or not status.get("generation_enabled"):
+        await tg_send_message(chat_id, "Nano Banana 3 пока отключена или тарифы не настроены. Генерация не отправлена, токены не списаны.")
+        return {"ok": True}
+    resolution = str(nb3.get("resolution") or "1K").upper()
+    aspect_ratio = str(nb3.get("aspect_ratio") or "auto")
+    background = str(nb3.get("background") or "auto")
+    output_format = str(nb3.get("output_format") or "png")
+    try:
+        cost_tokens = nb3_quote_tokens(resolution)
+        if authorize and not await authorize(f"Nano Banana 3 · {resolution}", cost_tokens):
+            return {"ok": True}
+        billing_user_id = int(resolve_billing_user_id(user_id))
+        request_id = str(uuid5(NAMESPACE_URL, f"nabex:telegram:nano_banana_3:{user_id}:{chat_id}:{'repeat-' + repeat_id if repeat_id else message_id}:{mode_name}"))
+        payload = {
+            "model": "nano-banana-3",
+            "mode": "image_to_image" if is_i2i else "text_to_image",
+            "prompt": user_prompt,
+            "settings": {"resolution": resolution, "aspect_ratio": aspect_ratio, "background": background, "output_format": output_format},
+            "reference_file_ids": refs[:14],
+        }
+        charge = prepare_nb3_charge(billing_user_id, request_id, cost_tokens, payload)
+        charge_ref_id = charge_nb3_once(billing_supabase, charge)
+    except NB3InsufficientBalance:
+        balance = int(get_balance(user_id) or 0)
+        await tg_send_message(chat_id, f"❌ Недостаточно токенов для Nano Banana 3. Нужно: {cost_tokens if 'cost_tokens' in locals() else '—'}, баланс: {balance}.", reply_markup=_topup_packs_kb())
+        return {"ok": True}
+    except (NB3BillingUnconfirmed, NB3BillingConflict) as exc:
+        await tg_send_message(chat_id, f"⚠️ Nano Banana 3: списание не удалось безопасно подтвердить ({str(exc)[:180]}). Генерация не отправлена. Не повторяй запрос, пока статус не проверен.")
+        return {"ok": True}
+    except Exception as exc:
+        await tg_send_message(chat_id, f"❌ Nano Banana 3: не удалось подготовить безопасное списание. Токены не списывались. {str(exc)[:180]}")
+        return {"ok": True}
+    job = {
+        "job_id": charge.ref_id, "generation_id": charge.ref_id,
+        "kind": "telegram_nano_banana_3_run", "provider": "nano_banana_3",
+        "model": "nano-banana-3", "user_id": int(user_id), "billing_user_id": billing_user_id,
+        "chat_id": int(chat_id), "prompt": user_prompt,
+        "mode": "image_to_image" if is_i2i else "text_to_image",
+        "resolution": resolution, "aspect_ratio": aspect_ratio,
+        "background": background, "output_format": output_format,
+        "photo_file_ids": refs[:14], "photo_urls": [],
+        "charge_tokens": cost_tokens, "charge_ref_id": charge.ref_id,
+        "charge_fingerprint": charge.fingerprint, "charge_reason": "nano_banana_3",
+        "refund_reason": "nano_banana_3_refund", "origin": "workspace_image",
+        "surface": "telegram",
+    }
+    try:
+        await enqueue_nb3_job(job)
+    except NanoBanana3EnqueueUnknown:
+        await tg_send_message(chat_id, "⏳ Nano Banana 3: статус постановки в очередь неизвестен. Не отправляй запрос повторно; списание сохраняется до сверки.")
+        return {"ok": True}
+    except Exception as exc:
+        try:
+            await asyncio.to_thread(
+                refund_nb3_once, billing_supabase, charge,
+                meta={"stage": "enqueue_failed", "surface": "telegram"},
+            )
+            await tg_send_message(chat_id, f"❌ Nano Banana 3 не попала в очередь. Возврат {cost_tokens} токен(а) подтверждён. {str(exc)[:180]}")
+        except Exception:
+            await tg_send_message(chat_id, "⚠️ Nano Banana 3 не попала в очередь, но возврат пока не подтверждён. Повторно запрос не отправляй; требуется сверка.")
+        return {"ok": True}
+    await _tg_index_confirmed_image_job(chat_id, user_id, chat, job)
+    await tg_send_message(chat_id, f"✅ Nano Banana 3: запрос принят. Разрешение {resolution}, списано {cost_tokens} токен(а).", reply_markup=_main_menu_for(user_id))
+    st[state_key] = {**nb3, "step": "need_prompt" if not is_i2i else "need_image", "photo_file_ids": [] if is_i2i else nb3.get("photo_file_ids", [])}
+    st["ts"] = _now()
+    return {"ok": True}
+
+
+async def _submit_tg_tts(chat_id, user_id, st, incoming_text, *, repeat_id=None, authorize=None):
+    tts = st.get("tts") or {}
+    voice_id = (tts.get("voice_id") or "").strip()
+    voice_name = (tts.get("name") or "голос").strip()
+    if voice_id not in KIE_TTS_VOICE_IDS:
+        st["mode"] = "tts_choose_gender"
+        st["tts"] = {}
+        st["ts"] = _now()
+        await tg_send_message(chat_id, KIE_TTS_VOICE_UNAVAILABLE, reply_markup=_tts_gender_keyboard())
+        return {"ok": True}
+
+    user_text = (incoming_text or "").strip()
+    if not user_text:
+        await tg_send_message(chat_id, "Пришли текст одним сообщением — я озвучу.", reply_markup=_help_menu_for(user_id))
+        return {"ok": True}
+
+    if authorize and not await authorize("Озвучка", 0, "Расходуется лимит озвучки по текущему тарифу."):
+        return {"ok": True}
+
+    if not await _tg_consume_free_tts_or_notify(chat_id, user_id, user_text):
+        st["ts"] = _now()
+        return {"ok": True}
+
+    job_id = f"tg_tts:{user_id}:{repeat_id or uuid4().hex}"
+    try:
+        enqueue = enqueue_telegram_repeat_once if repeat_id else enqueue_job
+        await enqueue(
+            {
+                "job_id": job_id,
+                "kind": "tg_tts_run",
+                "type": "tg_tts",
+                "chat_id": int(chat_id),
+                "user_id": int(user_id),
+                "text": user_text,
+                "voice_id": voice_id,
+                "voice_name": voice_name,
+                "model_id": "eleven_multilingual_v2",
+                "free_tts_consumed": True,
+                "main_menu_reply_markup": _main_menu_for(user_id),
+                "help_menu_reply_markup": _help_menu_for(user_id),
+            },
+            queue_name=TG_TTS_QUEUE_NAME,
+        )
+        if _tg_generation_index_enabled() and int(chat_id) == int(user_id):
+            try:
+                await asyncio.wait_for(record_confirmed_voice_job(int(chat_id), int(user_id), {
+                    "job_id": job_id, "kind": "tg_tts_run", "type": "tg_tts",
+                    "chat_id": int(chat_id), "user_id": int(user_id),
+                }), timeout=0.4)
+            except Exception:
+                logging.warning("Telegram voice generation index write unavailable")
+    except TelegramRepeatEnqueueUnknown:
+        raise
+    except Exception as e:
+        release_free_usage(user_id, FEATURE_TTS)
+        await tg_send_message(
+            chat_id,
+            f"❌ Не удалось поставить озвучку в очередь: {e}",
+            reply_markup=_help_menu_for(user_id),
+        )
+        st["ts"] = _now()
+        return {"ok": True}
+
+    await tg_send_message(
+        chat_id,
+        f"✅ Озвучка принята в очередь ({voice_name}). Пришлю аудио, как будет готово.",
+        reply_markup=None,
+    )
+    st["mode"] = "idle"
+    st["tts"] = {}
+    st["ts"] = _now()
+    return {"ok": True}
+
+
+async def _download_repeat_photo(file_id):
+    return await tg_download_file_bytes(await tg_get_file_path(file_id))
+
+
+async def _launch_tg_generation_repeat(user_id, recipe, repeat_id, authorize):
+    route = recipe["route"]
+    settings = dict(recipe["params"])
+    prompt = str(recipe.get("edited_text") or settings.get("prompt") or settings.get("text") or "").strip()
+    photo = recipe.get("edited_photo")
+    chat = {"id": user_id, "type": "private"}
+    if route in {"gpt_image_26", "nano_banana_3"}:
+        i2i = bool(photo or settings.get("mode") == "image_to_image")
+        if photo:
+            settings["photo_file_ids"] = [photo]
+        mode = route + ("_i2i" if i2i else "_t2i")
+        submit = _submit_tg_gpt_image_26 if route == "gpt_image_26" else _submit_tg_nano_banana_3
+        await submit(user_id, user_id, chat, 0, {"mode": mode, mode: settings}, prompt,
+                     repeat_id=repeat_id, authorize=authorize)
+        return
+    if route in {"gpt_image_2_kie", "seedream_5_pro"}:
+        await _launch_tg_legacy_image_repeat(user_id, route, prompt, settings, photo, repeat_id, authorize)
+        return
+    if route == "tts":
+        if photo:
+            await tg_send_message(user_id, "Для озвучки пришлите новый текст.")
+            return
+        state = {"tts": {"voice_id": settings.get("voice_id"), "name": settings.get("voice_name")}}
+        await _submit_tg_tts(user_id, user_id, state, prompt, repeat_id=repeat_id, authorize=authorize)
+        return
+    if route == "veo_relax":
+        await _launch_tg_veo_relax_repeat(user_id, prompt, settings, photo, repeat_id, authorize)
+        return
+    if route == "veo":
+        await _launch_tg_veo_repeat(user_id, prompt, settings, photo, repeat_id, authorize)
+        return
+    if route in {"suno", "udio"}:
+        if photo:
+            await tg_send_message(user_id, "Пришлите новое описание трека или текст песни.")
+            return
+        await _launch_tg_music_repeat(
+            user_id, route, settings, recipe.get("edited_text"), repeat_id, authorize,
+        )
+        return
+    if route == "grok":
+        await _launch_tg_grok_repeat(user_id, prompt, settings, photo, repeat_id, authorize)
+        return
+    if route == "omni_flash":
+        await _launch_tg_omni_flash_repeat(user_id, prompt, settings, photo, repeat_id, authorize)
+        return
+    if route == "seedance_kie":
+        await _launch_tg_seedance_kie_repeat(user_id, prompt, settings, photo, repeat_id, authorize)
+        return
+    if route == "sora":
+        if photo:
+            await tg_send_message(user_id, "В Telegram для Sora 2 доступен повтор по тексту. Пришлите промпт.")
+            return
+        await _launch_tg_sora_repeat(user_id, prompt, settings, repeat_id, authorize)
+        return
+    if route in {"nano_banana_pro", "nano_banana_pro_new"}:
+        await _launch_tg_nano_pro_repeat(user_id, route, prompt, settings, photo, repeat_id, authorize)
+        return
+    if route in {"nano_banana", "nano_banana_2", "nano_banana_2_lite", "seedream_45_single"}:
+        await _launch_tg_simple_photo_repeat(user_id, route, prompt, settings, photo, repeat_id, authorize)
+        return
+    if route == "midjourney":
+        await _launch_tg_midjourney_repeat(user_id, prompt, settings, photo, bool(recipe.get("edited_text")), repeat_id, authorize)
+        return
+    variants = {
+        "kling45": (handle_kling45_wait_prompt, "kling45", os.getenv("KLING45_QUEUE_NAME", "kling45")),
+        "kling3_kie": (handle_kling3_kie_wait_prompt, "kling3_kie", os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie")),
+        "kling3_turbo": (handle_kling3_turbo_wait_prompt, "kling3_turbo", WORKSPACE_MEDIA_QUEUE_NAME),
+    }
+    if route not in variants:
+        await tg_send_message(user_id, "Повтор этой модели недоступен.")
+        return
+    handler, mode, queue = variants[route]
+    if route == "kling45" and photo:
+        await tg_send_message(user_id, "В Telegram для этой версии Kling можно изменить текстовый промпт.")
+        return
+    settings["gen_mode"] = settings.get("mode", "text_to_video")
+    if route == "kling3_turbo":
+        settings["start_image_url"] = settings.get("start_frame_url")
+    if photo:
+        settings["start_image_url"] = None
+        settings["start_image_file_id"] = photo
+        if settings["gen_mode"] != "multi_shot":
+            settings["gen_mode"] = "image_to_video"
+    if route == "kling3_kie" and settings["gen_mode"] == "multi_shot":
+        if recipe.get("edited_text"):
+            from kling3_kie_telegram_handler import _parse_multishot_prompt
+            settings["multi_shots"] = _parse_multishot_prompt(prompt)
+            if len(settings["multi_shots"]) < 2:
+                await tg_send_message(user_id, "Нужны минимум два шота. Например: «1: 3s Первый кадр» и «2: 2s Второй кадр» в отдельных строках.")
+                return
+        prompt = "СТАРТ"
+    state = {"mode": mode + "_wait_prompt", mode + "_settings": settings}
+    await handler(
+        chat_id=user_id, user_id=user_id, incoming_text=prompt, st=state,
+        deps={
+            "tg_send_message": tg_send_message, "_main_menu_for": _main_menu_for,
+            "_is_nav_or_menu_text": lambda _: False, "_set_mode": lambda *_: None,
+            "_now": _now, "sb_clear_user_state": lambda *_: None, "queue_name": queue,
+            "repeat_id": repeat_id, "repeat_authorize": authorize, "download_repeat_photo": _download_repeat_photo,
+        },
+    )
+
+
+async def _launch_tg_veo_relax_repeat(user_id, prompt, settings, photo, repeat_id, authorize):
+    if not prompt:
+        await tg_send_message(user_id, "Пришлите промпт для Veo 3.1 Fast Relax.")
+        return
+    duration = normalize_veo31_fast_relax_duration(settings.get("duration") or 8)
+    resolution = normalize_veo31_fast_relax_resolution(settings.get("resolution") or "1080p")
+    aspect = normalize_veo31_fast_relax_aspect_ratio(settings.get("aspect_ratio") or "16:9")
+    cost = 0 if _veo31_fast_relax_is_included_for_user(user_id) else int(veo31_fast_relax_tokens_for_run())
+    if not await authorize(VEO31_FAST_RELAX_DISPLAY_NAME, cost):
+        return
+    delay = _veo31_fast_relax_delay_sec_for_user(user_id, cost)
+    start = settings.get("start_frame_url") or ""
+    last = settings.get("last_frame_url") or ""
+    if photo:
+        start = await asyncio.to_thread(
+            upload_veo31_fast_relax_input_image, user_id=user_id, image_bytes=await _download_repeat_photo(photo),
+            filename_hint="start_frame.jpg", slot="start",
+        )
+    if not start and settings.get("mode") == "image_to_video":
+        await tg_send_message(user_id, "Для этого режима Veo нужен стартовый кадр. Откройте «Изменить и повторить».")
+        return
+    ref_id = str(UUID(repeat_id))
+    if cost:
+        balance = int(await asyncio.to_thread(get_balance, user_id) or 0)
+        if balance < cost:
+            await tg_send_message(user_id, f"Недостаточно токенов. Нужно: {cost}, баланс: {balance}.")
+            return
+        await asyncio.to_thread(
+            add_tokens, user_id, -cost, reason="veo31_fast_relax_video", ref_id=ref_id, ledger_id=ref_id,
+            meta={"provider": "veo", "model": VEO31_FAST_RELAX_DISPLAY_NAME, "pricing": "fixed_per_video", "surface": "telegram"},
+        )
+    job = {
+        "job_id": repeat_id, "kind": "tg_veo_relax_video_run", "chat_id": user_id, "user_id": user_id,
+        "provider": "veo", "model": "veo-3.1-fast-relax", "origin": "telegram",
+        "mode": "image_to_video" if start else "text_to_video", "prompt": prompt,
+        "duration": duration, "resolution": resolution, "aspect_ratio": aspect,
+        "start_frame_url": start, "last_frame_url": last,
+        "charge_tokens": cost, "charge_ref_id": ref_id if cost else "",
+        "refund_reason": "veo31_fast_relax_video_refund", "delayed_start_sec": delay,
+    }
+    try:
+        await enqueue_telegram_repeat_once(job, queue_name=WORKSPACE_VEO_RELAX_QUEUE_NAME, delay_sec=delay)
+    except TelegramRepeatEnqueueUnknown:
+        raise
+    except Exception:
+        if cost:
+            await asyncio.to_thread(add_tokens, user_id, cost, reason=job["refund_reason"], ref_id=ref_id)
+        await tg_send_message(user_id, "Не удалось поставить повтор Veo в очередь.")
+        return
+    await tg_send_message(user_id, f"Повтор Veo принят. Стоимость: {cost} ток.")
+
+
+async def _deliver_tg_veo_repeatable(chat_id, user_id, video_url, settings):
+    keyboard = await telegram_generation_repeat.result_keyboard(
+        {**settings, "job_id": uuid4().hex, "chat_id": chat_id, "user_id": user_id},
+        "veo", (
+            "prompt", "mode", "veo_model", "duration", "resolution", "aspect_ratio", "generate_audio",
+            "start_file_id", "last_file_id", "reference_file_ids",
+        ),
+    ) if settings else None
+    try:
+        await tg_send_video_url(chat_id, video_url, caption="✅ Готово! (Veo)", reply_markup=keyboard)
+    except Exception:
+        await tg_send_message(chat_id, f"✅ Готово! Видео: {video_url}", reply_markup=keyboard or _help_menu_for(user_id))
+
+
+async def _launch_tg_veo_repeat(user_id, prompt, settings, photo, repeat_id, authorize):
+    if not prompt:
+        await tg_send_message(user_id, "Пришлите промпт для Veo.")
+        return
+    veo_model = settings.get("veo_model")
+    if veo_model not in {"fast", "pro"}:
+        await tg_send_message(user_id, "Повтор этой версии Veo недоступен.")
+        return
+    model = "veo-3.1" if veo_model == "pro" else "veo-3-fast"
+    label = "Veo 3.1 Pro" if veo_model == "pro" else "Veo Fast"
+    start_id = photo or settings.get("start_file_id")
+    if not start_id and settings.get("mode") == "image_to_video":
+        await tg_send_message(user_id, "Для этого режима Veo нужен стартовый кадр.")
+        return
+    charge = calc_veo_charge(
+        veo_model=veo_model, model_slug=model, generate_audio=bool(settings.get("generate_audio")),
+        duration_sec=int(settings.get("duration") or 8),
+    )
+    cost = charge.total_tokens
+    if not await authorize(label, cost):
+        return
+    if _busy_is_active(user_id):
+        await tg_send_message(user_id, "Дождитесь завершения текущей генерации и откройте новый повтор.")
+        return
+    _busy_start(user_id, "Veo видео")
+    try:
+        balance = int(await asyncio.to_thread(get_balance, user_id) or 0)
+        if balance < cost:
+            await tg_send_message(user_id, f"Недостаточно токенов. Нужно: {cost}, баланс: {balance}.")
+            return
+        last_id = settings.get("last_file_id")
+        refs = settings.get("reference_file_ids") or []
+        options = {
+            "user_id": user_id, "model": model, "prompt": prompt, "duration": charge.duration_sec,
+            "resolution": settings["resolution"], "aspect_ratio": settings["aspect_ratio"],
+            "generate_audio": charge.generate_audio,
+            "reference_images_bytes": [await _download_repeat_photo(ref) for ref in refs] or None,
+        }
+        if start_id:
+            options["image_bytes"] = await _download_repeat_photo(start_id)
+            options["last_frame_bytes"] = await _download_repeat_photo(last_id) if last_id else None
+        ref_id = str(UUID(repeat_id))
+        await asyncio.to_thread(
+            add_tokens, user_id, -cost, reason="veo_video", ref_id=ref_id, ledger_id=ref_id,
+            meta={"tier": charge.tier, "duration": charge.duration_sec, "generate_audio": charge.generate_audio, "origin": "telegram"},
+        )
+        run = run_veo_image_to_video if start_id else run_veo_text_to_video
+        try:
+            video_url = await run(**options)
+            if not video_url:
+                raise RuntimeError("Veo returned no result")
+        except Exception:
+            await asyncio.to_thread(add_tokens, user_id, cost, reason="veo_video_refund", ref_id=ref_id)
+            await tg_send_message(user_id, "Veo не вернул видео. Токены возвращены.")
+            return
+        await _deliver_tg_veo_repeatable(user_id, user_id, video_url, {
+            **settings, "prompt": prompt, "mode": "image_to_video" if start_id else "text_to_video",
+            "start_file_id": start_id,
+        })
+    finally:
+        _busy_end(user_id)
+
+
+async def _launch_tg_music_repeat(user_id, model, original, new_text, repeat_id, authorize):
+    settings = dict(original["settings"])
+    if _normalize_music_ai_choice(settings) != model:
+        await tg_send_message(user_id, "Этот музыкальный запуск недоступен для повтора.")
+        return
+    text_key = "prompt" if settings.get("music_mode") == "custom" and model == "suno" else "gpt_description_prompt"
+    if new_text:
+        settings[text_key] = new_text
+    cost = TG_SUNO_COST_TOKENS if model == "suno" or original.get("udio_paid") is True else 0
+    label = "Suno" if model == "suno" else "Udio"
+    if not await authorize(label, cost):
+        return
+    async def enqueue(_ref_id):
+        await _enqueue_music_job(chat_id=user_id, user_id=user_id, settings=settings, charge_tokens=cost, repeat_id=repeat_id)
+
+    await _enqueue_paid_tg_repeat(user_id, repeat_id, label, cost, "suno_music", enqueue)
+
+
+async def _enqueue_paid_tg_repeat(user_id, repeat_id, label, cost, reason, enqueue):
+    ref_id = str(UUID(repeat_id))
+    if cost:
+        balance = int(await asyncio.to_thread(get_balance, user_id) or 0)
+        if balance < cost:
+            await tg_send_message(user_id, f"Недостаточно токенов. Нужно: {cost}, баланс: {balance}.")
+            return
+        await asyncio.to_thread(
+            add_tokens, user_id, -cost, reason=reason, ref_id=ref_id, ledger_id=ref_id,
+            meta={"surface": "telegram", "origin": "telegram_repeat"},
+        )
+    try:
+        await enqueue(ref_id)
+    except (TelegramRepeatEnqueueUnknown, NanoProEnqueueUnknown, seedance_standard_toapis.ToAPIsPending):
+        raise
+    except Exception:
+        if cost:
+            await asyncio.to_thread(add_tokens, user_id, cost, reason=reason + "_refund", ref_id=ref_id)
+        await tg_send_message(user_id, f"Не удалось поставить повтор {label} в очередь.")
+        return
+    await tg_send_message(user_id, f"Повтор {label} принят. Стоимость: {cost} ток.")
+
+
+async def _launch_tg_sora_repeat(user_id, prompt, settings, repeat_id, authorize):
+    duration = settings.get("duration")
+    aspect = settings.get("aspect_ratio")
+    model = settings.get("model") or "sora-2"
+    if not prompt or duration not in TG_SORA_COST_TOKENS or aspect not in {"16:9", "9:16"}:
+        await tg_send_message(user_id, "Параметры этого запуска Sora 2 больше недоступны.")
+        return
+    cost = TG_SORA_COST_TOKENS[duration]
+    if not await authorize(f"Sora 2 · {duration} сек.", cost):
+        return
+
+    async def enqueue(ref_id):
+        await enqueue_telegram_repeat_once({
+            "job_id": repeat_id, "type": "sora_video", "chat_id": user_id, "user_id": user_id,
+            "model": model, "prompt": prompt, "duration": duration, "aspect_ratio": aspect,
+            "charge_tokens": cost, "charge_ref_id": ref_id,
+        }, queue_name=SORA_QUEUE_NAME)
+
+    await _enqueue_paid_tg_repeat(user_id, repeat_id, "Sora 2", cost, "sora_video", enqueue)
+
+
+async def _launch_tg_seedance_kie_repeat(user_id, prompt, settings, photo, repeat_id, authorize):
+    from seedance_kie import normalize_seedance_kie_aspect_ratio, normalize_seedance_kie_duration, normalize_seedance_kie_model
+
+    model = normalize_seedance_kie_model(settings["seedance_model"])
+    duration = normalize_seedance_kie_duration(settings.get("duration"))
+    aspect = normalize_seedance_kie_aspect_ratio(settings.get("aspect_ratio"))
+    image_ids = [photo] if photo else (settings.get("image_file_ids") or [])
+    video_ids = settings.get("video_file_ids") or []
+    audio_ids = settings.get("audio_file_ids") or []
+    mode = settings.get("mode") or "text_to_video"
+    if photo and mode == "text_to_video":
+        mode = "image_to_video"
+    if (not prompt or (mode == "image_to_video" and not image_ids)
+            or (mode == "omni_reference" and not (image_ids or video_ids))):
+        await tg_send_message(user_id, "Для повтора Seedance нужен промпт и референсы выбранного режима.")
+        return
+    durations = list(settings.get("video_durations_sec") or [])
+    durations.extend([15.4] * max(0, len(video_ids) - len(durations)))
+    input_seconds = sum(float(seconds or 0) for seconds in durations[:len(video_ids)])
+    cost = seedance_kie_tokens_for_duration(model, duration, input_video_duration_sec=input_seconds)
+    label = f"Seedance · {duration} сек."
+    if not await authorize(label, cost):
+        return
+    backend = await seedance_standard_toapis.choose_backend("seedance_kie", model)
+
+    async def enqueue(ref_id):
+        job = {
+            **settings, "job_id": repeat_id, "type": "seedance_video", "chat_id": user_id, "user_id": user_id,
+            "provider_kind": "seedance_kie", "seedance_backend": backend, "seedance_model": model,
+            "prompt": prompt, "mode": mode, "duration": duration, "aspect_ratio": aspect,
+            "image_file_ids": image_ids, "video_file_ids": video_ids, "audio_file_ids": audio_ids,
+            "charge_tokens": cost, "charge_ref_id": ref_id, "refund_reason": "seedance_video_refund",
+        }
+        if backend == "toapis":
+            progress_id = await tg_send_message(user_id, "Seedance: отправляю повтор в очередь…")
+            if not progress_id:
+                raise RuntimeError("Telegram did not confirm the progress message")
+            job["seedance_progress_id"] = int(progress_id)
+            await seedance_standard_toapis.enqueue(job, seedance_standard_toapis.TELEGRAM_QUEUE)
+        else:
+            await enqueue_telegram_repeat_once(job, queue_name="gen")
+
+    await _enqueue_paid_tg_repeat(user_id, repeat_id, label, cost, "seedance_video", enqueue)
+
+
+async def _launch_tg_grok_repeat(user_id, prompt, settings, photo, repeat_id, authorize):
+    if not prompt:
+        await tg_send_message(user_id, "Пришлите промпт для Grok.")
+        return
+    model = normalize_grok_model(settings.get("model") or GROK_LEGACY_MODEL)
+    preview = is_grok15_model(model)
+    start = settings.get("start_frame_url")
+    is_image = bool(start or photo)
+    if (preview or settings.get("mode") == "image_to_video") and not is_image:
+        await tg_send_message(user_id, "Для этого режима Grok нужен стартовый кадр.")
+        return
+    if preview:
+        duration = normalize_grok15_duration(settings.get("duration") or 5)
+        resolution = normalize_grok15_resolution(settings.get("resolution") or "480p")
+        cost = int(grok15_tokens_for_duration(duration, resolution))
+    else:
+        duration = normalize_grok_duration(settings.get("duration") or 6)
+        resolution = normalize_grok_resolution(settings.get("resolution") or "480p")
+        cost = int(grok_tokens_for_duration(duration, resolution))
+    label = "Grok 1.5 Preview" if preview else "Grok"
+    if not await authorize(f"{label} · {duration} сек. · {resolution}", cost):
+        return
+    photo_bytes = await _download_repeat_photo(photo) if photo else None
+    if photo and preview:
+        validate_grok15_input_image(photo_bytes, "telegram_start_frame.jpg")
+
+    async def enqueue(ref_id):
+        await _enqueue_tg_grok_job(
+            chat_id=user_id, user_id=user_id, mode="image_to_video" if is_image else "text_to_video",
+            prompt=prompt, settings=settings, image_bytes=photo_bytes,
+            start_frame_url=None if photo else start, charge_tokens=cost, charge_ref_id=ref_id, repeat_id=repeat_id,
+        )
+
+    await _enqueue_paid_tg_repeat(user_id, repeat_id, label, cost, "grok_video", enqueue)
+
+
+async def _launch_tg_omni_flash_repeat(user_id, prompt, settings, photo, repeat_id, authorize):
+    if not prompt:
+        await tg_send_message(user_id, "Пришлите промпт для Google Omni Flash.")
+        return
+    mode = normalize_gemini_omni_mode(settings.get("mode"))
+    source_id = settings.get("source_video_upload_id") or ""
+    refs = settings.get("reference_image_urls") or []
+    if photo and mode == "text_to_video":
+        mode = "image_to_video"
+    if (mode == "video_edit" and not source_id) or (mode == "image_to_video" and not (refs or photo)):
+        await tg_send_message(user_id, "Не удалось восстановить исходный референс Google Omni Flash.")
+        return
+    duration = normalize_gemini_omni_duration(settings.get("duration") or 8)
+    resolution = normalize_gemini_omni_resolution(settings.get("resolution") or "1080p")
+    cost = int(gemini_omni_tokens_for_run(mode, duration, resolution))
+    label = "Google Omni Flash"
+    if not await authorize(f"{label} · {duration} сек. · {resolution}", cost):
+        return
+    if photo:
+        raw = await _download_repeat_photo(photo)
+        ext, mime = _detect_image_type(raw)
+        key = f"omni_flash_inputs/{user_id}/{repeat_id}.{ext}"
+        refs = [await asyncio.to_thread(upload_bytes_to_supabase, key, raw, mime)]
+
+    async def enqueue(ref_id):
+        await _enqueue_tg_omni_flash_job(
+            chat_id=user_id, user_id=user_id, mode=mode, prompt=prompt, settings=settings,
+            reference_image_urls=refs, source_video_upload_id=source_id, source_video_end=settings.get("source_video_end"),
+            charge_tokens=cost, charge_ref_id=ref_id, repeat_id=repeat_id,
+        )
+
+    await _enqueue_paid_tg_repeat(user_id, repeat_id, label, cost, "gemini_omni_video", enqueue)
+
+
+async def _launch_tg_nano_pro_repeat(user_id, route, prompt, settings, photo, repeat_id, authorize):
+    if not prompt:
+        await tg_send_message(user_id, "Пришлите промпт для Nano Banana Pro.")
+        return
+    refs = [photo] if photo else (settings.get("photo_file_ids") or [settings.get("photo_file_id")])
+    refs = [str(item) for item in refs if item]
+    is_new = route == "nano_banana_pro_new"
+    resolution = str(settings.get("resolution") or "2K").upper()
+    pricing = is_new and nano_banana_pro_billing.pricing_enabled()
+    if pricing and resolution == "1K" and refs:
+        await tg_send_message(user_id, "1K из пакета доступно по тексту. Для редактирования фото выберите 2K или 4K в меню модели.")
+        return
+    reserve = pricing and not refs and resolution in {"1K", "2K"}
+    cost = nano_banana_pro_new_cost(resolution) if is_new else TG_NANO_BANANA_PRO_COST_TOKENS
+    label = f"Nano Banana Pro{' — NEW' if is_new else ''} · {resolution}"
+    if reserve and resolution == "1K":
+        approved = await authorize(label, 1, "Пакет из 10 изображений стоит 49,70 ₽.", unit="изображение из пакета")
+    else:
+        approved = await authorize(label, "0.6" if reserve else cost)
+    if not approved:
+        return
+    job = {
+        "job_id": repeat_id, "type": route, "chat_id": user_id, "user_id": user_id,
+        "prompt": prompt, "resolution": resolution, "aspect_ratio": settings.get("aspect_ratio") or ("match_input_image" if refs else "9:16"),
+        "photo_file_id": refs[0] if refs else "", "photo_file_ids": refs[:8],
+        "output_format": "png" if reserve else "jpg", "cost": cost,
+        "safety_level": settings.get("safety_level") or "high", "telegram_repeat": True,
+    }
+
+    async def enqueue(ref_id):
+        job["charge_ref_id"] = ref_id
+        if is_new:
+            await enqueue_nano_pro(job, queue_name="gen")
+        else:
+            await enqueue_telegram_repeat_once(job, queue_name="gen")
+
+    if not reserve:
+        await _enqueue_paid_tg_repeat(user_id, repeat_id, label, cost, route, enqueue)
+        return
+    try:
+        account = await asyncio.to_thread(nano_banana_pro_billing.reserve, user_id, repeat_id, resolution)
+    except nano_banana_pro_billing.InsufficientNanoBananaProBalance:
+        await tg_send_message(user_id, "На балансе нет доступного изображения 1K." if resolution == "1K" else "Нужно 0,6 токена для 2K.")
+        return
+    job["nbp_billing_user_id"] = account
+    try:
+        await enqueue(str(UUID(repeat_id)))
+    except (TelegramRepeatEnqueueUnknown, NanoProEnqueueUnknown):
+        raise
+    except Exception:
+        refunded = await asyncio.to_thread(nano_banana_pro_billing.refund, account, repeat_id, unclaimed_only=True)
+        if not refunded:
+            raise
+        await tg_send_message(user_id, "Задача не попала в очередь. Резерв возвращён.")
+        return
+    await tg_send_message(user_id, f"Повтор {label} принят.")
+
+
+async def _launch_tg_midjourney_repeat(user_id, prompt, source, photo, edited_text, repeat_id, authorize):
+    settings = dict(source.get("settings") or {})
+    model = normalize_midjourney_model(source.get("model") or "midjourney-v7")
+    speed = normalize_midjourney_speed_mode(source.get("speed_mode") or "fast", model=model)
+    aspect = source.get("aspect_ratio") or "1:1"
+    action = "generate" if edited_text or photo else source.get("mj_action") or "generate"
+    source_task_id = source.get("source_task_id") or ""
+    if action != "generate" and not source_task_id:
+        await tg_send_message(user_id, "Исходная подборка Midjourney больше недоступна.")
+        return
+    if action == "generate" and not prompt:
+        await tg_send_message(user_id, "Пришлите промпт для Midjourney.")
+        return
+    cost = int(_midjourney_user_cost(user_id, model, speed))
+    if not await authorize("Midjourney · 4 изображения", cost):
+        return
+    run_prompt = source.get("run_prompt") or ""
+    if edited_text or photo or (action == "generate" and not run_prompt):
+        settings.update(prompt=prompt, model=model, speed_mode=speed, aspect_ratio=aspect)
+        if photo:
+            photo_url = await asyncio.to_thread(
+                _midjourney_upload_reference_bytes, user_id=user_id, image_bytes=await _download_repeat_photo(photo),
+                filename="telegram_photo.jpg", content_type="image/jpeg",
+            )
+            if model == "midjourney-v8.1":
+                settings["image_prompt_urls"] = [photo_url]
+            else:
+                settings["style_ref_url"] = photo_url
+        run_prompt = _midjourney_prepare_run_prompt(settings)
+    ok, message = await _midjourney_charge_and_enqueue(
+        chat_id=user_id, user_id=user_id, action=action, model=model, prompt=prompt,
+        run_prompt=run_prompt, aspect_ratio=aspect, speed_mode=speed, settings=settings,
+        source_task_id=source_task_id, selected_image_no=source.get("selected_image_no", 0),
+        variation_type=source.get("variation_type") or "subtle", repeat_id=repeat_id, expected_cost=cost,
+    )
+    await tg_send_message(user_id, message, reply_markup=_midjourney_submit_reply_markup(ok, message))
+
+
+async def _launch_tg_simple_photo_repeat(user_id, route, prompt, settings, photo, repeat_id, authorize):
+    if not prompt:
+        await tg_send_message(user_id, "Пришлите промпт для изображения.")
+        return
+    names = {
+        "nano_banana": ("Nano Banana", NANO_BANANA_QUEUE_NAME),
+        "nano_banana_2": ("Nano Banana 2", "gen"),
+        "nano_banana_2_lite": ("Nano Banana 2 Lite", WORKSPACE_NB2LITE_QUEUE_NAME),
+        "seedream_45_single": ("Seedream 4.5", "gen"),
+    }
+    label, queue = names[route]
+    files = [photo] if photo else settings.get("photo_file_ids") or [settings.get("photo_file_id")]
+    files = [item for item in files if item]
+    if route in {"nano_banana", "seedream_45_single"} and not files:
+        await tg_send_message(user_id, "Для этого режима нужно исходное фото.")
+        return
+    cost = 1
+    if route == "nano_banana_2_lite":
+        cost = 0 if _nano_banana_basic_is_included_for_user(user_id, route, "1K") else int(nano_banana_2_lite_cost())
+    elif route == "nano_banana" and _nano_banana_basic_is_included_for_user(user_id, route, "2K"):
+        cost = 0
+    if not await authorize(label, cost):
+        return
+
+    async def enqueue(ref_id):
+        job = {
+            **settings, "job_id": repeat_id, "type": route, "chat_id": user_id, "user_id": user_id,
+            "prompt": prompt, "photo_file_id": files[0] if files else "", "photo_file_ids": files,
+            "charge_tokens": cost, "cost": cost, "charge_ref_id": ref_id if cost else "",
+            "refund_reason": route + "_refund",
+        }
+        if route == "nano_banana_2_lite":
+            job["kind"] = "telegram_nano_banana_2_lite_run"
+        await enqueue_telegram_repeat_once(job, queue_name=queue)
+
+    await _enqueue_paid_tg_repeat(user_id, repeat_id, label, cost, route, enqueue)
+
+
+async def _launch_tg_legacy_image_repeat(user_id, route, prompt, settings, photo, repeat_id, authorize):
+    is_gpt = route == "gpt_image_2_kie"
+    label = "GPT Image 2" if is_gpt else "Seedream 5.0 Pro"
+    if not prompt:
+        await tg_send_message(user_id, f"Пришлите промпт для {label}.")
+        return
+    options = _gpt_image_2_kie_options if is_gpt else _seedream_5_pro_options
+    price = _gpt_image_2_kie_user_cost if is_gpt else _seedream_5_pro_user_cost
+    resolution, aspect = options(settings.get("resolution") or "2K", settings.get("aspect_ratio") or "16:9")
+    cost = int(price(user_id, resolution))
+    if not await authorize(f"{label} · {resolution}", cost):
+        return
+    if cost:
+        balance = int(await asyncio.to_thread(get_balance, user_id) or 0)
+        if balance < cost:
+            await tg_send_message(user_id, f"Недостаточно токенов. Нужно: {cost}, баланс: {balance}.")
+            return
+    if is_gpt and not await acquire_generation_lock(
+        user_id, repeat_id, lock_name=GPT_IMAGE_2_USER_LOCK_NAME, ttl_sec=GPT_IMAGE_2_USER_LOCK_TTL_SEC,
+    ):
+        await tg_send_message(user_id, "Уже выполняется генерация GPT Image 2. Дождитесь её завершения.")
+        return
+    files = [photo] if photo else settings.get("photo_file_ids") or []
+    urls = [] if photo else settings.get("photo_urls") or []
+    reason = "gpt_image_2" if is_gpt else "seedream_5_pro"
+    ref_id = str(UUID(repeat_id))
+    job = {
+        "job_id": repeat_id, "kind": "telegram_gpt_image_2_kie_run" if is_gpt else "telegram_seedream_5_pro_kie_run",
+        "type": f"{route}_{'i2i' if files or urls else 't2i'}", "chat_id": user_id, "user_id": user_id,
+        "mode": "image_to_image" if files or urls else "text_to_image", "prompt": prompt,
+        "resolution": resolution, "aspect_ratio": aspect, "photo_file_ids": files, "photo_urls": urls,
+        "charge_tokens": cost, "charge_ref_id": ref_id if cost else "", "refund_reason": reason + "_refund",
+    }
+    if is_gpt:
+        job.update(generation_lock_name=GPT_IMAGE_2_USER_LOCK_NAME, generation_lock_owner=repeat_id,
+                   generation_lock_ttl_sec=GPT_IMAGE_2_USER_LOCK_TTL_SEC)
+    charged = False
+    try:
+        if cost:
+            await asyncio.to_thread(
+                add_tokens, user_id, -cost, reason=reason, ref_id=ref_id, ledger_id=ref_id,
+                meta={"mode": job["mode"], "provider": route, "resolution": resolution, "surface": "telegram"},
+            )
+            charged = True
+        await enqueue_telegram_repeat_once(
+            job, queue_name=WORKSPACE_GPT_IMAGE2_QUEUE_NAME if is_gpt else WORKSPACE_SEEDREAM5_QUEUE_NAME,
+        )
+    except TelegramRepeatEnqueueUnknown:
+        raise
+    except Exception:
+        try:
+            if charged:
+                await asyncio.to_thread(add_tokens, user_id, cost, reason=job["refund_reason"], ref_id=ref_id)
+        finally:
+            if is_gpt:
+                await release_generation_lock(user_id, repeat_id, lock_name=GPT_IMAGE_2_USER_LOCK_NAME)
+        raise
+    await tg_send_message(user_id, f"Повтор {label} принят. Стоимость: {cost} ток.")
+
+
 async def _tg_prompt_access_or_notify(chat_id: int, user_id: int) -> bool:
     try:
         if not is_free_plan_user(user_id):
@@ -5852,9 +6722,12 @@ def _seedance25_is_active(st: Optional[Dict[str, Any]]) -> bool:
     st = st or {}
     mode_now = str(st.get("mode") or "").strip()
     settings = st.get("seedance_settings") if isinstance(st.get("seedance_settings"), dict) else {}
+    provider = str(settings.get("provider_kind") or "").strip().lower()
     return bool(
         mode_now in ("seedance_t2v", "seedance_i2v", "seedance_omni")
-        and str(settings.get("provider_kind") or "").strip().lower() == "seedance25"
+        and (provider == "seedance25" or (
+            provider in {"happywan", "wan3"} and settings.get("telegram_repeat_draft") is True
+        ))
     )
 
 
@@ -5917,7 +6790,7 @@ def _seedance25_apply_shared_draft(st: Dict[str, Any], snapshot: Any) -> bool:
         return False
     if not isinstance(settings, dict) or not isinstance(context, dict):
         return False
-    if str(settings.get("provider_kind") or "").strip().lower() != "seedance25":
+    if not _seedance25_is_active({"mode": mode_now, "seedance_settings": settings}):
         return False
     try:
         saved_at = float(snapshot.get("saved_at") or snapshot.get("persisted_at") or 0.0)
@@ -6349,6 +7222,7 @@ def _seedance_restore_submission_snapshot(
     snapshot: Any,
     *,
     expected_job_id: str = "",
+    video_repeat: bool = False,
 ) -> bool:
     if not isinstance(snapshot, dict):
         return False
@@ -6372,10 +7246,13 @@ def _seedance_restore_submission_snapshot(
         return False
     if not isinstance(settings, dict) or not isinstance(context, dict):
         return False
-    if str(settings.get("provider_kind") or "").strip().lower() != "seedance25":
+    provider = str(settings.get("provider_kind") or "").strip().lower()
+    if provider not in ({"wan3", "happywan"} if video_repeat else {"seedance25"}):
         return False
 
     st["seedance_settings"] = copy.deepcopy(settings)
+    if video_repeat:
+        st["seedance_settings"]["telegram_repeat_draft"] = True
     st[mode_now] = copy.deepcopy(context)
     st[mode_now].pop("reference_replacement_nonce", None)
     st[mode_now]["step"] = "need_prompt"
@@ -6407,20 +7284,23 @@ def _seedance_restore_last_submission(st: Dict[str, Any], *, expected_job_id: st
 
 
 async def _seedance25_open_completed_job(chat_id: int, user_id: int, st: Dict[str, Any], data: str) -> Dict[str, bool]:
-    _, _, action_and_id = data.partition(":")
+    prefix, _, action_and_id = data.partition(":")
     action, _, job_id = action_and_id.partition(":")
     if action not in {"run", "edit"} or not re.fullmatch(r"[A-Za-z0-9_-]{1,42}", job_id):
         return {"ok": True}
-    state = await get_reliable_job_state(queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id)
+    video_repeat = prefix == "video_again"
+    queue = TELEGRAM_VIDEO_REPEAT_STATE if video_repeat else SEEDANCE25_QUEUE_NAME
+    state = await get_reliable_job_state(queue_name=queue, job_id=job_id)
     if (
         state.get("terminal") != "completed"
         or state.get("repeat_owner") != [chat_id, user_id]
         or not _seedance_restore_submission_snapshot(
-            st, state.get("recovery_snapshot"), expected_job_id=job_id,
+            st, state.get("recovery_snapshot"), expected_job_id=job_id, video_repeat=video_repeat,
         )
     ):
         await _seedance25_send_required(
-            chat_id, "Этот запуск уже недоступен для повтора. Открой Seedance 2.5 и создай новый.",
+            chat_id, "Этот запуск уже недоступен для повтора. Открой модель и создай новый.",
+            sync_active_draft=False,
         )
         return {"ok": True}
 
@@ -6449,7 +7329,7 @@ def _seedance25_matches_reference_replacement(st: Dict[str, Any], nonce: str) ->
     if not nonce or mode not in ("seedance_i2v", "seedance_omni"):
         return False
     context = st.get(mode) or {}
-    return (st.get("seedance_settings") or {}).get("provider_kind") == "seedance25" and (
+    return _seedance25_is_active(st) and (
         context.get("reference_replacement_nonce") == nonce
     )
 
@@ -7129,7 +8009,10 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             if confirmed and confirmation.get("cost_tokens") != int(cost_tokens):
                 confirmed = False
 
-    if provider_kind == "happywan" and confirmed and confirmation.get("cost_tokens") != int(cost_tokens):
+    bound_non_seedance_quote = provider_kind == "happywan" or (
+        provider_kind == "wan3" and settings.get("telegram_repeat_draft") is True
+    )
+    if bound_non_seedance_quote and confirmed and confirmation.get("cost_tokens") != int(cost_tokens):
         # A stale confirmation must never authorize a different retail amount.
         confirmed = False
 
@@ -7170,7 +8053,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             f"💳 Стоимость: {int(cost_tokens)} токенов\n\n"
             "Токены будут списаны только после нажатия кнопки ниже."
         )
-        if provider_kind in {"seedance25", "happywan"}:
+        if provider_kind == "seedance25" or bound_non_seedance_quote:
             confirmation["cost_tokens"] = int(cost_tokens)
             await _seedance25_send_required(
                 chat_id,
@@ -7578,6 +8461,11 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             job["audio_durations_sec"] = list(so.get("audio_durations_sec") or [])[:max_audios]
         else:
             job["mode"] = "text_to_video"
+
+        if provider_kind in {"wan3", "happywan"}:
+            job["recovery_snapshot"] = _seedance_remember_last_submission(
+                st, mode=mode_now, settings=settings, prompt=prompt, job_id=job_id,
+            )
 
         if not _seedance_uses_kie_backend(settings):
             se = st.get("seedance_extend") or {}
@@ -11075,6 +11963,10 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             except Exception:
                 pass
 
+        if data.startswith("genagain:"):
+            await telegram_generation_repeat.handle_callback(callback_query, tg_send_message, _launch_tg_generation_repeat)
+            return {"ok": True}
+
         if data.startswith("magi2:"):
             from magi2_telegram import handle_callback as handle_magi2_callback
 
@@ -11485,7 +12377,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
             return {"ok": True}
 
-        if chat_id and user_id and data.startswith("seedance25_again:"):
+        if chat_id and user_id and data.startswith(("seedance25_again:", "video_again:")):
             return await _seedance25_open_completed_job(chat_id, user_id, _ensure_state(chat_id, user_id), data)
 
         if chat_id and user_id and data.startswith("seedance25_recovery:"):
@@ -11527,8 +12419,9 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             if mode_now not in ("seedance_t2v", "seedance_i2v", "seedance_omni") or confirm_provider not in {"seedance25", "wan3", "happywan"}:
                 await tg_send_message(chat_id, "Настройки модели уже изменились или были сброшены. Открой модель заново.", reply_markup=_main_menu_for(user_id))
                 return {"ok": True}
+            bound_quote = confirm_provider in {"seedance25", "happywan"} or settings.get("telegram_repeat_draft") is True
             if action == "back":
-                if confirm_provider in {"seedance25", "happywan"}:
+                if bound_quote:
                     # Returning to the draft is the explicit boundary that may
                     # create a fresh nonce/charge after a settled refund.
                     st.pop("seedance25_confirmation", None)
@@ -11544,7 +12437,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 prompt = _seedance_prompt_text_from_state(st)
                 confirmed = (
                     _seedance25_confirmation_matches_callback(st, data)
-                    if confirm_provider in {"seedance25", "happywan"}
+                    if bound_quote
                     else data == "seedance25_confirm:run"
                 )
                 return await _seedance_start_generation_from_prompt(chat_id, user_id, st, prompt, confirmed=confirmed)
@@ -13120,6 +14013,9 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
     from magi2_telegram import handle_message as handle_magi2_message
 
+    if await telegram_generation_repeat.handle_message(message, tg_send_message, _launch_tg_generation_repeat):
+        return {"ok": True}
+
     if await handle_magi2_message(message, tg_send_message):
         return {"ok": True}
 
@@ -13712,7 +14608,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             sb_clear_user_state(user_id)
 
             # ---- BILLING: Suno fixed price ----
-            suno_cost_tokens = 2
+            suno_cost_tokens = TG_SUNO_COST_TOKENS
             suno_charged = False
             if ai_choice == "suno":
                 try:
@@ -14229,7 +15125,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             sb_clear_user_state(user_id)
 
             # ---- BILLING: Suno fixed price ----
-            suno_cost_tokens = 2
+            suno_cost_tokens = TG_SUNO_COST_TOKENS
             suno_charged = False
             if ai_choice == "suno":
                 try:
@@ -14941,7 +15837,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         ai_choice = _normalize_music_ai_choice(settings)
 
         # ---- BILLING: Suno fixed price ----
-        suno_cost_tokens = 2
+        suno_cost_tokens = TG_SUNO_COST_TOKENS
         suno_charged = False
         try:
             ensure_user_row(user_id)
@@ -15698,8 +16594,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         aspect_ratio = str(settings.get("aspect_ratio") or "16:9").strip()
         model_slug = str(settings.get("model") or "sora-2").strip() or "sora-2"
 
-        cost_map = {4: 5, 8: 10, 12: 15}
-        cost_tokens = int(cost_map.get(duration, 5))
+        cost_tokens = TG_SORA_COST_TOKENS.get(duration, 5)
 
         _busy_start(int(user_id), "Sora 2 видео")
         sora_charged = False
@@ -16222,10 +17117,10 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 await tg_send_message(chat_id, "⚠️ Veo временно недоступен. Токены возвращены. Попробуй через минуту", reply_markup=_help_menu_for(user_id))
                 return {"ok": True}
 
-            try:
-                await tg_send_video_url(chat_id, video_url, caption="✅ Готово! (Veo)")
-            except Exception:
-                await tg_send_message(chat_id, f"✅ Готово! Видео: {video_url}", reply_markup=_help_menu_for(user_id))
+            await _deliver_tg_veo_repeatable(chat_id, user_id, video_url, {
+                "prompt": incoming_text, "mode": "text_to_video", "veo_model": veo_model,
+                "duration": duration, "resolution": resolution, "aspect_ratio": aspect_ratio, "generate_audio": generate_audio,
+            })
 
         finally:
             _busy_end(int(user_id))
@@ -16434,10 +17329,15 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     await tg_send_message(chat_id, "⚠️ Veo временно недоступен. Токены возвращены. Попробуй через минуту", reply_markup=_help_menu_for(user_id))
                     return {"ok": True}
 
-                try:
-                    await tg_send_video_url(chat_id, video_url, caption="✅ Готово! (Veo)")
-                except Exception:
-                    await tg_send_message(chat_id, f"✅ Готово! Видео: {video_url}", reply_markup=_help_menu_for(user_id))
+                recipe = None
+                ref_ids = vi.get("reference_images_file_ids") or []
+                if vi.get("start_file_id") and (not last_frame_bytes or vi.get("last_file_id")) and len(ref_ids) == len(ref_bytes):
+                    recipe = {
+                        "prompt": incoming_text, "mode": "image_to_video", "veo_model": veo_model,
+                        "duration": duration, "resolution": resolution, "aspect_ratio": aspect_ratio, "generate_audio": generate_audio,
+                        "start_file_id": vi["start_file_id"], "last_file_id": vi.get("last_file_id"), "reference_file_ids": ref_ids,
+                    }
+                await _deliver_tg_veo_repeatable(chat_id, user_id, video_url, recipe)
 
             finally:
                 _busy_end(int(user_id))
@@ -17793,6 +18693,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             # 1) Стартовое фото
             if step == "need_image":
                 vi["image_bytes"] = img_bytes
+                vi["start_file_id"] = file_id
 
                 # Далее: last_frame -> refs -> prompt
                 if use_last_frame:
@@ -17833,6 +18734,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             # 2) Last frame (финальный кадр)
             if step == "need_last_frame":
                 vi["last_frame_bytes"] = img_bytes
+                vi["last_file_id"] = file_id
 
                 if use_reference_images:
                     vi["step"] = "need_refs"
@@ -17872,6 +18774,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
                 refs.append(img_bytes)
                 vi["reference_images_bytes"] = refs
+                vi["reference_images_file_ids"] = [*(vi.get("reference_images_file_ids") or []), file_id]
                 vi["step"] = "need_refs"
                 st["veo_i2v"] = vi
                 st["ts"] = _now()
@@ -20580,168 +21483,11 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
         # GPT Image 2.6: reliable KIE queue shared with the website worker.
         if st.get("mode") in {"gpt_image_26_t2i", "gpt_image_26_i2i"}:
-            mode_name = str(st.get("mode") or "")
-            is_i2i = mode_name.endswith("_i2i")
-            state_key = "gpt_image_26_i2i" if is_i2i else "gpt_image_26_t2i"
-            gi26 = st.get(state_key) or {}
-            user_prompt = incoming_text.strip()
-            refs = [str(x or "").strip() for x in (gi26.get("photo_file_ids") or []) if str(x or "").strip()]
-            if not user_prompt:
-                await tg_send_message(chat_id, "Напиши prompt для GPT Image 2.6.", reply_markup=_main_menu_for(user_id))
-                return {"ok": True}
-            if is_i2i and not refs:
-                await tg_send_message(chat_id, "Сначала пришли от 1 до 16 фото для GPT Image 2.6.", reply_markup=_main_menu_for(user_id))
-                return {"ok": True}
-            if not _gpt_image_26_telegram_enabled():
-                await tg_send_message(chat_id, "GPT Image 2.6 в Telegram пока выключена. Генерация не отправлена, токены не списаны.")
-                return {"ok": True}
-            model = str(gi26.get("model") or st.get("gpt_image_26_model") or "gpt-image-2.6-flare").strip().lower()
-            model = normalize_gpt_image_26_model(model)
-            cost_tokens = _gpt_image_26_telegram_cost(model)
-            try:
-                ensure_user_row(user_id)
-                balance = int(get_balance(user_id) or 0)
-            except Exception:
-                balance = 0
-            if balance < cost_tokens:
-                await tg_send_message(chat_id, f"❌ Недостаточно токенов для GPT Image 2.6. Нужно: {cost_tokens}, баланс: {balance}.", reply_markup=_topup_packs_kb())
-                return {"ok": True}
-            charge_reason = "gpt_image_26_flare" if model.endswith("flare") else "gpt_image_26_sunburst"
-            refund_reason = charge_reason + "_refund"
-            charge_ref_id = str(uuid5(NAMESPACE_URL, f"nabex:telegram:gpt_image_26:{user_id}:{chat_id}:{message_id}:{mode_name}:{model}"))
-            if ledger_ref_exists(reason=refund_reason, ref_id=charge_ref_id):
-                await tg_send_message(chat_id, "Этот запрос уже был возвращён. Для новой генерации отправь новый prompt.")
-                return {"ok": True}
-            charged = False
-            try:
-                if not ledger_ref_exists(reason=charge_reason, ref_id=charge_ref_id):
-                    try:
-                        add_tokens(user_id, -cost_tokens, reason=charge_reason, ref_id=charge_ref_id, meta={
-                            "provider": "gpt_image_26", "model": model, "mode": "image_to_image" if is_i2i else "text_to_image",
-                            "resolution": "1K", "aspect_ratio": str(gi26.get("aspect_ratio") or "auto"),
-                            "cost_tokens": cost_tokens, "surface": "telegram",
-                        })
-                    except Exception:
-                        # The RPC response can be lost after commit. Reconcile by the stable ref before deciding.
-                        if not ledger_ref_exists(reason=charge_reason, ref_id=charge_ref_id):
-                            raise
-                charged = True
-                job = {
-                    "job_id": charge_ref_id, "generation_id": charge_ref_id,
-                    "kind": "telegram_gpt_image_26_run", "provider": "gpt_image_26",
-                    "model": model, "chat_id": int(chat_id), "user_id": int(user_id),
-                    "prompt": user_prompt, "mode": "image_to_image" if is_i2i else "text_to_image",
-                    "aspect_ratio": str(gi26.get("aspect_ratio") or "16:9"), "resolution": "1K",
-                    "quality": str(gi26.get("quality") or "medium"),
-                    "background": str(gi26.get("background") or "auto"),
-                    "output_format": str(gi26.get("output_format") or "png"),
-                    "photo_file_ids": refs[:16], "photo_urls": [],
-                    "charge_tokens": cost_tokens, "charge_ref_id": charge_ref_id,
-                    "charge_reason": charge_reason, "refund_reason": refund_reason,
-                }
-                await enqueue_image26_job(job)
-            except Image26EnqueueUnknown:
-                await tg_send_message(chat_id, "⏳ GPT Image 2.6: статус постановки в очередь проверяется. Не отправляй тот же запрос повторно; токены автоматически не возвращаю, пока результат не подтверждён.")
-                return {"ok": True}
-            except Exception as exc:
-                refund_ok = False
-                if charged and not ledger_ref_exists(reason=refund_reason, ref_id=charge_ref_id):
-                    try:
-                        await asyncio.to_thread(
-                            refund_seedance25_once, resolve_billing_user_id(user_id), cost_tokens,
-                            reason=refund_reason, ref_id=charge_ref_id,
-                            meta={"provider": "gpt_image_26", "model": model, "surface": "telegram", "stage": "enqueue_failed"},
-                        )
-                        refund_ok = ledger_ref_exists(reason=refund_reason, ref_id=charge_ref_id)
-                    except Exception:
-                        logging.exception("GPT Image 2.6 Telegram enqueue refund could not be confirmed")
-                await tg_send_message(chat_id, "❌ Не удалось поставить GPT Image 2.6 в очередь." + (" Токены возвращены." if refund_ok else " Статус возврата требует проверки.") + f"\n{str(exc)[:250]}", reply_markup=_main_menu_for(user_id))
-                return {"ok": True}
-            await _tg_index_confirmed_image_job(chat_id, user_id, chat, job)
-            await tg_send_message(chat_id, f"✅ GPT Image 2.6 {model}: запрос принят. Списано {cost_tokens} токен(а).", reply_markup=_main_menu_for(user_id))
-            st[state_key] = {**gi26, "step": "need_prompt" if not is_i2i else "need_image", "photo_file_ids": [] if is_i2i else gi26.get("photo_file_ids", [])}
-            st["ts"] = _now()
-            return {"ok": True}
+            return await _submit_tg_gpt_image_26(chat_id, user_id, chat, message_id, st, incoming_text)
 
         # Nano Banana 3: atomic KIE billing and reliable queue shared with the website worker.
         if st.get("mode") in {"nano_banana_3_t2i", "nano_banana_3_i2i"}:
-            mode_name = str(st.get("mode") or "")
-            is_i2i = mode_name.endswith("_i2i")
-            state_key = "nano_banana_3_i2i" if is_i2i else "nano_banana_3_t2i"
-            nb3 = st.get(state_key) or {}
-            user_prompt = incoming_text.strip()
-            refs = [str(x or "").strip() for x in (nb3.get("photo_file_ids") or []) if str(x or "").strip()]
-            if not user_prompt:
-                await tg_send_message(chat_id, "Напиши prompt для Nano Banana 3.", reply_markup=_main_menu_for(user_id))
-                return {"ok": True}
-            if is_i2i and not refs:
-                await tg_send_message(chat_id, "Сначала пришли от 1 до 14 фото для Nano Banana 3.", reply_markup=_main_menu_for(user_id))
-                return {"ok": True}
-            status = _nano_banana_3_telegram_status()
-            if not status.get("available") or not status.get("generation_enabled"):
-                await tg_send_message(chat_id, "Nano Banana 3 пока отключена или тарифы не настроены. Генерация не отправлена, токены не списаны.")
-                return {"ok": True}
-            resolution = str(nb3.get("resolution") or "1K").upper()
-            aspect_ratio = str(nb3.get("aspect_ratio") or "auto")
-            background = str(nb3.get("background") or "auto")
-            output_format = str(nb3.get("output_format") or "png")
-            try:
-                cost_tokens = nb3_quote_tokens(resolution)
-                billing_user_id = int(resolve_billing_user_id(user_id))
-                request_id = str(uuid5(NAMESPACE_URL, f"nabex:telegram:nano_banana_3:{user_id}:{chat_id}:{message_id}:{mode_name}"))
-                payload = {
-                    "model": "nano-banana-3",
-                    "mode": "image_to_image" if is_i2i else "text_to_image",
-                    "prompt": user_prompt,
-                    "settings": {"resolution": resolution, "aspect_ratio": aspect_ratio, "background": background, "output_format": output_format},
-                    "reference_file_ids": refs[:14],
-                }
-                charge = prepare_nb3_charge(billing_user_id, request_id, cost_tokens, payload)
-                charge_ref_id = charge_nb3_once(billing_supabase, charge)
-            except NB3InsufficientBalance:
-                balance = int(get_balance(user_id) or 0)
-                await tg_send_message(chat_id, f"❌ Недостаточно токенов для Nano Banana 3. Нужно: {cost_tokens if 'cost_tokens' in locals() else '—'}, баланс: {balance}.", reply_markup=_topup_packs_kb())
-                return {"ok": True}
-            except (NB3BillingUnconfirmed, NB3BillingConflict) as exc:
-                await tg_send_message(chat_id, f"⚠️ Nano Banana 3: списание не удалось безопасно подтвердить ({str(exc)[:180]}). Генерация не отправлена. Не повторяй запрос, пока статус не проверен.")
-                return {"ok": True}
-            except Exception as exc:
-                await tg_send_message(chat_id, f"❌ Nano Banana 3: не удалось подготовить безопасное списание. Токены не списывались. {str(exc)[:180]}")
-                return {"ok": True}
-            job = {
-                "job_id": charge.ref_id, "generation_id": charge.ref_id,
-                "kind": "telegram_nano_banana_3_run", "provider": "nano_banana_3",
-                "model": "nano-banana-3", "user_id": int(user_id), "billing_user_id": billing_user_id,
-                "chat_id": int(chat_id), "prompt": user_prompt,
-                "mode": "image_to_image" if is_i2i else "text_to_image",
-                "resolution": resolution, "aspect_ratio": aspect_ratio,
-                "background": background, "output_format": output_format,
-                "photo_file_ids": refs[:14], "photo_urls": [],
-                "charge_tokens": cost_tokens, "charge_ref_id": charge.ref_id,
-                "charge_fingerprint": charge.fingerprint, "charge_reason": "nano_banana_3",
-                "refund_reason": "nano_banana_3_refund", "origin": "workspace_image",
-                "surface": "telegram",
-            }
-            try:
-                await enqueue_nb3_job(job)
-            except NanoBanana3EnqueueUnknown:
-                await tg_send_message(chat_id, "⏳ Nano Banana 3: статус постановки в очередь неизвестен. Не отправляй запрос повторно; списание сохраняется до сверки.")
-                return {"ok": True}
-            except Exception as exc:
-                try:
-                    await asyncio.to_thread(
-                        refund_nb3_once, billing_supabase, charge,
-                        meta={"stage": "enqueue_failed", "surface": "telegram"},
-                    )
-                    await tg_send_message(chat_id, f"❌ Nano Banana 3 не попала в очередь. Возврат {cost_tokens} токен(а) подтверждён. {str(exc)[:180]}")
-                except Exception:
-                    await tg_send_message(chat_id, "⚠️ Nano Banana 3 не попала в очередь, но возврат пока не подтверждён. Повторно запрос не отправляй; требуется сверка.")
-                return {"ok": True}
-            await _tg_index_confirmed_image_job(chat_id, user_id, chat, job)
-            await tg_send_message(chat_id, f"✅ Nano Banana 3: запрос принят. Разрешение {resolution}, списано {cost_tokens} токен(а).", reply_markup=_main_menu_for(user_id))
-            st[state_key] = {**nb3, "step": "need_prompt" if not is_i2i else "need_image", "photo_file_ids": [] if is_i2i else nb3.get("photo_file_ids", [])}
-            st["ts"] = _now()
-            return {"ok": True}
+            return await _submit_tg_nano_banana_3(chat_id, user_id, chat, message_id, st, incoming_text)
 
         # Gpt Image 2: text-to-image through a dedicated worker queue.
         # A Redis lock is acquired before charging so one user cannot launch
@@ -21431,72 +22177,8 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             
         # ---- TTS: waiting for text ----
         if st.get("mode") == "tts_wait_text":
-            tts = st.get("tts") or {}
-            voice_id = (tts.get("voice_id") or "").strip()
-            voice_name = (tts.get("name") or "голос").strip()
-            if voice_id not in KIE_TTS_VOICE_IDS:
-                st["mode"] = "tts_choose_gender"
-                st["tts"] = {}
-                st["ts"] = _now()
-                await tg_send_message(chat_id, KIE_TTS_VOICE_UNAVAILABLE, reply_markup=_tts_gender_keyboard())
-                return {"ok": True}
+            return await _submit_tg_tts(chat_id, user_id, st, incoming_text)
 
-            user_text = (incoming_text or "").strip()
-            if not user_text:
-                await tg_send_message(chat_id, "Пришли текст одним сообщением — я озвучу.", reply_markup=_help_menu_for(user_id))
-                return {"ok": True}
-
-            if not await _tg_consume_free_tts_or_notify(chat_id, user_id, user_text):
-                st["ts"] = _now()
-                return {"ok": True}
-
-            job_id = f"tg_tts:{user_id}:{uuid4().hex}"
-            try:
-                await enqueue_job(
-                    {
-                        "job_id": job_id,
-                        "kind": "tg_tts_run",
-                        "type": "tg_tts",
-                        "chat_id": int(chat_id),
-                        "user_id": int(user_id),
-                        "text": user_text,
-                        "voice_id": voice_id,
-                        "voice_name": voice_name,
-                        "model_id": "eleven_multilingual_v2",
-                        "free_tts_consumed": True,
-                        "main_menu_reply_markup": _main_menu_for(user_id),
-                        "help_menu_reply_markup": _help_menu_for(user_id),
-                    },
-                    queue_name=TG_TTS_QUEUE_NAME,
-                )
-                if _tg_generation_index_enabled() and int(chat_id) == int(user_id):
-                    try:
-                        await asyncio.wait_for(record_confirmed_voice_job(int(chat_id), int(user_id), {
-                            "job_id": job_id, "kind": "tg_tts_run", "type": "tg_tts",
-                            "chat_id": int(chat_id), "user_id": int(user_id),
-                        }), timeout=0.4)
-                    except Exception:
-                        logging.warning("Telegram voice generation index write unavailable")
-            except Exception as e:
-                release_free_usage(user_id, FEATURE_TTS)
-                await tg_send_message(
-                    chat_id,
-                    f"❌ Не удалось поставить озвучку в очередь: {e}",
-                    reply_markup=_help_menu_for(user_id),
-                )
-                st["ts"] = _now()
-                return {"ok": True}
-
-            await tg_send_message(
-                chat_id,
-                f"✅ Озвучка принята в очередь ({voice_name}). Пришлю аудио, как будет готово.",
-                reply_markup=None,
-            )
-            st["mode"] = "idle"
-            st["tts"] = {}
-            st["ts"] = _now()
-            return {"ok": True}
-                
         # CHAT: обычный текстовый ответ (с памятью только для режима ИИ-чата)
         if st.get("mode") == "chat":
             if st.get("ai_chat_mode") != "chat":
@@ -21626,7 +22308,7 @@ def _seedance25_update_needs_shared_lookup(update: Dict[str, Any]) -> bool:
     callback = update.get("callback_query")
     if isinstance(callback, dict):
         data = str(callback.get("data") or "").strip()
-        return data.startswith(("seedance_prompt:", "seedance_refs:", "seedance25_confirm:", "seedance25_again:"))
+        return data.startswith(("seedance_prompt:", "seedance_refs:", "seedance25_confirm:", "seedance25_again:", "video_again:"))
     message = update.get("message") or update.get("edited_message") or {}
     if not isinstance(message, dict):
         return False
@@ -21687,6 +22369,10 @@ async def process_telegram_update(update: Dict[str, Any], *, notify_draft_error:
             replace_requested = (
                 callback_data == "seedance_refs:replace" or callback_data.startswith("seedance_refs:replace:")
             )
+            repeat_confirm = (
+                callback_data.startswith("seedance25_confirm:run:")
+                and (st.get("seedance_settings") or {}).get("telegram_repeat_draft") is True
+            )
             if lookup or reset_requested or local_draft:
                 message = update.get("message") or update.get("edited_message") or {}
                 text = _telegram_message_text(message)
@@ -21694,22 +22380,30 @@ async def process_telegram_update(update: Dict[str, Any], *, notify_draft_error:
                     chat_id, user_id, update,
                     required=(
                         local_draft or reset_requested or replace_requested
-                        or callback_data.startswith("seedance25_again:") or _seedance25_webapp_selection(message)
+                        or callback_data.startswith(("seedance25_again:", "video_again:"))
+                        or _seedance25_webapp_selection(message)
                     ),
                     navigation=text.startswith("/start") or _is_nav_or_menu_text(text),
                 )
             # The shared draft can have changed since this worker cached its local draft.
-            if draft_lock_owner and lookup and (not local_draft or replace_requested):
+            if draft_lock_owner and lookup and (not local_draft or replace_requested or repeat_confirm):
                 restored = await _seedance25_restore_shared_draft(
-                    chat_id, user_id, st, force_reload=replace_requested,
+                    chat_id, user_id, st, force_reload=replace_requested or repeat_confirm,
                 )
+                if repeat_confirm and not restored:
+                    await _seedance25_send_required(
+                        chat_id, "Это подтверждение уже недоступно. Открой модель заново.", sync_active_draft=False,
+                    )
+                    return {"ok": True}
                 if replace_requested and (
                     not restored
                     or not _seedance25_matches_reference_replacement(
                         st, callback_data.removeprefix("seedance_refs:replace:"),
                     )
                 ):
-                    await _seedance25_send_required(chat_id, "Эта кнопка относится к другому черновику.")
+                    await _seedance25_send_required(
+                        chat_id, "Эта кнопка относится к другому черновику.", sync_active_draft=False,
+                    )
                     return {"ok": True}
                 if restored:
                     logging.info(
