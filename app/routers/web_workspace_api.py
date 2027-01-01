@@ -2369,6 +2369,21 @@ async def _sync_workspace_generation_by_task(user_id: int, task_id: Optional[str
         normalized.get("download_url"),
         normalized.get("output_url"),
     )
+    stored = (
+        _get_workspace_generation_by_task(user_id, task_id_text)
+        if db_status == "completed" and provider_video_url else None
+    )
+    if db_status == "completed" and provider_video_url and not (stored and stored.get("storage_path")):
+        import video_moderation as moderation
+
+        try:
+            await moderation.review_delivery(provider_video_url)
+        except moderation.VideoModerationDenied as exc:
+            normalized.clear()
+            normalized.update(task_id=task_id_text, status="failed", error_message=str(exc))
+            db_status = patch["status"] = "failed"
+            patch["provider_video_url"] = None
+            provider_video_url = None
     if provider_video_url:
         patch["provider_video_url"] = provider_video_url
 
@@ -3611,7 +3626,7 @@ async def _run_workspace_video_job(
             if status != "completed":
                 raise RuntimeError(f"Unexpected Sora status: {status}")
             video_bytes = await _sora_download_video_workspace(provider_task_id)
-            await moderation.review_bytes(video_bytes, video=True)
+            await moderation.review_output_bytes(video_bytes)
             await _finalize_workspace_generation_from_bytes(
                 generation_id=generation_id,
                 user_id=user_id,

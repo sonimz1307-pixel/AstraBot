@@ -7,6 +7,7 @@ import os
 import shutil
 from time import monotonic
 from pathlib import Path
+from video_moderation import VideoModerationDenied
 from tempfile import TemporaryDirectory
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -230,6 +231,8 @@ def _settle(ww, uid, generation_id, tokens, fingerprint, action):
 
 
 async def _archive_exact_video(ww, uid, generation_id, url, duration, resolution, *, require_audio=False):
+    from video_moderation import review_output_file
+
     source, _, _ = await ww._download_video_to_tempfile(url)
     try:
         with TemporaryDirectory(prefix="nabex-magi2-") as directory:
@@ -241,6 +244,7 @@ async def _archive_exact_video(ww, uid, generation_id, url, duration, resolution
             if require_audio:
                 options.update(require_audio=True, upscale_1080p=True)
             path = await fit_duration(Path(source), output, duration, **options)
+            await review_output_file(str(path))
             if resolution == "4K":
                 print(f"MAGI-2 4K encode finished generation={generation_id} seconds={monotonic() - started:.3f}", flush=True)
             uploaded = await asyncio.to_thread(
@@ -359,7 +363,7 @@ async def process(job):
             return True
         options = {"require_audio": True} if model == muse.MODEL else {}
         await _archive_exact_video(ww, uid, generation_id, url, request["duration"], resolution, **options)
-    except (transport.ToAPIsFailed, InvalidMagi2Video) as exc:
+    except (transport.ToAPIsFailed, InvalidMagi2Video, VideoModerationDenied) as exc:
         await _refund(ww, uid, generation_id, tokens, fingerprint, exc)
     return False
 
@@ -387,6 +391,6 @@ async def process_export(job):
         url = await transport.resume(row["task_id"], model=model)
         options = {"require_audio": True} if model == muse.MODEL else {}
         await _archive_exact_video(ww, uid, generation_id, url, int(row["duration_sec"]), "4K", **options)
-    except (transport.ToAPIsFailed, InvalidMagi2Video) as exc:
+    except (transport.ToAPIsFailed, InvalidMagi2Video, VideoModerationDenied) as exc:
         await _refund(ww, uid, generation_id, int(job["cost_tokens"]), job["billing_fingerprint"], exc)
     return True
