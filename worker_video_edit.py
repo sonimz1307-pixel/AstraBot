@@ -62,7 +62,7 @@ async def _handle(job: Dict[str, Any], sem: asyncio.Semaphore) -> None:
             print(f"[video_edit] failed kind={kind or 'unknown'} job={job_id} error={exc}", flush=True)
 
 
-async def main() -> None:
+async def _legacy_worker() -> None:
     queue_names = _queue_names()
     print(
         f"[video_edit] worker started queues={queue_names} concurrency={MAX_CONCURRENCY}",
@@ -85,6 +85,16 @@ async def main() -> None:
         tasks.add(task)
         done = {t for t in tasks if t.done()}
         tasks -= done
+
+
+async def main() -> None:
+    import video_voiceover
+    from seedance_standard_toapis import consume
+
+    if video_voiceover.enabled():
+        await asyncio.gather(_legacy_worker(), consume(video_voiceover.QUEUE, video_voiceover.process))
+    else:
+        await _legacy_worker()
 
 
 if __name__ == "__main__":
