@@ -65,7 +65,7 @@ try {
           promptMaxLength: prompt?.maxLength,
           promptCounter: prompt?.closest('.workspace-prompt-card')
             ?.querySelector('.workspace-prompt-counter')?.textContent?.trim(),
-          modelIds: Object.keys(registry.models).sort(),
+          modelIds: Array.from(document.querySelector('#video_model').options, (option) => option.value).sort(),
           modeIds: Object.keys(registry.models['seedance25-720p'].modes).sort(),
           telegramWidgetPresent: !!document.querySelector(
             'script[src*="oauth.telegram.org"], iframe[src*="oauth.telegram.org"]'
@@ -253,6 +253,35 @@ try {
       assert.deepEqual(telegramRequests, [], 'Preview must not request the external Telegram widget');
       assert.deepEqual(apiRequests, [], 'Preview must not call API endpoints or start a generation');
       assert.deepEqual(pageErrors, [], 'Preview must not produce browser JavaScript errors');
+
+      const quotedModels = { 'seedance26-720p': 25, 'seedance26-1080p': 61, 'seedance26-4k': 98 };
+      await page.evaluate((quotes) => {
+        state.me = {
+          ...state.me,
+          seedance26_token_table: Object.fromEntries(
+            Object.entries(quotes).map(([model, tokens]) => [model, { '5,0': tokens }]),
+          ),
+        };
+        state.video.mode = 'text_to_video';
+        state.video.duration = 5;
+        render();
+      }, quotedModels);
+      const options = await page.locator('#video_model option').evaluateAll(
+        (nodes) => nodes.map((node) => node.value),
+      );
+      assert.deepEqual(options.sort(), [...snapshot.modelIds, ...Object.keys(quotedModels)].sort());
+      for (const [model, tokens] of Object.entries(quotedModels)) {
+        await page.locator('#video_model').evaluate((select, nextModel) => {
+          select.value = nextModel;
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+        }, model);
+        await page.waitForFunction((nextModel) => state.video.model === nextModel, model);
+        const quote = await page.evaluate(() => getVideoRunCost());
+        assert.equal(quote.known, true);
+        assert.equal(quote.tokens, tokens);
+      }
+      assert.deepEqual(apiRequests, [], 'Price display must work without submitting a generation');
+      assert.deepEqual(pageErrors, [], 'Seedance 2.6 quotes must not cause browser errors');
 
       console.log(viewport.width + 'x' + viewport.height + ': Seedance 2.5 preview loaded, UTF-16 counter correct, generation locked, no Telegram/API requests.');
     } finally {

@@ -9,6 +9,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import httpx
+import seedance26
 
 from kling_flow import KlingFlowError, upload_bytes_to_supabase
 
@@ -105,6 +106,8 @@ class Seedance25TaskPendingError(Seedance25KieError):
 
 def normalize_seedance25_model(value: Any, default: str = "seedance25-720p") -> str:
     raw = str(value or default).strip().lower().replace("_", "-")
+    if raw in seedance26.MODELS:
+        return raw
     aliases = {
         "480": "seedance25-480p",
         "480p": "seedance25-480p",
@@ -176,7 +179,8 @@ def normalize_seedance25_resolution(value: Any, default: str = "720p") -> str:
 
 
 def seedance25_resolution(model: Any) -> str:
-    return SEEDANCE25_RESOLUTIONS[normalize_seedance25_model(model)]
+    normalized = normalize_seedance25_model(model)
+    return seedance26.MODELS[normalized] if normalized in seedance26.MODELS else SEEDANCE25_RESOLUTIONS[normalized]
 
 
 def seedance25_billable_input_video_seconds(value: Any) -> int:
@@ -193,6 +197,10 @@ def seedance25_tokens_for_duration(model: Any, duration: Any, *, input_video_dur
     normalized_model = normalize_seedance25_model(model)
     output_seconds = seedance25_output_seconds(duration, input_video_duration_sec=input_video_duration_sec)
     input_seconds = seedance25_billable_input_video_seconds(input_video_duration_sec)
+    if normalized_model in seedance26.MODELS:
+        return seedance26.quote(
+            normalized_model, output_seconds=output_seconds, input_video_seconds=input_seconds,
+        )["tokens"]
     if input_seconds > 0:
         rate = SEEDANCE25_RETAIL_TOKENS_PER_BILLABLE_SEC_WITH_VIDEO[normalized_model]
         return max(1, int(math.ceil(float(input_seconds + output_seconds) * float(rate)))) + SEEDANCE25_RETAIL_EXTRA_TOKENS
@@ -206,6 +214,20 @@ def seedance25_pricing_breakdown(model: Any, duration: Any, *, input_video_durat
     input_seconds = seedance25_billable_input_video_seconds(input_video_duration_sec)
     has_video_input = input_seconds > 0
     billable_seconds = input_seconds + output_seconds if has_video_input else output_seconds
+    if normalized_model in seedance26.MODELS:
+        priced = seedance26.quote(normalized_model, output_seconds=output_seconds, input_video_seconds=input_seconds)
+        return {
+            **priced,
+            "model": normalized_model,
+            "duration": output_seconds,
+            "api_duration": normalize_seedance25_duration(duration),
+            "video_editing": normalize_seedance25_duration(duration) == -1,
+            "input_video_seconds": input_seconds,
+            "billable_seconds": billable_seconds,
+            "has_video_input": has_video_input,
+            "retail_rub": priced["retail_kopecks"] / 100,
+            "generate_audio": True,
+        }
     retail_rate = (
         SEEDANCE25_RETAIL_TOKENS_PER_BILLABLE_SEC_WITH_VIDEO[normalized_model]
         if has_video_input
@@ -541,9 +563,19 @@ async def wait_seedance25_toapis_task(task_id: str, model: str) -> str:
 
 async def _run_task(*, input_payload: Dict[str, Any], on_task_id: Optional[Callable[[str], Any]] = None, resume_task_id: str = "", toapis_job_id: str = "") -> str:
     task_id = str(resume_task_id or "").strip()
+    model26 = input_payload.get("_seedance26_model")
+    if model26:
+        if task_id:
+            return await wait_seedance25_toapis_task(task_id, model26)
+        if not toapis_job_id:
+            raise Seedance25TaskFailedError("Seedance 2.6 requires a stable ToAPIs job ID")
+        if input_payload["duration"] == -1:
+            input_payload = {**input_payload, "video_operation": "edit"}
+        elif any(input_payload.get(f"reference_{media}_urls") for media in ("image", "video", "audio")):
+            input_payload = {**input_payload, "omni_reference_task_type": "reference"}
     if toapis_job_id:
         import seedance_standard_toapis as adapter
-        model = normalize_seedance25_model(input_payload["resolution"])
+        model = model26 or normalize_seedance25_model(input_payload["resolution"])
         if task_id:
             return await wait_seedance25_toapis_task(task_id, model)
 
@@ -572,7 +604,7 @@ async def _run_task(*, input_payload: Dict[str, Any], on_task_id: Optional[Calla
 
 
 def _base_payload(*, prompt: Any, model: Any, duration: Any, aspect_ratio: Any) -> Dict[str, Any]:
-    return {
+    payload = {
         "prompt": _clean_prompt(prompt),
         "return_last_frame": False,
         "generate_audio": True,
@@ -582,6 +614,9 @@ def _base_payload(*, prompt: Any, model: Any, duration: Any, aspect_ratio: Any) 
         "output_format": "mp4",
         "web_search": False,
     }
+    if model in seedance26.MODELS:
+        payload["_seedance26_model"] = model
+    return payload
 
 
 async def run_seedance25_text_to_video(*, model: Any = None, resolution: Any = None, prompt: str, duration: Any, aspect_ratio: Any = "adaptive", on_task_id: Optional[Callable[[str], Any]] = None, resume_task_id: str = "", toapis_job_id: str = "") -> str:
@@ -692,5 +727,7 @@ def seedance25_resolution_from_model(model: Any) -> str:
 
 def seedance25_tokens_for_run(resolution_or_model: Any, duration: Any, *, input_video_duration_sec: Any = 0) -> int:
     raw = str(resolution_or_model or "").strip().lower()
+    if raw in seedance26.MODELS:
+        return seedance25_tokens_for_duration(raw, duration, input_video_duration_sec=input_video_duration_sec)
     model = "seedance25-480p" if "480" in raw else "seedance25-720p"
     return seedance25_tokens_for_duration(model, duration, input_video_duration_sec=input_video_duration_sec)

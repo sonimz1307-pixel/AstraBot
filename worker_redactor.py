@@ -16,6 +16,7 @@ install_secret_log_redaction()
 from app.services.site_builder_service import process_site_job
 from billing_db import add_tokens, ledger_ref_exists, supabase as billing_supabase
 from seedance25_billing import refund_seedance25_once
+from seedance26 import MODELS as SEEDANCE26_MODELS
 from free_plan_limits import FEATURE_CHAT, release_free_usage
 from kling3_kie_flow import KIE_API_TOKEN
 from kling3_kie_recovery import (
@@ -1213,7 +1214,8 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
 
     if chat_id:
         try:
-            await tg_send_video_url(chat_id, video_url, caption="✅ Seedance 2.5 готов")
+            version = "2.6" if model in SEEDANCE26_MODELS else "2.5"
+            await tg_send_video_url(chat_id, video_url, caption=f"✅ Seedance {version} готов")
         except Exception as delivery_exc:
             delivery_attempts += 1
             if job_id:

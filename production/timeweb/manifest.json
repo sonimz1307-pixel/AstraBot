@@ -47,9 +47,9 @@
       "bytes": 18514
     },
     "app.js": {
-      "sha256": "95f03f67b7e0a9828aebde5b8ae128db27b012ef9e7cc67a77673243dcfea0c5",
-      "bytes": 656988,
-      "previous_sha256": "c852dcc9057ea519ca8cbead1e72e52b75b4cb823fb53592f6949d7423a4fafe"
+      "sha256": "4d1d922edc79eb20e269c88bf658c3f227577fbfe28b2a0e82c6776e9d6cd4c9",
+      "bytes": 659457,
+      "previous_sha256": "95f03f67b7e0a9828aebde5b8ae128db27b012ef9e7cc67a77673243dcfea0c5"
     },
     "blog/ai-video-dlya-reklamy-i-marketpleysov-kak-bystro-sdelat-product-video/index.html": {
       "sha256": "429d6a3026a8a5365bdff333b66579c465c7c36e91c040c6b28e226e1c41cd64",
@@ -200,9 +200,9 @@
       "bytes": 54
     },
     "index.html": {
-      "sha256": "b0185d42a8b07f639d68ab87bb1588f4be3d64db596208d3c4b6a6957ae686b4",
-      "bytes": 97009,
-      "previous_sha256": "1bb8c970b78bcc90fc2895391e1165085e06d7526ac78792994d4c445e05389a"
+      "sha256": "affe1de1a3fd0bab149cb9092ccacfd8408141343707e0c6dd187837ef5ac6d3",
+      "bytes": 97020,
+      "previous_sha256": "b0185d42a8b07f639d68ab87bb1588f4be3d64db596208d3c4b6a6957ae686b4"
     },
     "kling4/app.js": {
       "sha256": "7b6372c65d489af9968aefc1cfc9a48b2071d11df56aa41b9783041474a3787d",
@@ -269,8 +269,9 @@
       "bytes": 4567
     },
     "nabex-workspace-loader.js": {
-      "sha256": "ac723f485ffa69a532ea34f442b3bd5b30dd1cbc9450946e62a0d54a1d0a3609",
-      "bytes": 4679
+      "sha256": "bb6a4d7c453bb8272aa377566550ebc2862c3a78e164433a97dbf933a9dd3bb6",
+      "bytes": 4690,
+      "previous_sha256": "ac723f485ffa69a532ea34f442b3bd5b30dd1cbc9450946e62a0d54a1d0a3609"
     },
     "nabex-workspace-module-registry-pr77.js": {
       "sha256": "48e65d75da46557545d6b682dc4d20d8cbd67f7b62c414dcba82c79528fb6a47",

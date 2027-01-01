@@ -745,6 +745,14 @@ const VIDEO_REGISTRY = {
           omni_reference: { name: 'Omni Reference', fields: ['prompt', 'referenceImages', 'referenceVideos', 'referenceAudios'] },
         },
       },
+      ...Object.fromEntries(['720p', '1080p', '4k'].map((quality) => [`seedance26-${quality}`, {
+        name: `Seedance 2.6 · ${quality === '4k' ? '4K' : quality}`,
+        backend: 'live',
+        modes: {
+          text_to_video: { name: 'Text → Video', fields: ['prompt'] },
+          omni_reference: { name: 'Omni Reference', fields: ['prompt', 'referenceImages', 'referenceVideos', 'referenceAudios'] },
+        },
+      }])),
     },
   },
   pixverse_c1: {
@@ -2861,7 +2869,9 @@ function syncVideoSelection() {
     if (!allowedDurations.includes(String(state.video.duration || '5'))) state.video.duration = '5';
     const allowedAspectRatios = ['1:1', '4:3', '3:4', '16:9', '9:16', '21:9'];
     if (!allowedAspectRatios.includes(String(state.video.aspectRatio || ''))) state.video.aspectRatio = '16:9';
-    state.video.resolution = state.video.model === 'seedance25-480p' ? '480p' : '720p';
+    state.video.resolution = isSeedance26Model()
+      ? state.video.model.slice('seedance26-'.length)
+      : state.video.model === 'seedance25-480p' ? '480p' : '720p';
     state.video.enableAudio = true;
   }
   if (provider === 'pixverse_c1') {
@@ -3410,6 +3420,27 @@ function getVideoRunCost() {
   const quality = String(state.video.quality || 'pro').toLowerCase();
   const model = state.video.model;
   if (state.video.provider === 'seedance25') {
+    if (isSeedance26Model(model)) {
+      const quotes = state.me?.seedance26_token_table?.[model] || {};
+      const videoRefs = getFile('video.referenceVideos');
+      const hasVideo = state.video.mode === 'omni_reference' && Array.isArray(videoRefs) && videoRefs.some((item) => item?.file);
+      const seconds = duration || 5;
+      if (!hasVideo) {
+        const tokens = quotes[`${seconds},0`];
+        if (tokens > 0) return { known: true, tokens, label: `${tokens} ток.` };
+      } else {
+        const candidates = Object.entries(quotes).filter(([key]) => {
+          const [output, input] = key.split(',').map(Number);
+          return input > 0 && (seconds === -1 ? output === input : output === seconds);
+        }).map(([, tokens]) => tokens);
+        if (candidates.length) {
+          const tokens = Math.max(...candidates);
+          return { known: true, tokens, label: `до ${tokens} ток.`,
+                   helper: 'Точное списание зависит от длительности входного видео.' };
+        }
+      }
+      return { known: false, label: 'Тариф недоступен', helper: 'Для этих параметров пока нет подтверждённой цены.' };
+    }
     if (!SEEDANCE25_WORKSPACE_TARIFF_APPROVED) {
       return {
         known: false,
@@ -3515,13 +3546,13 @@ function getVideoRunCost() {
 
 function isVideoRunLocked() {
   const status = String(state.video.lastStatus || '').toLowerCase();
-  return !!state.video.isGenerating || (state.video.provider === 'kling45' && state.me?.kling45_pilot_enabled !== true) || (state.video.provider === 'happywan' && !happyWanTextToVideoAllowed()) || (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
+  return !!state.video.isGenerating || (state.video.provider === 'kling45' && state.me?.kling45_pilot_enabled !== true) || (state.video.provider === 'happywan' && !happyWanTextToVideoAllowed()) || (state.video.provider === 'seedance25' && !isSeedance26Model() && SEEDANCE25_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
 }
 
 function videoRunButtonLabel() {
   if (state.video.provider === 'kling45') return getVideoRunCost().label;
   if (state.video.provider === 'happywan' && !happyWanTextToVideoAllowed()) return getVideoRunCost().label;
-  if (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) return getVideoRunCost().label;
+  if (state.video.provider === 'seedance25' && !isSeedance26Model() && SEEDANCE25_PREVIEW) return getVideoRunCost().label;
   if (isVideoRunLocked()) return '⏳ Генерация...';
   const cost = getVideoRunCost();
   if (cost.known) return cost.label;
@@ -8312,10 +8343,16 @@ function renderChatInspector() {
 }
 
 
+function isSeedance26Model(model = state.video.model) {
+  return /^seedance26-(720p|1080p|4k)$/.test(String(model || ''));
+}
+
 function renderVideoInspector() {
   syncVideoSelection();
-  const providerOptions = Object.entries(VIDEO_REGISTRY).filter(([id]) => id !== 'magi2' || state.me?.magi25_workspace_enabled === true || state.me?.magi2_workspace_enabled === true || state.video.provider === id).map(([id, provider]) => `<option value="${escapeHtml(id)}" ${state.video.provider === id ? 'selected' : ''}>${escapeHtml(provider.name)}</option>`).join('');
-  const modelOptions = Object.entries(videoProviderConfig().models).map(([id, model]) => `<option value="${escapeHtml(id)}" ${state.video.model === id ? 'selected' : ''}>${escapeHtml(model.name)}</option>`).join('');
+  const providerOptions = Object.entries(VIDEO_REGISTRY).filter(([id]) => id !== 'magi2' || state.me?.magi25_workspace_enabled === true || state.me?.magi2_workspace_enabled === true || state.video.provider === id).map(([id, provider]) => `<option value="${escapeHtml(id)}" ${state.video.provider === id ? 'selected' : ''}>${escapeHtml(id === 'seedance25' && Object.keys(state.me?.seedance26_token_table || {}).length ? 'Seedance 2.5 / 2.6' : provider.name)}</option>`).join('');
+  const modelOptions = Object.entries(videoProviderConfig().models)
+    .filter(([id]) => !isSeedance26Model(id) || Object.keys(state.me?.seedance26_token_table?.[id] || {}).length)
+    .map(([id, model]) => `<option value="${escapeHtml(id)}" ${state.video.model === id ? 'selected' : ''}>${escapeHtml(model.name)}</option>`).join('');
   const modeOptions = Object.entries(videoModelConfig().modes).map(([id, mode]) => {
     const preview = state.video.provider === 'happywan' &&
       state.me?.happywan_workspace_text_to_video_enabled === true && id !== 'text_to_video';
@@ -8532,7 +8569,9 @@ function renderVideoModeFields(model) {
     }
     const durations = Array.from({ length: 27 }, (_, index) => index + 4).map((value) => [String(value), `${value} sec`]);
     addFields(`${fieldSelect('Duration', 'video_duration', state.video.duration || '5', durations)}${fieldSelect('Aspect ratio', 'video_aspectRatio', state.video.aspectRatio || '16:9', [['1:1','1:1'],['4:3','4:3'],['3:4','3:4'],['16:9','16:9'],['9:16','9:16'],['21:9','21:9']])}`);
-    parts.push(`<div class="inspector-card"><div class="help-text">KIE подтвердил максимум 20 480 символов, но не уточнил подсчёт emoji. NABEX использует консервативный счётчик UTF-16. Тариф: 480p — 2 ток./сек, 720p — 4,5 ток./сек + 1 токен за запуск. Для видео-референсов учитывается входная длительность.${SEEDANCE25_PREVIEW ? ' Генерации отключены до проверки.' : ''}</div></div>`);
+    if (!isSeedance26Model()) {
+      parts.push(`<div class="inspector-card"><div class="help-text">KIE подтвердил максимум 20 480 символов, но не уточнил подсчёт emoji. NABEX использует консервативный счётчик UTF-16. Тариф: 480p — 2 ток./сек, 720p — 4,5 ток./сек + 1 токен за запуск. Для видео-референсов учитывается входная длительность.${SEEDANCE25_PREVIEW ? ' Генерации отключены до проверки.' : ''}</div></div>`);
+    }
     return parts.join('');
   }
 
@@ -10382,8 +10421,12 @@ async function runVideo() {
     toast('info', 'HappyWan · Preview', 'Запуск в этом режиме пока недоступен.');
     return;
   }
-  if (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) {
+  if (state.video.provider === 'seedance25' && !isSeedance26Model() && SEEDANCE25_PREVIEW) {
     toast('info', 'Seedance 2.5 · Preview', 'Модель добавлена в Workspace для проверки интерфейса и лимита. Генерации и списания пока отключены.');
+    return;
+  }
+  if (state.video.provider === 'seedance25' && isSeedance26Model() && !getVideoRunCost().known) {
+    toast('info', 'Seedance 2.6', 'Нет подтверждённой цены для этих параметров.');
     return;
   }
   if (state.video.provider === 'seedance25' && state.video.prompt.trim().length > 20480) {

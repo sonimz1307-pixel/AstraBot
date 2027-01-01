@@ -1,4 +1,5 @@
 import ast
+import json
 import os
 import shutil
 import subprocess
@@ -521,6 +522,46 @@ class Seedance25WorkspaceEarlyGateTests(unittest.IsolatedAsyncioTestCase):
         enqueue.assert_not_called()
         upload_record.assert_not_called()
         upload_image.assert_not_called()
+
+    async def test_seedance26_admission_preserves_all_qualities_and_replays_without_billing(self):
+        prices = json.dumps({
+            "nabex_token_kopecks": 1000,
+            "payment_fee_bps": 300,
+            "toapis_cost_kopecks": {"720p": {"5,0": 6501}, "1080p": {"5,0": 9000}, "4k": {"5,0": 16000}},
+        })
+        rows = {}
+
+        def store(row):
+            rows[row["id"]] = row
+            return row["id"]
+
+        user = {"telegram_user_id": 123}
+        with (
+            patch.dict(os.environ, {"SEEDANCE26_PRICE_TABLE": prices}),
+            patch.object(workspace_api, "get_workspace_generation_row", side_effect=lambda _, key: rows.get(key)),
+            patch.object(workspace_api, "_insert_workspace_generation", side_effect=store),
+            patch.object(workspace_api, "ensure_user_row"),
+            patch.object(workspace_api, "get_balance", return_value=100),
+            patch.object(workspace_api, "charge_seedance25_once", return_value={"charged": True}) as debit,
+            patch.object(workspace_api, "enqueue_reliable_job", new_callable=AsyncMock) as enqueue,
+        ):
+            for quality, expected in (("720p", 13), ("1080p", 18), ("4k", 31)):
+                model = f"seedance26-{quality}"
+                fields = {
+                    "provider": "seedance25", "model": model, "mode": "text_to_video",
+                    "duration": "5", "resolution": quality, "prompt": "Test paper boat",
+                    "client_request_id": f"fixture-{model}", "max_tokens": str(expected),
+                }
+                first = await workspace_api.workspace_video_run(FakeRequest(fields), user)
+                self.assertEqual(first["cost_tokens"], expected)
+                self.assertEqual(debit.call_args.args[1], expected)
+                job = enqueue.await_args.args[0]
+                self.assertEqual((job["model"], job["resolution"], job["seedance_backend"]), (model, quality, "toapis"))
+                repeated = await workspace_api.workspace_video_run(FakeRequest(fields), user)
+                self.assertEqual(repeated["generation_id"], first["generation_id"])
+                self.assertEqual(repeated["cost_tokens"], 0)
+        self.assertEqual(debit.call_count, 3)
+        self.assertEqual(enqueue.await_count, 3)
 
 
 class Seedance25MediaReferenceTests(unittest.TestCase):

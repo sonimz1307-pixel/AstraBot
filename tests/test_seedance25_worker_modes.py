@@ -1,11 +1,82 @@
 """Seedance 2.5 Telegram worker mode routing tests; no provider calls are made."""
+import json
+import os
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
+from uuid import uuid4
 
+import httpx
+import redis.asyncio
+import queue_redis
+import seedance_standard_toapis
 import worker_redactor
 
 
 class Seedance25WorkerModeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_seedance26_sends_the_video_once_with_correct_model_and_caption(self):
+        for quality in ("720p", "1080p", "4k"):
+            with self.subTest(quality=quality):
+                await self._check_seedance26_delivery(quality)
+
+    async def _check_seedance26_delivery(self, quality):
+        job = {
+            "job_id": uuid4().hex, "chat_id": 42, "user_id": 42, "charge_tokens": 12,
+            "charge_ref_id": str(uuid4()), "mode": "text_to_video", "seedance_backend": "toapis",
+            "seedance_model": f"seedance26-{quality}", "duration": 5, "aspect_ratio": "16:9",
+            "prompt": "A calm cinematic shot.",
+        }
+        state = {}
+        submissions = []
+        task_id = "tsk_vid_telegram26"
+        video_url = "https://files.toapis.com/telegram26.mp4"
+
+        async def save_state(**kwargs):
+            state.update(kwargs["updates"])
+            return dict(state)
+
+        async def save_task(**kwargs):
+            state["task_id"] = kwargs["task_id"]
+
+        def provider(request):
+            if request.method == "POST":
+                submissions.append(json.loads(request.content))
+                return httpx.Response(200, json={"id": task_id})
+            self.assertTrue(request.url.path.endswith("/" + task_id))
+            return httpx.Response(200, json={
+                "id": task_id, "status": "completed", "result": {"data": [{"url": video_url}]},
+            })
+
+        redis_url = os.getenv("NABEX_TEST_REDIS_URL", "").strip()
+        if not redis_url:
+            self.skipTest("NABEX_TEST_REDIS_URL is not configured for this isolated test")
+        async with redis.asyncio.from_url(redis_url) as client:
+            await self._deliver_seedance26_fixture(client, job, provider, state, save_state, save_task, video_url)
+            await client.delete(f"nabex:seedance-toapis:submission:{job['job_id']}")
+
+        self.assertEqual(len(submissions), 1)
+        self.assertEqual(submissions[0]["model"], "seedance-2-6")
+        self.assertEqual(submissions[0]["resolution"], quality)
+        self.assertEqual(state["task_id"], task_id)
+        self.assertEqual(state["terminal"], "completed")
+
+    async def _deliver_seedance26_fixture(self, client, job, provider, state, save_state, save_task, video_url):
+        with (
+            patch.object(queue_redis, "get_redis", new=AsyncMock(return_value=client)),
+            patch.object(seedance_standard_toapis, "_client", side_effect=lambda _:
+                         httpx.AsyncClient(transport=httpx.MockTransport(provider))),
+            patch.object(worker_redactor, "get_reliable_job_state", new=AsyncMock(side_effect=lambda **_: dict(state))),
+            patch.object(worker_redactor, "set_reliable_job_state", new=AsyncMock(side_effect=save_state)),
+            patch.object(worker_redactor, "_seedance25_load_task_id_from_ledger", return_value=""),
+            patch.object(worker_redactor, "_seedance25_persist_tg_task_id_reliably", new=AsyncMock(side_effect=save_task)),
+            patch.object(worker_redactor, "_seedance25_refund_once", new=AsyncMock()) as refund,
+            patch.object(worker_redactor, "tg_send_video_url", new=AsyncMock()) as send_video,
+        ):
+            await worker_redactor._handle_seedance25(job)
+            await worker_redactor._handle_seedance25(dict(job))
+
+        send_video.assert_awaited_once_with(42, video_url, caption="✅ Seedance 2.6 готов")
+        refund.assert_not_awaited()
+
     async def test_image_to_video_uploads_image_and_uses_reference_api(self):
         job = {
             "job_id": "seedance25-test-job",

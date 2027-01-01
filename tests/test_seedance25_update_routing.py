@@ -2,14 +2,24 @@
 import ast
 import asyncio
 import copy
+import hashlib
 import json
+import os
 import re
 import time
 import unittest
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
+
+import seedance26
+from seedance_25_kie import (
+    normalize_seedance25_duration,
+    seedance25_prompt_length,
+    seedance25_resolution_from_model,
+    seedance25_tokens_for_run,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,13 +36,17 @@ ROUTER = definitions("main.py", """
     process_telegram_update _telegram_update_actor _telegram_update_message_marker
     _seedance25_update_needs_shared_lookup _seedance25_update_is_reset _seedance25_webapp_selection
     _seedance25_selection _telegram_message_text _telegram_rich_message_to_plain
-    _normalize_btn_text _is_nav_or_menu_text _ensure_state _get_user_key _seedance25_is_active
+    _normalize_btn_text _tg_main_menu_button_alias _is_nav_or_menu_text _ensure_state _get_user_key _seedance25_is_active
     _seedance25_acquire_draft_update_lock _seedance25_restore_shared_draft _seedance25_apply_shared_draft
     _forget_processed_message_for_retry _TelegramDraftRoutingError _Seedance25DraftRestoreError
     _Seedance25DraftPersistenceError
 """)
 LOCK = definitions("queue_redis.py", "try_lock_seedance25_draft _seedance25_draft_key _generation_lock_key")
 WORKER = definitions("worker_tg_update.py", "_handle_job")
+CONFIRMATION = definitions("main.py", """
+    _seedance25_confirm_kb _seedance25_confirmation_matches_callback _seedance25_draft_fingerprint
+    _seedance25_confirmation_for_draft _seedance_start_generation_from_prompt
+""")
 
 
 def message(**fields):
@@ -62,6 +76,41 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.notice = self.s["_seedance25_send_required"]
         self.release = self.s["_seedance25_release_draft_update_lock"]
 
+    async def test_seedance26_telegram_displays_each_tariff_and_requotes_before_charge(self):
+        notice = AsyncMock()
+        charge = AsyncMock()
+        scope = dict(
+            globals(), _now=time.time, _seedance25_send_required=notice,
+            _seedance25_charge_with_lease=charge, _busy_start=Mock(), _busy_is_active=Mock(return_value=False),
+            _seedance_uses_kie_backend=Mock(return_value=True),
+            _seedance_setting_int=lambda settings, key, default, **_: int(settings.get(key, default)),
+            _seedance_prompt_limit_from_settings=Mock(return_value=2000),
+        )
+        exec(CONFIRMATION, scope)
+        handler = scope["_seedance_start_generation_from_prompt"]
+        price_table = Path(__file__).with_name("fixtures") / "seedance26_staging_tariffs.json"
+        tariffs = {"720p": (25, 29), "1080p": (61, 65), "4k": (98, 103)}
+        for quality, (old_tokens, new_tokens) in tariffs.items():
+            with self.subTest(quality=quality):
+                settings = {"provider_kind": "seedance25", "seedance_model": f"seedance26-{quality}", "duration": 5}
+                state = {"mode": "seedance_t2v", "seedance_settings": settings}
+                table = json.loads(price_table.read_text(encoding="utf-8"))
+                with patch.dict(os.environ, {"SEEDANCE26_PRICE_TABLE": json.dumps(table)}):
+                    self.assertEqual(await handler(8, 9, state, "A paper boat"), {"ok": True})
+                self.assertIn(f"Качество: {quality}", notice.await_args.args[1])
+                self.assertIn(f"Стоимость: {old_tokens} токенов", notice.await_args.args[1])
+                callback = notice.await_args.kwargs["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+                self.assertTrue(scope["_seedance25_confirmation_matches_callback"](state, callback))
+                self.assertEqual(state["seedance25_confirmation"]["cost_tokens"], old_tokens)
+
+                table["toapis_cost_kopecks"][quality]["5,0"] += 2000
+                with patch.dict(os.environ, {"SEEDANCE26_PRICE_TABLE": json.dumps(table)}):
+                    self.assertEqual(await handler(8, 9, state, "A paper boat", confirmed=True), {"ok": True})
+                self.assertEqual(state["seedance25_confirmation"]["cost_tokens"], new_tokens)
+                self.assertIn(f"Стоимость: {new_tokens} токенов", notice.await_args.args[1])
+        charge.assert_not_awaited()
+        scope["_busy_start"].assert_not_called()
+
     async def test_idle_message_reaches_normal_handler_without_a_draft_lease(self):
         self.client.eval.return_value = -1
         for fields, navigation in [({"text": "/start abc"}, 1), ({"text": "💰 Баланс"}, 1),
@@ -81,7 +130,8 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
     async def test_seedance_webapp_reserves_lease_before_creating_first_snapshot(self):
         self.client.eval.return_value = 1
         for payload in ({"provider": "seedance_25"}, {"type": "seedance_settings", "variant": "2.5"},
-                        {"preset": "seedance25-480p"}):
+                        {"preset": "seedance25-480p"}, {"model": "seedance26-720p"},
+                        {"model": "seedance26-1080p"}, {"model": "seedance26-4k"}):
             self.s["STATE"].clear()
             def open_draft(_update):
                 self.s["_seedance25_apply_shared_draft"](self.s["STATE"][8, 9], snapshot())
