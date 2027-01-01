@@ -31,7 +31,6 @@ def enabled():
     return (
         os.getenv("RENDER_SERVICE_ID") in _STAGING_SERVICES
         and os.getenv("SUPABASE_URL", "").rstrip("/") == "https://" + _STAGING_STORAGE
-        and os.getenv("NABEX_STAGE_TOAPIS_STANDARD") == "1"
     )
 
 

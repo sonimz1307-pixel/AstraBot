@@ -212,7 +212,7 @@ async def fixture_video(ref, case):
 
 
 async def process(redis, channel, case):
-    from staging_video_moderation import review_bytes
+    from staging_video_moderation import VideoOutputRejected, review_bytes
 
     ref = identity(channel, case)
     state = QUEUE + ":" + ref
@@ -220,6 +220,11 @@ async def process(redis, channel, case):
         return
     await asyncio.to_thread(settle, ref)
     data = await fixture_video(ref, case)
+    if data is not None:
+        try:
+            await review_bytes(data)
+        except VideoOutputRejected:
+            data = None
     if data is None:
         await asyncio.to_thread(settle, ref, True)
         await asyncio.to_thread(settle, ref, True)
@@ -229,7 +234,6 @@ async def process(redis, channel, case):
         await redis.hset(state, mapping={"status":"refunded"})
         print(f"HAPPYWAN_ACCEPT {channel} failure debit=1 refunds=1 net=0", flush=True)
         return
-    await review_bytes(data)
     if channel == "site":
         await redis.set(QUEUE + ":video", data.hex())
     else:
@@ -261,6 +265,8 @@ async def confirmed_fixture_video(case):
 
 
 async def process_confirmed(redis, job):
+    from staging_video_moderation import VideoOutputRejected
+
     ref = job["job_id"]
     state = ui_state(ref)
     saved = await redis.hgetall(state)
@@ -275,7 +281,7 @@ async def process_confirmed(redis, job):
         await redis.hset(state, "charged_tokens", TEST_COST)
         try:
             data = await confirmed_fixture_video(job["case"])
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, VideoOutputRejected) as exc:
             print(f"HAPPYWAN_CONFIRMATION {ref} fixture_error={type(exc).__name__}", flush=True)
             data = None
         if data is not None:

@@ -175,9 +175,20 @@ async def process(job, *, on_task_id, refund, update, finalize, runner=None):
             raise RuntimeError('Kling 4.5 refund was not confirmed')
         await call(update, job['generation_id'], {'status': 'failed', 'error_message': 'Provider rejected; tokens refunded'})
         return False
-    # Result archival/delivery failures remain retryable; never refund an existing video.
+    from staging_video_moderation import VideoOutputRejected
+
+    # Transient archival failures remain retryable; a moderation refusal is terminal.
     try:
         await call(finalize, generation_id=job['generation_id'], user_id=uid, provider_video_url=url)
+    except VideoOutputRejected as exc:
+        if not await call(refund, uid, tokens, ref_id=job['charge_ref_id'],
+                          meta={'origin': 'workspace', 'job_id': job['job_id'], 'stage': 'moderation_denied'}):
+            raise RuntimeError('Kling 4.5 moderation refund was not confirmed') from exc
+        await call(update, job['generation_id'], {
+            'status': 'failed', 'provider_video_url': None, 'storage_path': None, 'error_code': 'moderation_denied',
+            'error_message': str(exc) + ' Токены возвращены.',
+        })
+        return False
     except Exception as exc:
         raise Kling45TaskPendingError('Kling 4.5 result delivery needs retry') from exc
     return True

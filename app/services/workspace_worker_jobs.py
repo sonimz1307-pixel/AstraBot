@@ -472,6 +472,8 @@ async def process_tg_kling45_video_job(
     )
     from kling45_runner import run_kling45_task_and_wait
 
+    from staging_video_moderation import VideoOutputRejected
+
     chat_id = int(job.get("chat_id") or 0)
     user_id = int(job.get("user_id") or 0)
     job_id = str(job.get("job_id") or "").strip()
@@ -510,23 +512,29 @@ async def process_tg_kling45_video_job(
             raise Kling45TaskPendingError("Kling 4.5 completed without a confirmed result URL")
         try:
             await _tg_send_video_url(chat_id, video_url, caption="✅ Kling 4.5 готов")
+        except VideoOutputRejected:
+            raise
         except Exception as exc:
             # Delivery can be retried by querying the same persisted provider task.
             raise Kling45TaskPendingError(f"Kling 4.5 result delivery needs retry: {exc}") from exc
         return True
-    except Kling45TaskFailedError as exc:
+    except (Kling45TaskFailedError, VideoOutputRejected) as exc:
+        stage = "moderation_denied" if isinstance(exc, VideoOutputRejected) else "provider_terminal_fail"
         refunded = await asyncio.to_thread(
             refund_kling45_once,
             user_id,
             charge_tokens,
             ref_id=charge_ref_id,
             meta={"origin": "telegram_kling45", "job_id": job_id,
-                  "stage": "provider_terminal_fail", "error": str(exc)[:300]},
+                  "stage": stage, "error": str(exc)[:300]},
         )
         if not refunded:
             raise RuntimeError("Kling 4.5 terminal failure refund was not confirmed") from exc
         try:
-            await _tg_send_message(chat_id, f"❌ Kling 4.5 не смог создать видео. Токены возвращены.\\n{str(exc)[:700]}")
+            if isinstance(exc, VideoOutputRejected):
+                await _tg_send_message(chat_id, f"❌ {exc}\nТокены возвращены.")
+            else:
+                await _tg_send_message(chat_id, f"❌ Kling 4.5 не смог создать видео. Токены возвращены.\\n{str(exc)[:700]}")
         except Exception:
             pass
         return False
@@ -577,6 +585,8 @@ async def process_tg_happywan_video_job(
         run_happywan_video,
         upload_happywan_reference_bytes,
     )
+
+    from staging_video_moderation import VideoOutputRejected
 
     chat_id = int(job.get("chat_id") or 0)
     user_id = int(job.get("user_id") or 0)
@@ -720,6 +730,8 @@ async def process_tg_happywan_video_job(
             raise HappyWanTaskPendingError(f"HappyWan returned no result URL for taskId={known_task_id or 'unknown'}")
         try:
             await _tg_send_video_url(chat_id, video_url, caption="✅ HappyWan готов")
+        except VideoOutputRejected:
+            raise
         except Exception as exc:
             raise HappyWanTaskPendingError(f"HappyWan result delivery needs retry: {exc}") from exc
         return True
@@ -728,10 +740,14 @@ async def process_tg_happywan_video_job(
         raise
     except HappyWanTaskPendingError:
         raise
-    except HappyWanTaskFailedError as exc:
-        await _refund("provider_terminal_fail", exc)
+    except (HappyWanTaskFailedError, VideoOutputRejected) as exc:
+        stage = "moderation_denied" if isinstance(exc, VideoOutputRejected) else "provider_terminal_fail"
+        await _refund(stage, exc)
         try:
-            await _tg_send_message(chat_id, f"❌ HappyWan не смог создать видео. Токены возвращены.\\n{str(exc)[:700]}")
+            if isinstance(exc, VideoOutputRejected):
+                await _tg_send_message(chat_id, f"❌ {exc}\nТокены возвращены.")
+            else:
+                await _tg_send_message(chat_id, f"❌ HappyWan не смог создать видео. Токены возвращены.\\n{str(exc)[:700]}")
         except Exception:
             pass
         return False
