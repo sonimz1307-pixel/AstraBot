@@ -143,6 +143,7 @@ def create_app():
     stage_origin = "https://nabex-backend-stage.onrender.com"
     consent_path = "/staging/seedance-consent"
 
+    @app.post("/api/workspace/auth/telegram/webapp")
     @app.post("/staging/seedance-consent/session")
     async def seedance_consent_session(request: Request):
         if request.headers.get("origin") != stage_origin:
@@ -163,8 +164,12 @@ def create_app():
         account = get_or_create_workspace_account_for_telegram(user)
         if str(account["id"]) != os.environ["KLING45_PILOT_TELEGRAM_ID"]:
             raise HTTPException(409, "Тестовый аккаунт использует другой идентификатор Workspace")
-        response = JSONResponse({"ok": True}, headers={"Cache-Control": "private, no-store"})
-        _set_workspace_session_cookie(response, create_access_token(user={**account, "linked_telegram_user_id": user["id"]}, ttl_seconds=900))
+        token = create_access_token(user={**account, "linked_telegram_user_id": user["id"]}, ttl_seconds=900)
+        result = {"ok": True}
+        if request.url.path == "/api/workspace/auth/telegram/webapp":
+            result["access_token"] = token
+        response = JSONResponse(result, headers={"Cache-Control": "private, no-store"})
+        _set_workspace_session_cookie(response, token)
         return response
 
     @app.get("/staging/fixtures/robot-stage25-{resolution}.mp4")
@@ -533,16 +538,6 @@ document.querySelector('#tests').addEventListener('click', async event => {
         if request.method == "GET" and (path == "/workspace/video-editor-v2" or path.startswith("/workspace/video-editor-v2/")):
             return await call_next(request)
         if path == "/api/workspace/auth/telegram/webapp" and request.method == "POST":
-            if request.headers.get("origin") != stage_origin:
-                return JSONResponse({"detail": "Staging origin required"}, status_code=403)
-            try:
-                body = await request.json()
-                raw = body.get("init_data") if isinstance(body, dict) else None
-                actor = _verify_telegram_webapp_init_data(raw) if isinstance(raw, str) and 1 <= len(raw) <= 12000 else None
-            except (TypeError, ValueError):
-                actor = None
-            if not actor or str(actor.get("id")) != os.environ["KLING45_PILOT_TELEGRAM_ID"]:
-                return JSONResponse({"detail": "Staging pilot required"}, status_code=403)
             return await call_next(request)
         if path.startswith("/api/video-editor-v2/") or (
             path.startswith("/api/workspace/history/") and request.method == "GET"
