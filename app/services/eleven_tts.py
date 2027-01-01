@@ -26,6 +26,10 @@ KIE_TTS_VOICE_IDS = frozenset(voice["voice_id"] for voice in KIE_TTS_VOICES)
 KIE_TTS_VOICE_UNAVAILABLE = "Этот голос недоступен. Обновите список голосов и выберите доступный."
 
 
+class ElevenTTSTaskFailed(RuntimeError):
+    """The provider confirmed terminal failure for an accepted task."""
+
+
 class ElevenTTS:
     def __init__(self, *, api_key: str):
         self.api_key = api_key
@@ -125,7 +129,7 @@ class ElevenTTS:
                     if not (code.isascii() and code.isdigit() and len(code) <= 6):
                         code = "unknown"
                     logger.warning("KIE TTS task failed model=%s code=%s", model, code)
-                    raise RuntimeError("Провайдер не смог завершить озвучку.")
+                    raise ElevenTTSTaskFailed("Провайдер не смог завершить озвучку.")
 
                 await asyncio.sleep(3)
 

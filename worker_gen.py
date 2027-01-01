@@ -2066,6 +2066,7 @@ async def consume_toapis_queues(control, activity, capacity):
 
 
 async def run_generation_worker() -> None:
+    import video_voiceover
     from magi2_workspace import export_queue_enabled
 
     control = GenQueueControl(await get_redis(queue_name=GEN_QUEUE_NAME), GEN_QUEUE_NAME)
@@ -2085,6 +2086,11 @@ async def run_generation_worker() -> None:
         _handle_dubbing_job,
         admission=lambda: admit_provider_job(control, activity, capacity),
     )) if os.getenv(dubbing_key, "").strip() else None
+    voiceover = asyncio.create_task(seedance_standard_toapis.consume(
+        video_voiceover.QUEUE,
+        video_voiceover.process,
+        admission=lambda: admit_provider_job(control, activity, capacity),
+    )) if video_voiceover.enabled() else None
     export = None
     if export_queue_enabled():
         from worker_magi2_export import consume_exports
@@ -2097,7 +2103,7 @@ async def run_generation_worker() -> None:
     try:
         await worker_loop(control, activity, capacity=capacity)
     finally:
-        tasks = [task for task in (recovery, reporter, toapis, export, dubbing) if task is not None]
+        tasks = [task for task in (recovery, reporter, toapis, export, dubbing, voiceover) if task is not None]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
