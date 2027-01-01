@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+import seedance26
 
 STANDARD_MODEL = "seedance-kie-720p"
 STANDARD_1080_MODEL = "seedance-kie-1080p"
@@ -30,6 +31,10 @@ PROFILES = {
     STANDARD_1080_MODEL: Profile("standard-1080p", "seedance-2", "1080p", "TOAPIS_SEEDANCE_KEY"),
     "seedance25-480p": Profile("2-5-480p", "seedance-2-5", "480p", "TOAPIS_SEEDANCE25_KEY"),
     "seedance25-720p": Profile("2-5-720p", "seedance-2-5", "720p", "TOAPIS_SEEDANCE25_KEY"),
+    **{
+        model: Profile(f"2-6-{quality}", "seedance-2-6", quality, "TOAPIS_SEEDANCE26_KEY")
+        for model, quality in seedance26.MODELS.items()
+    },
     FAST_MODEL: Profile("fast", "seedance-2-fast", "480p", "TOAPIS_SEEDANCE_FAST_KEY"),
 }
 WEB_QUEUE = "seedance-standard-toapis-web-v1"
@@ -60,6 +65,10 @@ async def _routing_backend(new_backend=None, *, model=STANDARD_MODEL):
 async def choose_backend(provider, model):
     if model not in PROFILES:
         return "kie"
+    if PROFILES[model].api_model == "seedance-2-6":
+        if provider not in {"seedance25", "seedance26"}:
+            raise ToAPIsFailed("Seedance 2.6 requires the Seedance 2.6 provider route")
+        return "toapis"
     expected_provider = "seedance25" if PROFILES[model].api_model == "seedance-2-5" else "seedance_kie"
     if provider != expected_provider:
         return "kie"
@@ -151,6 +160,23 @@ def _payload(source, business_id, model=STANDARD_MODEL):
     result.update(model=profile.api_model, client_business_id=business_id)
     if profile.api_model == "seedance-2-5" and result["duration"] == -1:
         result["video_operation"] = "edit"
+    if profile.api_model == "seedance-2-6":
+        duration = result["duration"]
+        if type(duration) is not int or (duration != -1 and not 4 <= duration <= 30):
+            raise ToAPIsFailed("Seedance 2.6 duration must be automatic or between 4 and 30 seconds")
+        operation = source.get("video_operation", "generate")
+        if operation not in {"generate", "edit", "extend"}:
+            raise ToAPIsFailed("Invalid Seedance 2.6 operation")
+        if operation != "generate":
+            if not source.get("reference_video_urls") or result["aspect_ratio"] != "adaptive":
+                raise ToAPIsFailed("Seedance 2.6 edit and extend require a source video and adaptive aspect ratio")
+            if operation == "edit" and duration != -1:
+                raise ToAPIsFailed("Seedance 2.6 editing requires automatic duration")
+            result["video_operation"] = operation
+        elif source.get("omni_reference_task_type") == "reference":
+            if not any(source.get(f"reference_{media}_urls") for media in ("image", "video", "audio")):
+                raise ToAPIsFailed("Seedance 2.6 reference mode requires reference media")
+            result["omni_reference_task_type"] = "reference"
     images = [
         {"url": source[key], "role": role}
         for key, role in (("first_frame_url", "first_frame"), ("last_frame_url", "last_frame"))
@@ -259,6 +285,46 @@ async def resume(task_id, *, model=STANDARD_MODEL):
         return await _wait(client, task_id)
 
 
+async def _claim_submission(redis, key):
+    # Only 'prepared' proves that no worker has permission to POST yet.
+    # A legacy 'reserved' may already have reached the provider.
+    await redis.set(key, "prepared", nx=True)
+    return await redis.eval("""
+        if redis.call('GET', KEYS[1]) ~= 'prepared' then return 0 end
+        redis.call('SET', KEYS[1], 'reserved')
+        return 1
+    """, 1, key)
+
+
+async def _lookup_submission(client, redis, key, business_id):
+    try:
+        return await _query(client, business_id)
+    except ToAPIsPending as exc:
+        cause = exc.__cause__
+        if not isinstance(cause, httpx.HTTPStatusError) or cause.response.status_code != 404:
+            raise
+        # An uncertain POST is never repeated. Allow time for the task to
+        # appear. Only two confirmed misses at least ten minutes apart can
+        # close an undeliverable submission and enter normal refund handling.
+        closed = await redis.eval("""
+            local state = redis.call('GET', KEYS[1]) or ''
+            local now = tonumber(redis.call('TIME')[1])
+            if state == 'reserved' then
+                redis.call('SET', KEYS[1], 'missing:' .. now)
+            else
+                local since = tonumber(string.match(state, '^missing:(%d+)$'))
+                if since and now - since >= 600 then
+                    redis.call('SET', KEYS[1], 'rejected:unconfirmed')
+                    return 1
+                end
+            end
+            return 0
+        """, 1, key)
+        if closed:
+            raise ToAPIsFailed("ToAPIs submission remained unconfirmed") from exc
+        raise
+
+
 async def run(source, *, job_id, on_task_id, model=STANDARD_MODEL):
     from queue_redis import get_redis
 
@@ -275,7 +341,11 @@ async def run(source, *, job_id, on_task_id, model=STANDARD_MODEL):
         except VideoModerationDenied as exc:
             raise ToAPIsFailed(str(exc)) from exc
     async with _client(model) as client:
-        if await redis.set(state_key, "reserved", nx=True):
+        if model in seedance26.MODELS:
+            claimed = await _claim_submission(redis, state_key)
+        else:
+            claimed = await redis.set(state_key, "reserved", nx=True)
+        if claimed:
             try:
                 reply = await client.post(API_URL, json=payload)
                 if 400 <= reply.status_code < 500 and reply.status_code not in {408, 409}:
@@ -300,11 +370,25 @@ async def run(source, *, job_id, on_task_id, model=STANDARD_MODEL):
 
         if not _valid_task_id(task_id):
             # The original POST might have committed. Only look it up.
-            existing = await _query(client, business_id)
+            if model in seedance26.MODELS:
+                existing = await _lookup_submission(client, redis, state_key, business_id)
+            else:
+                existing = await _query(client, business_id)
             task_id = existing.get("id")
             if existing.get("client_business_id") != business_id or not _valid_task_id(task_id):
                 raise ToAPIsPending("ToAPIs submission is awaiting reconciliation")
-        await redis.set(state_key, task_id, keepttl=True)
+        if model in seedance26.MODELS:
+            saved = await redis.eval("""
+                local state = redis.call('GET', KEYS[1]) or ''
+                if state == ARGV[1] then return 1 end
+                if state ~= 'reserved' and not string.match(state, '^missing:%d+$') then return 0 end
+                redis.call('SET', KEYS[1], ARGV[1])
+                return 1
+            """, 1, state_key, task_id)
+            if not saved:
+                raise ToAPIsPending("Submission changed during reconciliation")
+        else:
+            await redis.set(state_key, task_id, keepttl=True)
         if on_task_id is not None:
             await on_task_id(task_id)
         return await _wait(client, task_id)
