@@ -404,6 +404,7 @@ async def tg_send_video_bytes(
     *,
     filename: str = "video.mp4",
     caption: Optional[str] = None,
+    reply_markup: Optional[dict] = None,
 ) -> None:
     """Send a video as multipart upload (most reliable)."""
     if not TG_API:
@@ -411,6 +412,8 @@ async def tg_send_video_bytes(
     data = {"chat_id": str(chat_id)}
     if caption:
         data["caption"] = caption
+    if reply_markup:
+        data["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
     files = {"video": (filename, video_bytes, "video/mp4")}
     async with httpx.AsyncClient(timeout=180.0) as client:
         r = await client.post(f"{TG_API}/sendVideo", data=data, files=files)
@@ -718,13 +721,14 @@ async def _seedance_progress_message(job, chat_id, toapis_job_id):
     raise seedance_standard_toapis.ToAPIsPending("Legacy Telegram progress message needs reconciliation")
 
 
-async def _edit_seedance_video(chat_id, message_id, url):
+async def _edit_seedance_video(chat_id, message_id, url, *, reply_markup=None):
     # Every attempt targets the original acknowledgement, including binary fallback.
     # An ambiguous response can therefore be retried without creating another post.
     target = {"chat_id": chat_id, "message_id": message_id}
     media = {"type": "video", "media": url, "caption": "🎬 Seedance 2.0 видео",
              "supports_streaming": True}
     endpoint = f"{TG_API}/editMessageMedia"
+    keyboard = {"reply_markup": reply_markup} if reply_markup else {}
 
     def confirmed(response):
         result = response.json()
@@ -737,7 +741,7 @@ async def _edit_seedance_video(chat_id, message_id, url):
                     (msg.get("video") or animation.get("mime_type") == "video/mp4"))
 
     async with httpx.AsyncClient(timeout=180) as client:
-        reply = await client.post(endpoint, json={**target, "media": media})
+        reply = await client.post(endpoint, json={**target, "media": media, **keyboard})
         if confirmed(reply):
             return
         if reply.status_code not in (200, 400):
@@ -749,20 +753,26 @@ async def _edit_seedance_video(chat_id, message_id, url):
                     video.write(chunk)
             video.seek(0)
             media["media"] = "attach://video"
-            reply = await client.post(endpoint, data={**target, "media": json.dumps(media)},
+            form = {**target, "media": json.dumps(media)}
+            if reply_markup:
+                form["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
+            reply = await client.post(endpoint, data=form,
                                       files={"video": ("seedance.mp4", video, "video/mp4")})
             if not confirmed(reply):
                 raise RuntimeError(f"Telegram video upload edit unconfirmed ({reply.status_code})")
 
 
-async def tg_send_video_from_url(chat_id: int, video_url: str, caption: str = "") -> None:
+async def tg_send_video_from_url(chat_id: int, video_url: str, caption: str = "", *, reply_markup=None) -> None:
     """Try sending via URL, fallback to direct upload if Telegram rejects the URL."""
     if not TG_API:
         raise RuntimeError("TELEGRAM_BOT_TOKEN not set")
     async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
+        payload = {"chat_id": chat_id, "video": video_url, "caption": caption}
+        if reply_markup:
+            payload["reply_markup"] = reply_markup
         r = await client.post(
             f"{TG_API}/sendVideo",
-            json={"chat_id": chat_id, "video": video_url, "caption": caption},
+            json=payload,
         )
         ok = False
         desc = ""
@@ -784,11 +794,13 @@ async def tg_send_video_from_url(chat_id: int, video_url: str, caption: str = ""
                     async for chunk in response.aiter_bytes(chunk_size=256 * 1024):
                         video.write(chunk)
             video.seek(0)
-            await tg_send_video_bytes(chat_id, video, filename="seedance.mp4", caption=caption or None)
+            await tg_send_video_bytes(chat_id, video, filename="seedance.mp4", caption=caption or None,
+                                      reply_markup=reply_markup)
         return
     except Exception as e:
         # Last resort: send a plain link
-        if not await tg_send_message(chat_id, f"{caption}\n🎬 {video_url}\n(не удалось загрузить напрямую)"):
+        if not await tg_send_message(chat_id, f"{caption}\n🎬 {video_url}\n(не удалось загрузить напрямую)",
+                                     reply_markup=reply_markup):
             raise RuntimeError("Telegram video and link delivery not confirmed") from e
 
 
@@ -1658,6 +1670,9 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
                             await recovery_redis.set(key, json.dumps({
                                 "task_id": task_id,
                                 "chat_id": chat_id,
+                                "user_id": user_id,
+                                "model": seedance_model or "seedance-2.0",
+                                "duration_sec": duration,
                                 "charge_ref_id": charge_ref_id,
                             }))
                             if charge_ref_id and charge_tokens > 0:
@@ -1724,14 +1739,21 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
 
                 if recovery_lock is not None and not await recovery_lock.owned():
                     return  # The recovery sweep now owns delivery.
+                from video_voiceover import telegram_result_keyboard
+
+                markup = await telegram_result_keyboard(
+                    chat_id=chat_id, user_id=user_id, job_id=toapis_job_id or task_id,
+                    video_url=url, provider="toapis" if toapis_job_id else "kie",
+                    model=seedance_model or "seedance-2.0", duration_sec=duration,
+                )
                 if toapis_job_id:
-                    await _edit_seedance_video(chat_id, msg_id, url)
+                    await _edit_seedance_video(chat_id, msg_id, url, reply_markup=markup)
                     await seedance_standard_toapis.delivery_complete(toapis_job_id, mark=True)
                     return
                 try:
-                    await tg_send_video_from_url(chat_id, url, caption="🎬 Seedance 2.0 видео")
+                    await tg_send_video_from_url(chat_id, url, caption="🎬 Seedance 2.0 видео", reply_markup=markup)
                 except Exception:
-                    if not await tg_send_message(chat_id, f"✅ Seedance 2.0 готово!\n🎬 {url}"):
+                    if not await tg_send_message(chat_id, f"✅ Seedance 2.0 готово!\n🎬 {url}", reply_markup=markup):
                         raise RuntimeError("Telegram link delivery not confirmed")
                 if recovery_key:
                     await recovery_redis.delete(recovery_key)
@@ -1951,6 +1973,7 @@ async def _renew_seedance_delivery_lock(lock) -> None:
 
 async def recover_seedance_deliveries() -> None:
     from seedance_kie import SeedanceKieTaskFailed, resume_seedance_kie_task
+    from video_voiceover import telegram_result_keyboard
 
     redis = await get_redis(queue_name=GEN_QUEUE_NAME)
     async for key in redis.scan_iter(match=f"{_seedance_recovery_prefix()}*"):
@@ -1965,10 +1988,15 @@ async def recover_seedance_deliveries() -> None:
             pending = json.loads(raw)
             url = await asyncio.wait_for(resume_seedance_kie_task(pending["task_id"]), timeout=60)
             url = workspace_storage_public_url(url)
+            markup = await telegram_result_keyboard(
+                chat_id=pending["chat_id"], user_id=pending.get("user_id"), job_id=pending["task_id"],
+                video_url=url, provider="kie", model=pending.get("model", "seedance-2.0"),
+                duration_sec=pending.get("duration_sec"),
+            )
             try:
-                await asyncio.wait_for(tg_send_video_from_url(pending["chat_id"], url), timeout=60)
+                await asyncio.wait_for(tg_send_video_from_url(pending["chat_id"], url, reply_markup=markup), timeout=60)
             except Exception:
-                if not await asyncio.wait_for(tg_send_message(pending["chat_id"], url), timeout=30):
+                if not await asyncio.wait_for(tg_send_message(pending["chat_id"], url, reply_markup=markup), timeout=30):
                     continue
             await redis.delete(key)
         except SeedanceKieTaskFailed:
@@ -2060,6 +2088,7 @@ async def _deliver_magi2_telegram(job: Dict[str, Any]) -> None:
     from pathlib import Path
     from app.routers import web_workspace_api as workspace
     from billing_db import get_balance
+    from video_voiceover import result_keyboard
 
     chat_id = int(job["telegram_chat_id"])
     if chat_id <= 0 or chat_id != int(job["user_id"]):
@@ -2069,6 +2098,7 @@ async def _deliver_magi2_telegram(job: Dict[str, Any]) -> None:
         return
     row = workspace.get_workspace_generation_row(chat_id, generation_id)
     if row and row["status"] == "completed" and row.get("storage_path"):
+        markup = result_keyboard(generation_id)
         url = workspace._build_workspace_video_access_urls(
             storage_path=row["storage_path"], fallback_url=None, expires_in=86400,
         )["video_url"]
@@ -2077,14 +2107,15 @@ async def _deliver_magi2_telegram(job: Dict[str, Any]) -> None:
             path, downloaded_bytes, _ = await workspace._download_video_to_tempfile(url)
             try:
                 if downloaded_bytes >= 50_000_000:
-                    if not await tg_send_message(chat_id, f"🎬 {label} готово. Скачать MP4: {url}"):
+                    if not await tg_send_message(chat_id, f"🎬 {label} готово. Скачать MP4: {url}", reply_markup=markup):
                         raise RuntimeError("Telegram did not confirm the MAGI-2 link")
                 else:
                     with Path(path).open("rb") as content:
-                        await tg_send_video_bytes(chat_id, content, filename=filename, caption=f"🎬 {label} готово")
+                        await tg_send_video_bytes(chat_id, content, filename=filename,
+                                                  caption=f"🎬 {label} готово", reply_markup=markup)
             finally:
                 Path(path).unlink(missing_ok=True)
-        elif not await tg_send_message(chat_id, f"🎬 {label} готово. Скачать MP4: {url}"):
+        elif not await tg_send_message(chat_id, f"🎬 {label} готово. Скачать MP4: {url}", reply_markup=markup):
             raise RuntimeError("Telegram did not confirm the MAGI-2 link")
     elif row and row["status"] == "failed":
         balance = await asyncio.to_thread(get_balance, chat_id)
