@@ -83,12 +83,15 @@ async def handle_kling45_wait_prompt(
         return True
 
     public = kling45_public_enabled()
-    if public and (type(message_id) is not int or message_id <= 0):
+    repeat_id = deps.get("repeat_id")
+    if deps.get("repeat_authorize") and not await deps["repeat_authorize"]("Kling 4.5", tokens):
+        return True
+    if public and not repeat_id and (type(message_id) is not int or message_id <= 0):
         await tg_send_message(chat_id, "Не удалось определить сообщение. Отправьте промпт ещё раз.",
                               reply_markup=main_menu(user_id))
         return True
     if public:
-        request_key = f"nabex:kling45:telegram:{chat_id}:{message_id}"
+        request_key = f"nabex:kling45:telegram:{chat_id}:{'repeat-' + repeat_id if repeat_id else message_id}"
         job_id = str(uuid5(NAMESPACE_URL, request_key + ":job"))
         ref_id = str(uuid5(NAMESPACE_URL, request_key + ":charge"))
     else:

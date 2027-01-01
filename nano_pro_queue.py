@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from queue_redis import (
     ack_reliable_job, dequeue_reliable_job, enqueue_job, enqueue_reliable_job,
-    get_redis, reliable_job_was_enqueued, touch_reliable_job,
+    enqueue_telegram_repeat_once, get_redis, reliable_job_was_enqueued, touch_reliable_job,
 )
 
 QUEUE = "nano-pro-image-v1"
@@ -18,6 +18,8 @@ class NanoProEnqueueUnknown(RuntimeError):
 
 async def enqueue_nano_pro(job, queue_name=None):
     if os.getenv("NANO_PRO_RELIABLE_ROUTE") != "1":
+        if job.get("telegram_repeat"):
+            return await enqueue_telegram_repeat_once(job, queue_name=queue_name or "gen")
         return await enqueue_job(job, queue_name=queue_name)
     jid = job.get("generation_id") or job["job_id"]
     job = dict(job, job_id=jid)

@@ -16,7 +16,7 @@ from kling3_kie_pricing import (
     normalize_kling3_kie_mode,
     normalize_kling3_kie_shots,
 )
-from queue_redis import enqueue_job
+from queue_redis import enqueue_job, enqueue_telegram_repeat_once
 
 
 def _parse_multishot_prompt(text: str) -> List[Dict[str, Any]]:
@@ -90,7 +90,8 @@ async def handle_kling3_kie_wait_prompt(
     start_image_url = str(settings.get("start_image_url") or "").strip() or None
     end_image_url = str(settings.get("end_image_url") or "").strip() or None
 
-    if gen_mode == "image_to_video" and not (start_image_bytes or start_image_url):
+    start_image_file_id = settings.get("start_image_file_id") if deps.get("repeat_authorize") else None
+    if gen_mode == "image_to_video" and not (start_image_bytes or start_image_url or start_image_file_id):
         await tg_send_message(
             chat_id,
             "❗Для Kling 3.0 - New Image → Video сначала пришли стартовое фото.",
@@ -133,6 +134,9 @@ async def handle_kling3_kie_wait_prompt(
         await tg_send_message(chat_id, f"❌ Ошибка цены Kling 3.0 - New: {exc}", reply_markup=_main_menu_for(user_id))
         return True
 
+    if deps.get("repeat_authorize") and not await deps["repeat_authorize"]("Kling 3.0 — New", tokens_required):
+        return True
+
     ensure_user_row(user_id)
     balance = int(get_balance(user_id) or 0)
     if balance < tokens_required:
@@ -145,6 +149,8 @@ async def handle_kling3_kie_wait_prompt(
 
     ref_id = f"kling3_kie_{user_id}_{int(time.time() * 1000)}"
     try:
+        if start_image_file_id:
+            start_image_bytes = await deps["download_repeat_photo"](start_image_file_id)
         if start_image_bytes and not start_image_url:
             start_image_url = upload_kling3_kie_input_bytes(
                 start_image_bytes,
@@ -157,7 +163,7 @@ async def handle_kling3_kie_wait_prompt(
                 filename="telegram_end_frame.jpg",
                 prefix="kling3-kie/tg-frames",
             )
-    except Kling3KieError as exc:
+    except (Kling3KieError, ValueError, RuntimeError) as exc:
         await tg_send_message(chat_id, _friendly_kling3_kie_error(exc), reply_markup=_main_menu_for(user_id))
         return True
 
@@ -182,7 +188,7 @@ async def handle_kling3_kie_wait_prompt(
     )
 
     job = {
-        "job_id": uuid4().hex,
+        "job_id": deps.get("repeat_id") or uuid4().hex,
         "kind": "tg_kling3_kie_run",
         "chat_id": int(chat_id),
         "user_id": int(user_id),
@@ -202,7 +208,10 @@ async def handle_kling3_kie_wait_prompt(
         "origin": "telegram",
     }
     queue_name = str(deps.get("queue_name") or "kling3_kie")
-    await enqueue_job(job, queue_name=queue_name)
+    if deps.get("repeat_id"):
+        await enqueue_telegram_repeat_once(job, queue_name=queue_name)
+    else:
+        await enqueue_job(job, queue_name=queue_name)
 
     await tg_send_message(
         chat_id,

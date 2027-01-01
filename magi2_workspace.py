@@ -38,7 +38,7 @@ def magi25_enabled() -> bool:
     return os.getenv("NABEX_MAGI25_ENABLED", "").strip() == "1"
 
 
-async def submit(form, uid, *, telegram_chat_id=None):
+async def submit(form, uid, *, telegram_chat_id=None, telegram_repeat_draft=None):
     from app.routers import web_workspace_api as ww
 
     if telegram_chat_id is not None and (telegram_chat_id != uid or uid <= 0):
@@ -162,6 +162,8 @@ async def submit(form, uid, *, telegram_chat_id=None):
     }
     if telegram_chat_id is not None:
         job["telegram_chat_id"] = telegram_chat_id
+        if telegram_repeat_draft is not None:
+            job["telegram_repeat_draft"] = telegram_repeat_draft
     if is_25 or is_muse:
         job["model"] = model
     try:

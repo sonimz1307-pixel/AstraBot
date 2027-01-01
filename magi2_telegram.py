@@ -14,12 +14,14 @@ import magi2_toapis as magi
 import muse_video2_toapis as muse
 import magi2_workspace as workspace
 from queue_redis import get_redis
+from telegram_generation_repeat import magi2_completed_markup as completed_repeat_markup, magi2_result_key as _repeat_key
 
 MENU_LABEL = "🎬 MAGI‑2"
 _PROMPT_PREFIX = "MAGI‑2 · запрос на "
 _PROMPT_PREFIX_25 = "MAGI‑2.5 · запрос на "
 _MUSE_PROMPT_PREFIX = "Muse Video 2 · запрос на "
 _DRAFT_TTL = 3600
+_REPEAT_EDIT = "MAGI · изменение повтора "
 _INSTRUCTIONS = (
     "MAGI‑2 создаёт видео из текста или стартового кадра. Выберите длительность. "
     "Для любой длительности от 4 до 30 секунд используйте /magi2 5 1080p ваш промпт. "
@@ -63,6 +65,42 @@ async def _ask_for_muse_prompt(send, user_id, seconds, resolution):
 
 def _draft_key(user_id, nonce):
     return f"nabex:magi2:telegram:{user_id}:{nonce}"
+
+
+async def _load_repeat(user_id, generation_id):
+    redis = await get_redis()
+    raw = await redis.get(_repeat_key(user_id, generation_id))
+    return json.loads(raw) if raw else None
+
+
+async def _show_quote(user_id, nonce, draft, send):
+    seconds, resolution = draft["duration"], draft["resolution"]
+    model = draft.get("model", magi.MODEL)
+    is_25 = model == magi.MODEL_25
+    if is_25 and not workspace.magi25_enabled():
+        await send(user_id, "MAGI‑2.5 пока недоступен.")
+        return
+    if model == muse.MODEL:
+        label = muse.LABEL
+        price = muse.token_price(seconds)
+    elif is_25:
+        label = "MAGI‑2.5"
+        price = magi.magi25_price(seconds, draft.get("reference_ms", 0))
+    else:
+        label = "MAGI‑2"
+        price = magi.token_price(seconds, model=model)
+    balance = await asyncio.to_thread(get_balance, user_id)
+    if balance < price:
+        await send(user_id, f"{label} · {seconds} сек. · {resolution}\n"
+                            f"Стоимость: {price} ток. Баланс NABEX: {balance} ток. Недостаточно токенов.")
+        return
+    redis = await get_redis()
+    await redis.set(_draft_key(user_id, nonce), json.dumps({**draft, "price": price}), ex=_DRAFT_TTL, nx=True)
+    await send(user_id, f"{label} · {seconds} сек. · {resolution}\n"
+                        f"Стоимость: {price} ток.\nБаланс NABEX: {balance} ток.",
+               reply_markup={"inline_keyboard": [[
+                   {"text": f"Запустить за {price} ток.", "callback_data": f"magi2:run:{nonce}"},
+               ]]})
 
 
 def _private_ids(message, actor):
@@ -133,6 +171,9 @@ async def handle_message(message, send):
     start_magi2 = parts in (["/start", "magi2"], ["/start", "magi25"])
     reply = message.get("reply_to_message") or {}
     reply_text = str(reply.get("text") or "")
+    edit_match = (reply.get("from") or {}).get("is_bot") and re.match(
+        re.escape(_REPEAT_EDIT) + r"([0-9a-f-]{32,36})\n", reply_text,
+    )
     prefix = _PROMPT_PREFIX_25 if reply_text.startswith(_PROMPT_PREFIX_25) else _PROMPT_PREFIX
     reply_prompt = (reply.get("from") or {}).get("is_bot") and re.match(
         re.escape(prefix) + r"(\d+) сек\.(?: · (720p|1080p|4K))?", reply_text,
@@ -146,8 +187,7 @@ async def handle_message(message, send):
     if is_muse:
         model = muse.MODEL
         reply_prompt = muse_reply
-    label = muse.LABEL if is_muse else "MAGI‑2.5" if model == magi.MODEL_25 else "MAGI‑2"
-    if not (command or start_magi2 or reply_prompt or is_muse or text == MENU_LABEL):
+    if not (command or start_magi2 or reply_prompt or edit_match or is_muse or text == MENU_LABEL):
         return False
     user_id = _private_ids(message, message.get("from") or {})
     if user_id is None:
@@ -159,6 +199,13 @@ async def handle_message(message, send):
         await send(user_id, "Muse Video 2 со звуком. Выберите длительность ролика.",
                    reply_markup=_muse_duration_keyboard())
         return True
+    original = None
+    if edit_match and not (command or start_magi2):
+        original = await _load_repeat(user_id, edit_match[1])
+        if not original:
+            await send(user_id, "Этот запуск уже недоступен для повтора.")
+            return True
+        model = original.get("model", magi.MODEL)
     if model == magi.MODEL_25 and not workspace.magi25_enabled():
         await send(user_id, "MAGI‑2.5 пока недоступен.")
         return True
@@ -179,6 +226,9 @@ async def handle_message(message, send):
                 resolution, prompt = arguments[1], arguments[2] if len(arguments) == 3 else ""
             else:
                 prompt = parts[1].partition(" ")[2].strip()
+        elif original:
+            seconds, resolution = original["duration"], original["resolution"]
+            prompt = text or original["prompt"]
         else:
             seconds = int(reply_prompt[1])
             resolution = reply_prompt[2] or default_resolution
@@ -216,28 +266,18 @@ async def handle_message(message, send):
         except (ValueError, RuntimeError, HTTPException):
             await send(user_id, "Не удалось прочитать видеореференс. Выберите другой файл.")
             return True
-    price = muse.token_price(seconds) if is_muse else magi.token_price(seconds, model=model)
-    if model == magi.MODEL_25:
-        price = magi.magi25_price(seconds, reference_ms)
-    balance = await asyncio.to_thread(get_balance, user_id)
-    if balance < price:
-        await send(user_id, f"{label} · {seconds} сек. · {resolution}\n"
-                            f"Стоимость: {price} ток. Баланс NABEX: {balance} ток. Недостаточно токенов.")
-        return True
     nonce = uuid5(NAMESPACE_URL, f"nabex:magi2:telegram:{user_id}:{message['message_id']}").hex
     draft = {"duration": seconds, "prompt": prompt, "resolution": resolution,
-             "price": price, "photo": photo.get("file_id") if photo else None}
+             "photo": photo.get("file_id") if photo else None}
+    if original and not photo and not video:
+        draft["photo"] = original.get("photo")
+        if original.get("video_file_id"):
+            draft.update(video_file_id=original["video_file_id"], reference_ms=original["reference_ms"])
     if video:
         draft.update(video_file_id=video["file_id"], reference_ms=reference_ms)
     if model != magi.MODEL:
         draft["model"] = model
-    redis = await get_redis()
-    await redis.set(_draft_key(user_id, nonce), json.dumps(draft), ex=_DRAFT_TTL, nx=True)
-    await send(user_id, f"{label} · {seconds} сек. · {resolution}\n"
-                        f"Стоимость: {price} ток.\nБаланс NABEX: {balance} ток.",
-               reply_markup={"inline_keyboard": [[
-                   {"text": f"Запустить за {price} ток.", "callback_data": f"magi2:run:{nonce}"},
-               ]]})
+    await _show_quote(user_id, nonce, draft, send)
     return True
 
 
@@ -277,6 +317,20 @@ async def handle_callback(callback, send, download_photo):
         seconds = int(data.rsplit(":", 1)[1])
         await _ask_for_prompt(send, user_id, seconds, "1080p")
         return True
+    repeat = re.fullmatch(r"magi2:(again|edit):([0-9a-f-]{32,36})", data)
+    if repeat:
+        draft = await _load_repeat(user_id, repeat[2])
+        if not draft:
+            await send(user_id, "Этот запуск уже недоступен для повтора.")
+        elif repeat[1] == "edit":
+            await send(user_id, _REPEAT_EDIT + repeat[2] + "\n"
+                                "Ответьте новым промптом или приложите новый референс. "
+                                "Если отправите только текст, исходный референс сохранится.",
+                       reply_markup={"force_reply": True})
+        elif callback.get("id"):
+            nonce = uuid5(NAMESPACE_URL, f"nabex:magi:repeat:{user_id}:{callback['id']}").hex
+            await _show_quote(user_id, nonce, draft, send)
+        return True
     match = re.fullmatch(r"magi2:run:([0-9a-f]{32})", data)
     if match is None:
         return True
@@ -312,7 +366,8 @@ async def handle_callback(callback, send, download_photo):
                 raise HTTPException(422, "Стартовый кадр должен быть до 10 МБ.")
             file = UploadFile(io.BytesIO(photo), filename="start.jpg", headers=Headers({"content-type": "image/jpeg"}))
             fields.update(mode="image_to_video", start_frame=file)
-        result = await workspace.submit(FormData(fields), user_id, telegram_chat_id=user_id)
+        options = {} if is_muse else {"telegram_repeat_draft": draft}
+        result = await workspace.submit(FormData(fields), user_id, telegram_chat_id=user_id, **options)
     except HTTPException as exc:
         await send(user_id, str(exc.detail))
         return True
