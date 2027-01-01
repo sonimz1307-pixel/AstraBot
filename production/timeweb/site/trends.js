@@ -16,6 +16,8 @@
   if (nativeTelegram) {
     try { telegramSession = sessionStorage.getItem(telegramSessionKey) || ''; } catch {}
   }
+  let initialCatalog = window.nabexWorkshopCatalogStart;
+  delete window.nabexWorkshopCatalogStart;
   if (telegramSession) window.NabexTrendMedia?.setPrivateAssetSession?.(() => telegramSession);
 
   function setTelegramSession(token) {
@@ -81,13 +83,14 @@
     try { return await operation(); }
     finally { state.formTask = null; syncFormTask(); }
   }
-  async function api(path, body, method, signal) {
+  async function api(path, body, method, signal, initialRead) {
     const options = {method: method || (body === undefined ? 'GET' : 'POST'), credentials:'include', cache:'no-store', headers:{Accept:'application/json'}, signal};
     if (path.startsWith(`${API}?`)) options.headers['X-Nabex-Workshop-Surface'] = workshopSurface;
     const session = path.startsWith('/api/') && path !== telegramAuthPath ? telegramSession : '';
     if (session) options.headers.Authorization = 'Bearer ' + session;
     if (body !== undefined) { options.body = body instanceof FormData ? body : JSON.stringify(body); if (!(body instanceof FormData)) options.headers['Content-Type'] = 'application/json'; }
-    const response = await fetch(path, options);
+    const response = initialRead ? await initialRead.response : await fetch(path, options);
+    if (!response) throw new TypeError('Не удалось загрузить каталог.');
     const data = await response.json().catch(() => {
       if (signal && response.ok) throw new TypeError('Сервер не вернул данные Мастерской.');
       return {};
@@ -104,22 +107,23 @@
     return error instanceof TypeError || ['AbortError', 'TimeoutError'].includes(error.name)
       || [502, 503, 504].includes(error.status);
   }
-  async function timedApi(path, body, method, timeoutMs) {
+  async function timedApi(path, body, method, timeoutMs, initialRead) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      return await api(path, body, method, controller.signal);
+      return await api(path, body, method, controller.signal, initialRead);
     } catch (error) {
       if (controller.signal.aborted) throw new DOMException('Сервер не ответил вовремя.', 'TimeoutError');
       throw error;
     } finally {
       clearTimeout(timer);
+      initialRead?.finish();
     }
   }
-  async function publicRead(path, timeoutMs = 12000, attempts = 2) {
+  async function publicRead(path, timeoutMs = 12000, attempts = 2, initialRead) {
     for (let attempt = 1; ; attempt++) {
       try {
-        return await timedApi(path, undefined, 'GET', timeoutMs);
+        return await timedApi(path, undefined, 'GET', timeoutMs, attempt === 1 ? initialRead : undefined);
       } catch (error) {
         if (attempt >= attempts || !isTemporaryReadFailure(error)) throw error;
         if (attempt === 2) await new Promise(resolve => setTimeout(resolve, 350));
@@ -372,10 +376,17 @@
     }
 
     if (append) query.set('cursor',state.cursor);
-    const timingMark = `nabex.workshop.catalog.start.${request}`;
+    const early = request === 1 && initialCatalog?.matches(workshopSurface, telegramSession)
+      && pathname === '/trends' && !search ? initialCatalog : undefined;
+    if (request === 1 && initialCatalog && !early) {
+      initialCatalog.finish();
+      performance.clearMarks(initialCatalog.mark);
+    }
+    initialCatalog = undefined;
+    const timingMark = early?.mark || `nabex.workshop.catalog.start.${request}`;
     const timingMeasure = `nabex.workshop.catalog.${append ? 'next' : 'first'}.${workshopSurface}`;
-    performance.mark(timingMark);
-    const data = await publicRead(`${API}?${query}`, 8000).catch(error => {
+    if (!early) performance.mark(timingMark);
+    const data = await publicRead(`${API}?${query}`, 8000, 2, early).catch(error => {
       performance.clearMarks(timingMark);
       if (isCurrent()) throw error;
     });

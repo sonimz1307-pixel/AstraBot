@@ -394,14 +394,14 @@
       "bytes": 32240
     },
     "trends.html": {
-      "sha256": "f91b5a4f8cc515177c1fb145acf82be92ac309b1cf6f3afd801b22e0f69692c6",
-      "bytes": 1850,
-      "previous_sha256": "c6b35bfb96f03853cbf9352d7df1bd4b54be43089d35e331f60547d9da73f296"
+      "sha256": "88be86b7e86b9b409369a64081287322a9474f94a7b3c26c90e27dfc6c2842a1",
+      "bytes": 3161,
+      "previous_sha256": "f91b5a4f8cc515177c1fb145acf82be92ac309b1cf6f3afd801b22e0f69692c6"
     },
     "trends.js": {
-      "sha256": "d40bf57efdf80aa3188a960f4ad4527bc52289e0a778cedc46a1419153334909",
-      "bytes": 132344,
-      "previous_sha256": "93b8b46649ff2b98d761d3bb1fc31174eec529ddd67b37af68093e8fcd0a2017"
+      "sha256": "7286f7c01c29b08706be9d07ca00c12ebcadd73ad122c198d2d564fb0821a02c",
+      "bytes": 133083,
+      "previous_sha256": "d40bf57efdf80aa3188a960f4ad4527bc52289e0a778cedc46a1419153334909"
     },
     "webapp_account.html": {
       "sha256": "514f7f9de88c785c68ece4cf57b842eb95100135c0af3dcfd6a0bf66b3f31b02",
