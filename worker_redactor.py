@@ -5,7 +5,7 @@ import json
 import logging
 import os
 import time
-from uuid import uuid4, uuid5, NAMESPACE_URL
+from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 from typing import Any, Dict, Optional
 
 import httpx
@@ -17,11 +17,17 @@ from app.services.site_builder_service import process_site_job
 from billing_db import add_tokens, ledger_ref_exists, supabase as billing_supabase
 from seedance25_billing import refund_seedance25_once
 from free_plan_limits import FEATURE_CHAT, release_free_usage
+from kling3_kie_flow import KIE_API_TOKEN
+from kling3_kie_recovery import (
+    KINDS as KLING3_KIE_KINDS, QUEUE_NAME as KLING3_KIE_QUEUE_NAME,
+    Kling3Recovery, configured_callback_base,
+)
 from kling3_kie_runner import run_kling3_kie_task_and_wait
 from redactor_pause import RedactorPause
 from queue_redis import (
     dequeue_job,
     enqueue_job,
+    get_redis,
     ack_reliable_job,
     clear_reliable_user_settlement_block,
     requeue_reliable_job,
@@ -42,7 +48,6 @@ from seedance_25_kie import (
 )
 
 SITE_QUEUE_NAME = (os.getenv("SITE_QUEUE_NAME", "site") or "site").strip() or "site"
-KLING3_KIE_QUEUE_NAME = (os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie") or "kling3_kie").strip() or "kling3_kie"
 TG_STT_QUEUE_NAME = (os.getenv("TG_STT_QUEUE_NAME", "redactor_tg_stt") or "redactor_tg_stt").strip() or "redactor_tg_stt"
 TG_CHAT_OPENAI_QUEUE_NAME = (os.getenv("TG_CHAT_OPENAI_QUEUE_NAME", "tg_chat_openai") or "tg_chat_openai").strip() or "tg_chat_openai"
 TG_CHAT_CLAUDE_QUEUE_NAME = (os.getenv("TG_CHAT_CLAUDE_QUEUE_NAME", "tg_chat_claude") or "tg_chat_claude").strip() or "tg_chat_claude"
@@ -102,7 +107,9 @@ def _seedance25_recovery_keyboard(job_id: str) -> dict:
     }
 
 
-async def tg_send_message(chat_id: int, text: str, *, reply_markup: Optional[dict] = None) -> Optional[int]:
+async def tg_send_message(
+    chat_id: int, text: str, *, reply_markup: Optional[dict] = None, hold_on_ambiguous: bool = False,
+) -> Optional[int]:
     if not TG_API:
         raise RuntimeError("TELEGRAM_BOT_TOKEN not set")
     payload: Dict[str, Any] = {"chat_id": int(chat_id), "text": redact_secrets(text)}
@@ -131,6 +138,8 @@ async def tg_send_message(chat_id: int, text: str, *, reply_markup: Optional[dic
                     retry_after = 1.0
                 await asyncio.sleep(max(1.0, retry_after) + 0.25)
                 continue
+            if hold_on_ambiguous and (response.status_code >= 500 or not isinstance(data, dict) or "ok" not in data):
+                raise RuntimeError("Telegram did not confirm message delivery")
             if attempt < 3 and 500 <= error_code <= 599:
                 await asyncio.sleep(float(attempt))
                 continue
@@ -507,7 +516,9 @@ async def _enqueue_recognized_voice_to_chat(job: Dict[str, Any], recognized_text
         raise
 
 
-async def tg_send_video_url(chat_id: int, video_url: str, *, caption: Optional[str] = None) -> None:
+async def tg_send_video_url(
+    chat_id: int, video_url: str, *, caption: Optional[str] = None, hold_on_ambiguous: bool = False,
+) -> None:
     if not TG_API:
         raise RuntimeError("TELEGRAM_BOT_TOKEN not set")
     payload: Dict[str, Any] = {"chat_id": int(chat_id), "video": str(video_url)}
@@ -519,11 +530,17 @@ async def tg_send_video_url(chat_id: int, video_url: str, *, caption: Optional[s
         data = resp.json()
     except Exception:
         data = {}
+    if hold_on_ambiguous and (resp.status_code >= 500 or not isinstance(data, dict) or "ok" not in data):
+        raise RuntimeError("Telegram did not confirm delivery")
     if resp.status_code >= 400 or (isinstance(data, dict) and data.get("ok") is False):
         # Use the caller's model-specific caption. The old hard-coded Kling text
         # caused Seedance 2.5 fallback messages to be mislabeled.
         ready_text = str(caption or "✅ Видео готово").strip()
-        await tg_send_message(chat_id, f"{ready_text}. Видео: {video_url}")
+        message_id = await tg_send_message(
+            chat_id, f"{ready_text}. Видео: {video_url}", hold_on_ambiguous=hold_on_ambiguous,
+        )
+        if hold_on_ambiguous and not message_id:
+            raise RuntimeError("Telegram rejected the video and fallback link")
 
 
 
@@ -536,15 +553,20 @@ def _kling3_kie_download_keyboard(video_url: str) -> dict:
     }
 
 
-async def tg_send_kling3_kie_4k_link(chat_id: int, video_url: str) -> None:
-    await tg_send_message(
+async def tg_send_kling3_kie_4k_link(
+    chat_id: int, video_url: str, *, hold_on_ambiguous: bool = False,
+) -> None:
+    message_id = await tg_send_message(
         chat_id,
         "✅ Kling 3.0 - New готов.\n\n"
         "Качество: 4K\n"
         "Видео отправляю ссылкой, чтобы Telegram не упёрся в размер файла.\n\n"
         f"Ссылка: {video_url}",
         reply_markup=_kling3_kie_download_keyboard(video_url),
+        hold_on_ambiguous=hold_on_ambiguous,
     )
+    if hold_on_ambiguous and not message_id:
+        raise RuntimeError("Telegram rejected the Kling 4K link")
 
 
 async def tg_send_document_bytes(chat_id: int, doc_bytes: bytes, *, filename: str, caption: Optional[str] = None, reply_markup: Optional[dict] = None) -> None:
@@ -593,6 +615,66 @@ async def _handle_site(job: Dict[str, Any], sem: asyncio.Semaphore) -> None:
             print(f"[redactor/site] failed job={job_id} error={exc}", flush=True)
 
 
+def _kling3_job_inputs(job: Dict[str, Any]) -> Dict[str, Any]:
+    return dict(
+        prompt=str(job.get("prompt") or ""),
+        duration=int(job.get("duration") or 5),
+        mode=str(job.get("kie_mode") or job.get("mode_quality") or "pro"),
+        enable_audio=bool(job.get("enable_audio")),
+        aspect_ratio=str(job.get("aspect_ratio") or "16:9"),
+        generation_mode=str(job.get("mode") or "text_to_video"),
+        start_image_url=str(job.get("start_image_url") or job.get("start_frame_url") or "").strip() or None,
+        end_image_url=str(job.get("end_image_url") or job.get("end_frame_url") or job.get("last_frame_url") or "").strip() or None,
+        multi_shots=job.get("multi_shots") or [],
+        kling_elements=job.get("kling_elements") or [],
+    )
+
+
+async def _deliver_kling3_kie(
+    job: Dict[str, Any], task_id: str, video_url: str, *, recoverable: bool = False,
+) -> None:
+    origin = str(job.get("origin") or "").strip().lower()
+    user_id = int(job.get("user_id") or 0)
+    if origin == "workspace":
+        from app.routers import web_workspace_api as ww
+
+        generation_id = str(job.get("generation_id") or "").strip()
+        if not generation_id:
+            raise RuntimeError("workspace kling3_kie job missing generation_id")
+        if recoverable:
+            saved = await asyncio.to_thread(ww._get_workspace_generation_by_task, user_id, task_id)
+            if saved and str(saved.get("id")) == generation_id and saved.get("status") == "completed":
+                return
+        ww._update_workspace_generation(generation_id, {"task_id": task_id, "provider_video_url": video_url, "status": "processing"})
+        await ww._finalize_workspace_generation_from_url(generation_id=generation_id, user_id=user_id, provider_video_url=video_url)
+    else:
+        chat_id = int(job.get("chat_id") or 0)
+        if chat_id:
+            kie_mode = str(job.get("kie_mode") or job.get("mode_quality") or "").strip().lower()
+            if kie_mode == "4k":
+                await tg_send_kling3_kie_4k_link(chat_id, video_url, hold_on_ambiguous=recoverable)
+            else:
+                await tg_send_video_url(
+                    chat_id, video_url, caption="✅ Kling 3.0 - New готов", hold_on_ambiguous=recoverable,
+                )
+
+
+async def _review_kling3_input(job: Dict[str, Any]) -> None:
+    import video_moderation as moderation
+
+    shots = job.get("multi_shots") or []
+    elements = job.get("kling_elements") or []
+    await moderation.review_input(
+        "\n".join([str(job.get("prompt") or ""),
+                    *(str(shot.get("prompt") or "") for shot in shots),
+                    *(str(element.get("description") or "") for element in elements)]),
+        image_urls=[job.get("start_image_url") or job.get("start_frame_url"),
+                    job.get("end_image_url") or job.get("end_frame_url") or job.get("last_frame_url"),
+                    *(url for element in elements for url in element.get("element_input_urls", ()))],
+        video_urls=[url for element in elements for url in element.get("element_input_video_urls", ())],
+    )
+
+
 async def _handle_kling3_kie(job: Dict[str, Any], sem: asyncio.Semaphore) -> None:
     import video_moderation as moderation
 
@@ -604,28 +686,9 @@ async def _handle_kling3_kie(job: Dict[str, Any], sem: asyncio.Semaphore) -> Non
         charge_ref_id = str(job.get("charge_ref_id") or "")
         refund_reason = str(job.get("refund_reason") or "kling3_kie_refund")
         try:
-            shots = job.get("multi_shots") or []
-            elements = job.get("kling_elements") or []
-            await moderation.review_input(
-                "\n".join([str(job.get("prompt") or ""),
-                            *(str(shot.get("prompt") or "") for shot in shots),
-                            *(str(element.get("description") or "") for element in elements)]),
-                image_urls=[job.get("start_image_url") or job.get("start_frame_url"),
-                            job.get("end_image_url") or job.get("end_frame_url") or job.get("last_frame_url"),
-                            *(url for element in elements for url in element.get("element_input_urls", ()))],
-                video_urls=[url for element in elements for url in element.get("element_input_video_urls", ())],
-            )
+            await _review_kling3_input(job)
             task_id, raw_task, video_url = await run_kling3_kie_task_and_wait(
-                prompt=str(job.get("prompt") or ""),
-                duration=int(job.get("duration") or 5),
-                mode=str(job.get("kie_mode") or job.get("mode_quality") or "pro"),
-                enable_audio=bool(job.get("enable_audio")),
-                aspect_ratio=str(job.get("aspect_ratio") or "16:9"),
-                generation_mode=str(job.get("mode") or "text_to_video"),
-                start_image_url=str(job.get("start_image_url") or job.get("start_frame_url") or "").strip() or None,
-                end_image_url=str(job.get("end_image_url") or job.get("end_frame_url") or job.get("last_frame_url") or "").strip() or None,
-                multi_shots=job.get("multi_shots") or [],
-                kling_elements=job.get("kling_elements") or [],
+                **_kling3_job_inputs(job),
                 poll_interval_sec=float(os.getenv("KLING3_KIE_POLL_INTERVAL_SEC", "5") or "5"),
                 timeout_sec=int(os.getenv("KLING3_KIE_TIMEOUT_SEC", "1800") or "1800"),
             )
@@ -633,22 +696,7 @@ async def _handle_kling3_kie(job: Dict[str, Any], sem: asyncio.Semaphore) -> Non
                 raise RuntimeError(f"KIE completed without video url. taskId={task_id}")
             await moderation.review_delivery(video_url)
 
-            if origin == "workspace":
-                from app.routers import web_workspace_api as ww
-
-                generation_id = str(job.get("generation_id") or "").strip()
-                if not generation_id:
-                    raise RuntimeError("workspace kling3_kie job missing generation_id")
-                ww._update_workspace_generation(generation_id, {"task_id": task_id, "provider_video_url": video_url, "status": "processing"})
-                await ww._finalize_workspace_generation_from_url(generation_id=generation_id, user_id=user_id, provider_video_url=video_url)
-            else:
-                chat_id = int(job.get("chat_id") or 0)
-                if chat_id:
-                    kie_mode = str(job.get("kie_mode") or job.get("mode_quality") or "").strip().lower()
-                    if kie_mode == "4k":
-                        await tg_send_kling3_kie_4k_link(chat_id, video_url)
-                    else:
-                        await tg_send_video_url(chat_id, video_url, caption="✅ Kling 3.0 - New готов")
+            await _deliver_kling3_kie(job, task_id, video_url)
             print(f"[redactor/kling3_kie] completed job={job_id} taskId={task_id}", flush=True)
         except Exception as exc:
             detail = moderation.failure_reason(exc)
@@ -1470,7 +1518,166 @@ async def _site_loop(pause: RedactorPause) -> None:
         tasks -= done
 
 
+def _refund_recovered_kling3(job: Dict[str, Any]) -> None:
+    from billing_db import resolve_billing_user_id
+
+    amount = int(job.get("charge_tokens") or 0)
+    if amount <= 0:
+        return
+    user_id = resolve_billing_user_id(int(job["user_id"]))
+    ref = str(job["charge_ref_id"])
+    source = (billing_supabase.table("bot_balance_ledger").select("ref_id")
+              .eq("telegram_user_id", user_id).eq("reason", "kling3_kie_create")
+              .eq("delta_tokens", -amount))
+    try:
+        source = source.eq("ref_id", str(UUID(ref)))
+    except ValueError:
+        # Legacy Telegram jobs used a text ref saved in the ledger as ref_tag.
+        source = source.eq("meta->>ref_tag", ref)
+    rows = source.limit(2).execute().data or []
+    if len(rows) != 1:
+        raise RuntimeError("Kling 3.0 New refund has no unique source debit")
+    ref_id = str(UUID(rows[0]["ref_id"]))
+    reason = "kling3_kie_refund"
+    ledger = (billing_supabase.table("bot_balance_ledger").select("id")
+              .eq("telegram_user_id", user_id).eq("ref_id", ref_id)
+              .eq("reason", reason).eq("delta_tokens", amount))
+    if not ledger.limit(1).execute().data:
+        add_tokens(
+            user_id, amount, reason=reason, ref_id=ref_id,
+            ledger_id=str(uuid5(NAMESPACE_URL, f"nabex:kling3-kie-refund:{ref_id}")),
+            meta={"job_id": job["job_id"]},
+        )
+
+
+async def _process_recoverable_kling3(job: Dict[str, Any], journal: Kling3Recovery) -> bool:
+    import video_moderation as moderation
+
+    job_id = UUID(str(job["job_id"])).hex
+    key = journal.key(job_id)
+    if await journal.redis.hget(key, "settled"):
+        return True
+
+    async def review_input():
+        try:
+            await _review_kling3_input(job)
+        except Exception as exc:
+            denial = moderation.failure_reason(exc)
+            if denial:
+                return denial
+            raise
+        return None
+
+    await journal.submit(job_id, _kling3_job_inputs(job), review_input=review_input)
+    outcome = await journal.reconcile(job_id)
+    if not outcome:
+        if not await journal.redis.hget(key, "task_id") and await journal.redis.hsetnx(key, "awaiting_callback_logged", "1"):
+            print(f"[redactor/kling3_kie] awaiting callback job={job_id}", flush=True)
+        return False
+
+    denial = outcome.get("moderation_denial")
+    if outcome["status"] == "succeeded":
+        output_review = await journal.redis.hget(key, "output_review")
+        if output_review is None:
+            try:
+                await moderation.review_delivery(outcome["video_url"])
+            except Exception as exc:
+                reason = moderation.failure_reason(exc)
+                if not reason:
+                    raise
+            else:
+                reason = None
+            await journal.redis.hsetnx(key, "output_review", json.dumps(reason))
+            output_review = await journal.redis.hget(key, "output_review")
+        denial = json.loads(output_review)
+
+    workspace = job["kind"] == "workspace_kling3_kie_run"
+    if denial or outcome["status"] == "failed":
+        await asyncio.to_thread(_refund_recovered_kling3, job)
+        refunded = int(job.get("charge_tokens") or 0)
+        detail = denial or "Kling 3.0 New не смог завершить генерацию."
+        if workspace:
+            from app.routers import web_workspace_api as ww
+
+            await asyncio.to_thread(ww._update_workspace_generation, job["generation_id"], {
+                "status": "failed",
+                "error_code": "content_policy_rejected" if denial else "provider_error",
+                "error_message": moderation.with_confirmed_refund(detail, refunded),
+            })
+        else:
+            if await journal.redis.hget(key, "telegram_notification_started"):
+                return False
+            notice = await moderation.telegram_refund_notice(f"❌ {detail}", refunded, int(job["user_id"]))
+            if not await journal.redis.hsetnx(key, "telegram_notification_started", "1"):
+                return False
+            if not await tg_send_message(int(job["chat_id"]), notice, hold_on_ambiguous=True):
+                return False
+    else:
+        # Telegram has no idempotency key. If it did not confirm the send, keep
+        # the entry for review rather than sending a possible duplicate.
+        if not workspace and not await journal.redis.hsetnx(key, "telegram_delivery_started", "1"):
+            if await journal.redis.hsetnx(key, "telegram_review_logged", "1"):
+                print(f"[redactor/kling3_kie] Telegram delivery needs review job={job_id}", flush=True)
+            return False
+        await _deliver_kling3_kie(job, outcome["task_id"], outcome["video_url"], recoverable=True)
+    await journal.redis.hset(key, "settled", "1")
+    return True
+
+async def _kling3_recovery_heartbeat(job: Dict[str, Any]) -> None:
+    while True:
+        await asyncio.sleep(10)
+        if await touch_reliable_job(queue_name=KLING3_KIE_QUEUE_NAME, job=job) is not True:
+            raise RuntimeError("Kling 3.0 New queue lease could not be renewed")
+
+
+async def _kling3_recovery_slot(callback_base: str, slot: int, pause: RedactorPause) -> None:
+    consumer = f"redactor:kling3:{uuid4().hex}:{slot}"
+    while True:
+        job = None
+        acked = False
+        try:
+            job = await pause.receive_reliable(
+                "redis_kling", queue_name=KLING3_KIE_QUEUE_NAME, consumer_name=consumer, stale_after_sec=30,
+            )
+            if not job:
+                continue
+            if job.get("kind") not in KLING3_KIE_KINDS:
+                raise ValueError("Unsupported job on the Kling 3.0 New queue")
+            journal = Kling3Recovery(await get_redis(KLING3_KIE_QUEUE_NAME), callback_base)
+            handler = asyncio.create_task(_process_recoverable_kling3(job, journal))
+            heartbeat = asyncio.create_task(_kling3_recovery_heartbeat(job))
+            try:
+                done, _ = await asyncio.wait({handler, heartbeat}, return_when=asyncio.FIRST_COMPLETED)
+                if heartbeat in done:
+                    await heartbeat
+                if await handler:
+                    acked = await ack_reliable_job(queue_name=KLING3_KIE_QUEUE_NAME, job=job)
+            finally:
+                for task in (handler, heartbeat):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(handler, heartbeat, return_exceptions=True)
+        except Exception as exc:
+            job_id = job.get("job_id") if job else None
+            print(f"[redactor/kling3_kie] retry/review job={job_id} type={type(exc).__name__}", flush=True)
+            await asyncio.sleep(2)
+        finally:
+            if job is not None:
+                if acked:
+                    pause.watch_workspace(job)
+                pause.finish_reliable("redis_kling", job, confirmed=acked, retry_after=30)
+
+
 async def _kling_loop(pause: RedactorPause) -> None:
+    callback_base = configured_callback_base()
+    if callback_base:
+        if not KIE_API_TOKEN:
+            raise RuntimeError("KIE API token is required for Kling 3.0 New recovery")
+        await asyncio.gather(*(
+            _kling3_recovery_slot(callback_base, slot, pause)
+            for slot in range(KLING3_KIE_WORKER_CONCURRENCY)
+        ))
+        return
     sem = asyncio.Semaphore(KLING3_KIE_WORKER_CONCURRENCY)
     tasks: set[asyncio.Task] = set()
     while True:
@@ -1494,6 +1701,7 @@ async def main() -> None:
     pause = RedactorPause()
     await asyncio.gather(
         pause.serve('redactor'), _site_loop(pause), _kling_loop(pause), _tg_stt_loop(pause), _seedance25_loop(pause),
+        pause.watch_redis_completions("redis_kling", KLING3_KIE_QUEUE_NAME),
         pause.watch_redis_completions("redis_seedance25", SEEDANCE25_QUEUE_NAME),
         pause.watch_delivery("workspace", "workspace_video_generations", lambda: billing_supabase),
         run_model_group('seedance25', ['seedance25'], seedance25_sem, SEEDANCE25_CONCURRENCY, pause=pause),
