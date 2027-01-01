@@ -166,6 +166,7 @@ async def _tg_send_audio_bytes(
 
 async def _tg_send_video_url(
     chat_id: int, video_url: str, caption: Optional[str] = None, *, moderation_confirmed: bool = False,
+    reply_markup: Optional[Dict[str, Any]] = None,
 ) -> None:
     from staging_video_moderation import review_url
 
@@ -174,10 +175,12 @@ async def _tg_send_video_url(
     payload: Dict[str, Any] = {"chat_id": int(chat_id), "video": str(video_url or "").strip()}
     if caption:
         payload["caption"] = str(caption)
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
     try:
         await _tg_post("sendVideo", json_payload=payload)
     except Exception:
-        await _tg_send_message(chat_id, f"✅ Видео готово: {video_url}")
+        await _tg_send_message(chat_id, f"✅ Видео готово: {video_url}", reply_markup=reply_markup)
 
 
 def _telegram_file_url(file_path: str) -> str:

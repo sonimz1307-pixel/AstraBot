@@ -250,7 +250,37 @@ async def _notice(payload, text, **kwargs):
         )
 
 
-async def _publish(payload):
+async def _voiceover_markup(payload, delivery_id):
+    if payload["chat"] != payload["owner"]:
+        return None
+    from app.routers import web_workspace_api as web
+
+    generation_id = str(uuid5(NAMESPACE_URL, f"nabex:staging:voiceover-source:{delivery_id}"))
+    owner = payload["owner"]
+    existing = await asyncio.to_thread(web.get_workspace_generation_row, owner, generation_id)
+    if existing and existing.get("deleted_at"):
+        return None
+    if not existing:
+        values = {"id": generation_id, "user_id": str(owner), "provider": "kie", "model": "telegram-video",
+                  "mode": "edit", "status": "processing", "origin": "workspace_edit",
+                  "prompt": payload["caption"] or "Видео из Telegram"}
+        await asyncio.to_thread(
+            lambda: web.supabase.table("workspace_video_generations")
+            .upsert(values, on_conflict="id", ignore_duplicates=True).execute(),
+        )
+    if not existing or existing.get("status") != "completed" or not existing.get("storage_path"):
+        # The result has already passed the ordinary staging moderation check.
+        await web._finalize_workspace_generation_from_url(
+            generation_id=generation_id, user_id=owner, provider_video_url=payload["url"],
+            moderation_confirmed=True,
+        )
+    editor = "https://nabex-backend-stage.onrender.com/workspace/video-editor-v2"
+    return {"inline_keyboard": [[{"text": "Озвучить это видео", "web_app": {
+        "url": f"{editor}?mode=voiceover&generation_id={generation_id}",
+    }}]]}
+
+
+async def _publish(payload, delivery_id):
     if payload["native"] == "kling4":
         from app.services.kling4_service import rpc
 
@@ -265,8 +295,15 @@ async def _publish(payload):
     if payload["chat"]:
         from app.services.workspace_worker_jobs import _tg_send_video_url
 
+        markup = None
+        try:
+            markup = await asyncio.wait_for(_voiceover_markup(payload, delivery_id), timeout=30)
+        except Exception as exc:
+            # Archiving is optional for delivering an already completed video.
+            print(f"Staging voiceover source unavailable: {type(exc).__name__}", flush=True)
         await _tg_send_video_url(
             payload["chat"], payload["url"], caption=payload["caption"], moderation_confirmed=True,
+            reply_markup=markup,
         )
     else:
         from app.routers import web_workspace_api as web
@@ -364,7 +401,7 @@ async def settle(redis, job_id):
         return True
     if phase in {"approved", "sending"}:
         await redis.hset(key, "phase", "sending")
-        await _publish(payload)
+        await _publish(payload, job_id)
         await redis.hset(key, "phase", "sent")
         return True
     raise RuntimeError("Unexpected staged KIE output phase")
