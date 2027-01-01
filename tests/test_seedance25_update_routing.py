@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 import seedance26
+from queue_redis import TELEGRAM_VIDEO_REPEAT_STATE
 from seedance_25_kie import (
     normalize_seedance25_duration,
     seedance25_prompt_length,
@@ -122,6 +123,43 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         await open_job(8, 9, draft, "seedance25_again:run:old-job")
         self.assertEqual(quote.await_count, 1)
 
+    async def test_completed_video_repeat_restores_model_and_asks_for_a_new_quote(self):
+        for model in ("wan3", "happywan"):
+            with self.subTest(model=model):
+                prior = {
+                    "ts": time.time(), "job_id": "old-job", "mode": "seedance_omni",
+                    "settings": {"provider_kind": model},
+                    "context": {"prompt_parts": ["original prompt"], "video_file_ids": ["original-video"]},
+                }
+                stored = {"terminal": "completed", "repeat_owner": [8, 9], "recovery_snapshot": prior}
+                quote = AsyncMock(return_value={"ok": True})
+                send = AsyncMock()
+                scope = dict(
+                    globals(), _now=time.time, SEEDANCE_RECOVERY_TTL_SECONDS=3600,
+                    get_reliable_job_state=AsyncMock(return_value=stored),
+                    _seedance_start_generation_from_prompt=quote, _seedance25_send_required=send,
+                )
+                exec(REPEAT, scope)
+                repeat = scope["_seedance25_open_completed_job"]
+                state = {"mode": "chat"}
+                await repeat(8, 10, state, "video_again:run:old-job")
+                self.assertEqual(state, {"mode": "chat"})
+                quote.assert_not_awaited()
+                await repeat(8, 9, state, "video_again:edit:old-job")
+                quote.assert_not_awaited()
+                keyboard = send.await_args.kwargs["reply_markup"]["inline_keyboard"]
+                nonce = state["seedance_omni"]["reference_replacement_nonce"]
+                self.assertIn(f"seedance_refs:replace:{nonce}", [button["callback_data"] for row in keyboard for button in row])
+                self.assertTrue(self.s["_seedance25_matches_reference_replacement"](state, nonce))
+                state["seedance_omni"]["video_file_ids"] = ["replacement"]
+                await repeat(8, 9, state, "video_again:run:old-job")
+                quote.assert_awaited_once_with(8, 9, state, "original prompt", confirmed=False)
+                self.assertEqual(state["seedance_omni"]["video_file_ids"], ["original-video"])
+                self.assertEqual(state["seedance_settings"]["provider_kind"], model)
+                scope["get_reliable_job_state"].assert_awaited_with(
+                    queue_name=TELEGRAM_VIDEO_REPEAT_STATE, job_id="old-job",
+                )
+
     async def test_seedance26_telegram_displays_each_tariff_and_requotes_before_charge(self):
         notice = AsyncMock()
         charge = AsyncMock()
@@ -155,6 +193,32 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(state["seedance25_confirmation"]["cost_tokens"], new_tokens)
                 self.assertIn(f"Стоимость: {new_tokens} токенов", notice.await_args.args[1])
         charge.assert_not_awaited()
+        scope["_busy_start"].assert_not_called()
+
+    async def test_wan_repeat_requotes_if_the_price_changes(self):
+        notice = AsyncMock()
+        price = Mock(return_value=14)
+        scope = dict(
+            globals(), _now=time.time, _seedance25_send_required=notice,
+            _busy_start=Mock(), _busy_is_active=Mock(return_value=False),
+            _seedance_uses_kie_backend=Mock(return_value=True), wan3_queue_conflicts=Mock(return_value=[]),
+            WAN3_QUEUE_NAME="wan3-fixture", wan3_tokens_for_run=price, normalize_wan3_resolution=str,
+            _seedance_setting_int=lambda settings, key, default, **_: int(settings.get(key, default)),
+            _seedance_prompt_limit_from_settings=Mock(return_value=2000),
+        )
+        exec(CONFIRMATION, scope)
+        handler = scope["_seedance_start_generation_from_prompt"]
+        state = {"mode": "seedance_t2v", "seedance_settings": {
+            "provider_kind": "wan3", "telegram_repeat_draft": True, "duration": 5,
+        }}
+        await handler(8, 9, state, "A paper boat")
+        callback = notice.await_args.kwargs["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+        self.assertIn("Стоимость: 14 токенов", notice.await_args.args[1])
+        self.assertTrue(scope["_seedance25_confirmation_matches_callback"](state, callback))
+        price.return_value = 16
+        await handler(8, 9, state, "A paper boat", confirmed=True)
+        self.assertIn("Стоимость: 16 токенов", notice.await_args.args[1])
+        self.assertFalse(scope["_seedance25_confirmation_matches_callback"](state, callback))
         scope["_busy_start"].assert_not_called()
 
     async def test_idle_message_reaches_normal_handler_without_a_draft_lease(self):

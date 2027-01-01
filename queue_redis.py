@@ -12,6 +12,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 
 _QUEUE_PREFIX = os.getenv("REDIS_QUEUE_PREFIX", "astrabot:queue").strip().rstrip(":")
 _DEFAULT_QUEUE_NAME = os.getenv("REDIS_QUEUE_NAME", "gen").strip() or "gen"
+TELEGRAM_VIDEO_REPEAT_STATE = "telegram-video-repeat"
 
 # BLPOP waits up to timeout_sec, so the socket read timeout must be higher
 # than the blocking-pop timeout. Otherwise workers can die while simply
@@ -385,6 +386,36 @@ async def enqueue_job(job: Dict[str, Any], queue_name: Optional[str] = None) -> 
                 await asyncio.sleep(_REDIS_RECONNECT_SLEEP_SEC)
 
     raise RuntimeError(f"Redis enqueue failed after {_REDIS_ENQUEUE_ATTEMPTS} attempts: {last_exc}")
+
+
+class TelegramRepeatEnqueueUnknown(RuntimeError):
+    """A repeat may already be in Redis. Don't refund or submit it again."""
+
+
+async def enqueue_telegram_repeat_once(job: Dict[str, Any], *, queue_name: str, delay_sec: int = 0) -> str:
+    job_id = str(job["job_id"])
+    target = _queue_key(queue_name)
+    due = 0
+    if delay_sec > 0:
+        due = time.time() + delay_sec
+        target = _delayed_queue_key(queue_name)
+        job = {**job, "not_before_ts": due, "delayed_queue_name": queue_name}
+    key = f"{_QUEUE_PREFIX}:telegram-repeat:enqueue:{job_id}"
+    script = """
+        if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+        if tonumber(ARGV[2]) > 0 then
+            redis.call('ZADD', KEYS[2], ARGV[2], ARGV[1])
+        else
+            redis.call('RPUSH', KEYS[2], ARGV[1])
+        end
+        redis.call('SET', KEYS[1], '1', 'EX', 86400)
+        return 1
+    """
+    try:
+        await (await get_redis()).eval(script, 2, key, target, json.dumps(job, ensure_ascii=False), due)
+    except (RedisTimeoutError, RedisConnectionError) as exc:
+        raise TelegramRepeatEnqueueUnknown("Статус постановки в очередь уточняется.") from exc
+    return job_id
 
 
 

@@ -47,6 +47,7 @@ jobs:
             tg_webhook.py \
             worker_tg_update.py \
             telegram_update_metrics.py \
+            telegram_generation_repeat.py \
             worker_workspace_image.py \
             gpt_image_26_queue.py \
             nano_banana_3_queue.py \
@@ -105,6 +106,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_seedance25_prompt_validation.py' -v
       - name: Test Telegram Seedance draft routing and price confirmation
         run: python -m unittest discover -s tests -p 'test_seedance25_update_routing.py' -v
+      - name: Test Telegram generation repeats and concurrent confirmation on disposable Redis
+        run: python -m unittest discover -s tests -p 'test_telegram_generation_repeat.py' -v
       - name: Test Seedance Telegram worker routing and delivery
         run: python -m unittest discover -s tests -p 'test_seedance25_worker_modes.py' -v
       - name: Test Workspace to Seedance worker through disposable Redis with mock providers

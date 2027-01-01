@@ -5,7 +5,7 @@ from typing import Any, Dict, Optional
 from uuid import uuid4
 
 from billing_db import add_tokens, get_balance
-from queue_redis import enqueue_job
+from queue_redis import TelegramRepeatEnqueueUnknown, enqueue_job, enqueue_telegram_repeat_once
 from kling3_turbo_kie import (
     KLING3_TURBO_DISPLAY_NAME,
     calculate_kling3_turbo_price,
@@ -49,7 +49,8 @@ async def handle_kling3_turbo_wait_prompt(
 
     start_image_bytes: Optional[bytes] = settings.get("start_image_bytes")
     start_image_url: Optional[str] = str(settings.get("start_image_url") or "").strip() or None
-    if gen_mode == "image_to_video" and not (start_image_bytes or start_image_url):
+    start_image_file_id = settings.get("start_image_file_id") if deps.get("repeat_authorize") else None
+    if gen_mode == "image_to_video" and not (start_image_bytes or start_image_url or start_image_file_id):
         await tg_send_message(
             chat_id,
             f"❗Для {KLING3_TURBO_DISPLAY_NAME} Image → Video сначала пришли стартовое фото.",
@@ -58,6 +59,8 @@ async def handle_kling3_turbo_wait_prompt(
         return True
 
     tokens_required = int(calculate_kling3_turbo_price(resolution, duration))
+    if deps.get("repeat_authorize") and not await deps["repeat_authorize"](KLING3_TURBO_DISPLAY_NAME, tokens_required):
+        return True
     balance = int(get_balance(user_id) or 0)
     if balance < tokens_required:
         await tg_send_message(
@@ -67,8 +70,10 @@ async def handle_kling3_turbo_wait_prompt(
         )
         return True
 
-    if gen_mode == "image_to_video" and start_image_bytes and not start_image_url:
+    if gen_mode == "image_to_video" and (start_image_file_id or start_image_bytes) and not start_image_url:
         try:
+            if start_image_file_id:
+                start_image_bytes = await deps["download_repeat_photo"](start_image_file_id)
             start_image_url = upload_kling3_turbo_input_bytes(
                 start_image_bytes,
                 filename="telegram_start_frame.jpg",
@@ -103,7 +108,7 @@ async def handle_kling3_turbo_wait_prompt(
         return True
 
     job = {
-        "job_id": uuid4().hex,
+        "job_id": deps.get("repeat_id") or uuid4().hex,
         "kind": "tg_kling3_turbo_video_run",
         "chat_id": int(chat_id),
         "user_id": int(user_id),
@@ -122,7 +127,12 @@ async def handle_kling3_turbo_wait_prompt(
     }
 
     try:
-        await enqueue_job(job, queue_name=queue_name)
+        if deps.get("repeat_id"):
+            await enqueue_telegram_repeat_once(job, queue_name=queue_name)
+        else:
+            await enqueue_job(job, queue_name=queue_name)
+    except TelegramRepeatEnqueueUnknown:
+        raise
     except Exception as exc:
         try:
             add_tokens(user_id, tokens_required, reason="kling3_turbo_refund", ref_id=ref_id, meta={"stage": "enqueue_failed", "error": str(exc)[:300]})

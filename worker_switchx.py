@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from telegram_generation_repeat import result_keyboard
 import base64
 import hashlib
 import hmac
@@ -171,12 +172,17 @@ async def tg_download_file_bytes(file_id: str) -> tuple[bytes, str]:
     return data, ext
 
 
-async def tg_send_video_bytes(chat_id: int, video_bytes: bytes, *, filename: str = "switchx.mp4", caption: Optional[str] = None) -> None:
+async def tg_send_video_bytes(
+    chat_id: int, video_bytes: bytes, *, filename: str = "switchx.mp4",
+    caption: Optional[str] = None, reply_markup: Optional[dict] = None,
+) -> None:
     if not TG_API:
         raise RuntimeError("TELEGRAM_BOT_TOKEN not set")
     data = {"chat_id": str(chat_id)}
     if caption:
         data["caption"] = caption
+    if reply_markup:
+        data["reply_markup"] = json.dumps(reply_markup, ensure_ascii=False)
     files = {"video": (filename, video_bytes, "video/mp4")}
     async with httpx.AsyncClient(timeout=300.0) as client:
         r = await client.post(f"{TG_API}/sendVideo", data=data, files=files)
@@ -1146,11 +1152,13 @@ async def handle_sora_job(job: Dict[str, Any]) -> None:
                 pass
 
         video_bytes = await sora_download_video(video_id)
+        keyboard = await result_keyboard(job, "sora", ("prompt", "duration", "aspect_ratio", "model"))
         await tg_send_video_bytes(
             chat_id,
             video_bytes,
             filename="sora2.mp4",
             caption=f"🎬 Sora 2 готово • {duration} сек • {aspect_ratio}",
+            **({"reply_markup": keyboard} if keyboard else {}),
         )
 
     except Exception as e:
@@ -1161,7 +1169,13 @@ async def handle_sora_job(job: Dict[str, Any]) -> None:
             pass
         if charge_tokens > 0:
             try:
-                add_tokens(user_id, int(charge_tokens), reason="sora_video_refund", meta={"error": str(e)[:300]})
+                if job.get("charge_ref_id"):
+                    _refund_tokens_once(
+                        user_id, charge_tokens, reason="sora_video_refund", ref_id=job["charge_ref_id"],
+                        meta={"error": str(e)[:300]},
+                    )
+                else:
+                    add_tokens(user_id, int(charge_tokens), reason="sora_video_refund", meta={"error": str(e)[:300]})
             except TypeError:
                 try:
                     add_tokens(user_id, int(charge_tokens), reason="sora_video_refund")
@@ -1346,6 +1360,17 @@ async def handle_music_job(job: Dict[str, Any]) -> None:
         else:
             await tg_send_message(chat_id, "✅ Музыка готова.")
 
+        music_settings = job.get("settings") or {}
+        repeat_markup = menu_markup
+        model_name = str(job.get("ai") or "").lower()
+        if model_name in {"suno", "udio"}:
+            recipe = {key: music_settings[key] for key in (
+                "ai", "provider", "mv", "music_mode", "title", "tags", "make_instrumental",
+                "service_mode", "language", "gpt_description_prompt", "prompt",
+            ) if key in music_settings}
+            repeat_markup = await result_keyboard({
+                **job, "settings": recipe, "udio_paid": model_name == "udio" and charge_tokens > 0,
+            }, model_name, ("settings", "udio_paid"), keyboard=menu_markup)
         for i, item in enumerate(out[:2], start=1):
             audio_url = _extract_audio_url(item)
             video_url = _pick_first_url(item.get("video_url") or item.get("video") or item.get("mp4") or item.get("videoUrl"))
@@ -1354,7 +1379,7 @@ async def handle_music_job(job: Dict[str, Any]) -> None:
                     chat_id,
                     audio_url,
                     caption=f"🎵 Трек #{i}",
-                    reply_markup=menu_markup if i == 1 else None,
+                    reply_markup=repeat_markup if i == 1 else None,
                 )
             else:
                 keys = ", ".join(list(item.keys())[:15]) if isinstance(item, dict) else str(type(item))
@@ -1733,7 +1758,10 @@ async def handle_nano_banana_job(job: Dict[str, Any]) -> None:
         reply_markup = None
         if token:
             reply_markup = {"inline_keyboard": [[{"text": "⬇️ Скачать оригинал 2К", "callback_data": f"dl2k:{token}"}]]}
-        await tg_send_photo_bytes(chat_id, out_bytes, caption="🍌 Nano Banana — готово", reply_markup=reply_markup, filename=f"result.{ext or 'jpg'}")
+        await tg_send_photo_bytes(
+            chat_id, out_bytes, caption="🍌 Nano Banana — готово", filename=f"result.{ext or 'jpg'}",
+            reply_markup=await result_keyboard(job, "nano_banana", ("prompt", "photo_file_id"), keyboard=reply_markup),
+        )
     except Exception as e:
         stop.set()
         try:
