@@ -11,6 +11,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 
 _QUEUE_PREFIX = os.getenv("REDIS_QUEUE_PREFIX", "astrabot:queue").strip().rstrip(":")
 _DEFAULT_QUEUE_NAME = os.getenv("REDIS_QUEUE_NAME", "gen").strip() or "gen"
+TELEGRAM_VIDEO_REPEAT_STATE = "telegram-video-repeat"
 
 # BLPOP waits up to timeout_sec, so the socket read timeout must be higher
 # than the blocking-pop timeout. Otherwise workers can die while simply
