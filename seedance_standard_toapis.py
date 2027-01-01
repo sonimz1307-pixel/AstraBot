@@ -255,7 +255,7 @@ async def _query(client, identifier):
         raise ToAPIsPending("ToAPIs task status could not be confirmed") from exc
 
 
-async def _wait(client, task_id, *, polls=12):
+async def _wait(client, task_id, *, polls=12, seedance25=False):
     for index in range(polls):
         result = await _query(client, task_id)
         if result.get("id") != task_id:
@@ -266,9 +266,15 @@ async def _wait(client, task_id, *, polls=12):
         if status == "completed":
             url = _media_url(result)
             if url:
-                from video_moderation import VideoModerationDenied, review_delivery
+                from video_moderation import (
+                    VideoModerationDenied, review_delivery, review_result,
+                    seedance25_exposed_genitalia_only,
+                )
                 try:
-                    await review_delivery(url)
+                    if seedance25 and seedance25_exposed_genitalia_only():
+                        await review_result(url)
+                    else:
+                        await review_delivery(url)
                 except VideoModerationDenied as exc:
                     raise ToAPIsFailed(str(exc)) from exc
                 return url
@@ -282,7 +288,7 @@ async def resume(task_id, *, model=STANDARD_MODEL):
     if not _valid_task_id(task_id):
         raise ToAPIsPending("A valid ToAPIs task ID is required")
     async with _client(model) as client:
-        return await _wait(client, task_id)
+        return await _wait(client, task_id, seedance25=PROFILES[model].api_model == "seedance-2-5")
 
 
 async def _claim_submission(redis, key):
@@ -391,7 +397,7 @@ async def run(source, *, job_id, on_task_id, model=STANDARD_MODEL):
             await redis.set(state_key, task_id, keepttl=True)
         if on_task_id is not None:
             await on_task_id(task_id)
-        return await _wait(client, task_id)
+        return await _wait(client, task_id, seedance25=PROFILES[model].api_model == "seedance-2-5")
 
 
 if __name__ == "__main__":

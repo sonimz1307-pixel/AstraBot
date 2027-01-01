@@ -1498,9 +1498,18 @@ async def _seedance25_worker_slot(slot: int, pause: RedactorPause) -> None:
 
 
 async def _handle_seedance25_with_slot(job: Dict[str, Any]) -> None:
+    from video_moderation import seedance25_result_policy
+
     # The Redis lease heartbeat starts before waiting for this shared slot.
     async with seedance25_sem:
-        await _handle_seedance25(job)
+        model = str(job.get("seedance_model") or job.get("model") or "").strip().lower()
+        telegram = (
+            str(job.get("kind") or "").strip().lower() != "workspace_video_run"
+            and _safe_int(job.get("chat_id")) > 0
+            and model not in SEEDANCE26_MODELS
+        )
+        with seedance25_result_policy(telegram=telegram):
+            await _handle_seedance25(job)
 
 
 async def _seedance25_loop(pause: RedactorPause) -> None:
