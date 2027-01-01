@@ -1,0 +1,5 @@
+nsfw.onnx is the ONNX conversion from mileszim/nsfw-rb, revision
+98c0d417f7ca0dadc2d41bec92bffdc11f0eaea1, vendor/onnx_models/nsfw.onnx.
+SHA-256: d68cd806d921324b27c8e64a7416a8f4d3a82458c1849f1c262763fc0a10c8d3
+Original model: https://github.com/GantMan/nsfw_model
+Conversion repository: https://github.com/mileszim/nsfw-rb
