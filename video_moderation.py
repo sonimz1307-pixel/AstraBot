@@ -1,6 +1,8 @@
 """Shared, opt-in moderation for generated video and its visual references."""
 
 import asyncio
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 import os
 from pathlib import Path
@@ -8,6 +10,7 @@ import re
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
+from threading import Lock
 import unicodedata
 from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, uuid5
@@ -35,6 +38,19 @@ _NEGATED_EXPLICIT = re.compile(r"(?:\bwithout|\bno|\bavoid|\bбез|\bникак
 _EXPLICIT_VIDEO_SCORE = 0.88
 _EXPLICIT_STILL_SCORE = 0.85
 _EXPLICIT_CLASS_INDICES = (1, 3)  # hentai, porn
+_EXPOSED_GENITALIA_CLASSES = {"FEMALE_GENITALIA_EXPOSED", "MALE_GENITALIA_EXPOSED"}
+_EXPOSED_GENITALIA_SCORE = 0.65
+_TELEGRAM_SEEDANCE25 = ContextVar("telegram_seedance25", default=False)
+_OUTPUT_DETECTOR_LOCK = Lock()
+_OUTPUT_SERVICES = {
+    "srv-d5mu86lactks73c42bj0",  # Workspace API
+    "srv-d6hmc7f5r7bs73f0d7m0",  # generation worker
+    "srv-d6s556cr85hc738nk16g",  # Redactor
+    "srv-d6ca3dbh46gs738an3cg",  # SwitchX
+    "srv-d741t55actks7387obm0",  # site media
+    "srv-d91md7m7r5hc738jih60",  # Telegram update worker
+    "srv-daheg4u7bikc73fj52e0",  # Workshop archive worker
+}
 _MEDIA_HOSTS = {
     "files.toapis.com", "files.toapis.xyz", "files2.toapis.xyz", "storage.nabex.ru",
     "tempfile.aiquickdraw.com", "media.pixverse.ai", "replicate.delivery",
@@ -50,6 +66,23 @@ def enabled() -> bool:
 
 def all_models_enabled() -> bool:
     return os.getenv("NABEX_VIDEO_MODERATION_ENABLED") == "1"
+
+
+def video_outputs_enabled() -> bool:
+    return all_models_enabled() or os.getenv("RENDER_SERVICE_ID") in _OUTPUT_SERVICES
+
+
+@contextmanager
+def seedance25_result_policy(*, telegram: bool):
+    token = _TELEGRAM_SEEDANCE25.set(telegram)
+    try:
+        yield
+    finally:
+        _TELEGRAM_SEEDANCE25.reset(token)
+
+
+def seedance25_exposed_genitalia_only() -> bool:
+    return video_outputs_enabled() or (enabled() and _TELEGRAM_SEEDANCE25.get())
 
 
 async def review_prompt(prompt: str) -> None:
@@ -108,6 +141,21 @@ def _explicit_score(detector, image_path: Path) -> float:
     return float(max(scores[index] for index in _EXPLICIT_CLASS_INDICES))
 
 
+@lru_cache(maxsize=1)
+def _exposed_genitalia_detector():
+    from nudenet import NudeDetector
+
+    return NudeDetector()
+
+
+def _has_exposed_genitalia(detector, frame: Path) -> bool:
+    return any(
+        finding["class"] in _EXPOSED_GENITALIA_CLASSES
+        and float(finding["score"]) >= _EXPOSED_GENITALIA_SCORE
+        for finding in detector.detect(str(frame))
+    )
+
+
 def _ffmpeg() -> str:
     executable = shutil.which("ffmpeg")
     if executable:
@@ -116,7 +164,7 @@ def _ffmpeg() -> str:
     return get_ffmpeg_exe()
 
 
-def _review_frames(path: Path, directory: Path, *, video: bool) -> None:
+def _review_frames(path: Path, directory: Path, *, video: bool, exposed_genitalia_only: bool = False) -> None:
     if video:
         subprocess.run(
             [_ffmpeg(), "-nostdin", "-v", "error", "-threads", "1", "-filter_threads", "1",
@@ -131,6 +179,18 @@ def _review_frames(path: Path, directory: Path, *, video: bool) -> None:
             raise VideoModerationDenied(_UNAVAILABLE)
     else:
         frames = [path]
+    if exposed_genitalia_only:
+        try:
+            with _OUTPUT_DETECTOR_LOCK:
+                detector = _exposed_genitalia_detector()
+                exposed = any(_has_exposed_genitalia(detector, frame) for frame in frames)
+        except Exception as exc:
+            raise VideoModerationDenied(_UNAVAILABLE) from exc
+        if exposed:
+            raise VideoModerationDenied(
+                "Проверка NABEX отклонила видео: обнаружены признаки видимых половых органов."
+            )
+        return
     detector = _detector()
     if len(frames) == 1:
         if _explicit_score(detector, frames[0]) >= _EXPLICIT_STILL_SCORE:
@@ -144,7 +204,7 @@ def _review_frames(path: Path, directory: Path, *, video: bool) -> None:
         previous_explicit = explicit
 
 
-async def review_media(url: str, *, video: bool) -> None:
+async def review_media(url: str, *, video: bool, exposed_genitalia_only: bool = False) -> None:
     try:
         source = urlsplit(url)
         extra_hosts = set(os.getenv("NABEX_MODERATION_MEDIA_HOSTS", "").lower().split())
@@ -165,7 +225,10 @@ async def review_media(url: str, *, video: bool) -> None:
                                 if size > _MAX_BYTES:
                                     raise VideoModerationDenied(_UNAVAILABLE)
                                 handle.write(chunk)
-            await asyncio.to_thread(_review_frames, path, directory, video=video)
+            await asyncio.to_thread(
+                _review_frames, path, directory, video=video,
+                exposed_genitalia_only=exposed_genitalia_only,
+            )
     except VideoModerationDenied:
         raise
     except (httpx.HTTPError, OSError, ValueError, ImportError, RuntimeError,
@@ -181,12 +244,17 @@ async def _check_runtime() -> None:
         raise VideoModerationDenied(_UNAVAILABLE) from exc
 
 
-async def review_local_file(path: str, *, video: bool) -> None:
-    if not all_models_enabled():
+async def review_local_file(path: str, *, video: bool, exposed_genitalia_only: bool = False) -> None:
+    active = video_outputs_enabled() if exposed_genitalia_only else all_models_enabled()
+    if not active:
         return
     try:
         with TemporaryDirectory(prefix="nabex-moderation-") as tmp:
-            await asyncio.to_thread(_review_frames, Path(path), Path(tmp), video=video)
+            if exposed_genitalia_only:
+                await asyncio.to_thread(_review_frames, Path(path), Path(tmp), video=True,
+                                        exposed_genitalia_only=True)
+            else:
+                await asyncio.to_thread(_review_frames, Path(path), Path(tmp), video=video)
     except VideoModerationDenied:
         raise
     except Exception as exc:
@@ -203,6 +271,24 @@ async def review_bytes(raw: bytes, *, video: bool) -> None:
             path = Path(tmp) / ("source.mp4" if video else "source.img")
             await asyncio.to_thread(path.write_bytes, raw)
             await review_local_file(str(path), video=video)
+    except OSError as exc:
+        raise VideoModerationDenied(_UNAVAILABLE) from exc
+
+
+async def review_output_file(path: str) -> None:
+    await review_local_file(path, video=True, exposed_genitalia_only=True)
+
+
+async def review_output_bytes(raw: bytes) -> None:
+    if not video_outputs_enabled() or not raw:
+        return
+    if len(raw) > _MAX_BYTES:
+        raise VideoModerationDenied(_UNAVAILABLE)
+    try:
+        with TemporaryDirectory(prefix="nabex-moderation-output-") as tmp:
+            path = Path(tmp) / "result.mp4"
+            await asyncio.to_thread(path.write_bytes, raw)
+            await review_output_file(str(path))
     except OSError as exc:
         raise VideoModerationDenied(_UNAVAILABLE) from exc
 
@@ -252,14 +338,17 @@ async def review_toapis_submission(redis, state_key: str, payload: dict) -> None
 
 
 async def review_result(url: str) -> str:
-    if enabled():
-        await review_media(url, video=True)
+    if enabled() or video_outputs_enabled():
+        if seedance25_exposed_genitalia_only():
+            await review_media(url, video=True, exposed_genitalia_only=True)
+        else:
+            await review_media(url, video=True)
     return url
 
 
 async def review_delivery(url: str) -> None:
-    if all_models_enabled():
-        await review_media(url, video=True)
+    if video_outputs_enabled():
+        await review_media(url, video=True, exposed_genitalia_only=True)
 
 
 def refund_legacy_denial(add_tokens, user_id: int, tokens: int, *, reason: str, ref_id: str, meta: dict) -> str:
