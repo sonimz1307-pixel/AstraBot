@@ -92,6 +92,13 @@ async def run_worker():
 def create_app():
     magi2_trial_key = os.getenv("TOAPIS_TRIAL_KEY", "")
     configure(STAGING_SERVICE)
+    origin = "https://nabex-backend-stage.onrender.com"
+    os.environ["NABEX_VIDEO_VOICEOVER_PUBLIC_URL"] = origin
+    os.environ["NABEX_VIDEO_VOICEOVER_ENABLED"] = "1"
+    os.environ["NABEX_VIDEO_VOICEOVER_TOKENS_PER_1000_CHARS"] = "1"
+    os.environ["WORKSPACE_ALLOWED_ORIGINS"] = ",".join(filter(None, (
+        os.environ.get("WORKSPACE_ALLOWED_ORIGINS"), origin,
+    )))
     os.environ["NABEX_MAGI25_ENABLED"] = "1"
     os.environ["NABEX_MUSE_VIDEO2_ENABLED"] = "1"
     # Run mocked checks in a separate interpreter before accepting staging traffic.
@@ -478,7 +485,7 @@ document.querySelector('#tests').addEventListener('click', async event => {
             uid = int(user["id"])
             return _ensure_state(uid, uid).get("mode") == "kling3_kie_wait_prompt"
         if str(chat.get("id")) == str(user.get("id")) and (
-            text in {"/translate_video", "/start translate_video"}
+            text in {"/translate_video", "/start translate_video", "/voiceover"}
             or ((message.get("video") or message.get("document")) and str((message.get("reply_to_message") or {}).get("text") or "").startswith("Перевести видео · "))
         ):
             return True
@@ -505,7 +512,7 @@ document.querySelector('#tests').addEventListener('click', async event => {
             selection = json.loads((message.get("web_app_data") or {}).get("data") or "{}")
         except (TypeError, ValueError):
             return False
-        if isinstance(selection, dict) and selection.get("action") == "open_video_dubbing":
+        if isinstance(selection, dict) and selection.get("action") in {"open_video_dubbing", "open_video_voiceover"}:
             return str(chat.get("id")) == str(user.get("id"))
         allowed = (
             isinstance(selection, dict)
@@ -523,6 +530,29 @@ document.querySelector('#tests').addEventListener('click', async event => {
     async def restrict(request: Request, call_next):
         nonlocal selected_until, prompt_until
         path = request.url.path
+        if request.method == "GET" and (path == "/workspace/video-editor-v2" or path.startswith("/workspace/video-editor-v2/")):
+            return await call_next(request)
+        if path == "/api/workspace/auth/telegram/webapp" and request.method == "POST":
+            if request.headers.get("origin") != stage_origin:
+                return JSONResponse({"detail": "Staging origin required"}, status_code=403)
+            try:
+                body = await request.json()
+                raw = body.get("init_data") if isinstance(body, dict) else None
+                actor = _verify_telegram_webapp_init_data(raw) if isinstance(raw, str) and 1 <= len(raw) <= 12000 else None
+            except (TypeError, ValueError):
+                actor = None
+            if not actor or str(actor.get("id")) != os.environ["KLING45_PILOT_TELEGRAM_ID"]:
+                return JSONResponse({"detail": "Staging pilot required"}, status_code=403)
+            return await call_next(request)
+        if path.startswith("/api/video-editor-v2/") or (
+            path.startswith("/api/workspace/history/") and request.method == "GET"
+        ):
+            user = workspace_user_from_request(request)
+            if not user or str(user.get("telegram_user_id")) != os.environ["KLING45_PILOT_TELEGRAM_ID"]:
+                return JSONResponse({"detail": "Staging pilot required"}, status_code=403)
+            if request.method != "GET" and request.headers.get("origin") != stage_origin:
+                return JSONResponse({"detail": "Staging origin required"}, status_code=403)
+            return await call_next(request)
         if path == "/staging/fixtures/kling3-new-download.mp4" and request.method in {"GET", "HEAD"}:
             return await call_next(request)
         if request.method in {"GET", "HEAD"} and path.rpartition("/")[0] == "/api/workspace" + DOWNLOAD_ROUTE:

@@ -5743,13 +5743,14 @@ function clearImageRunState({ keepPrompt = true, keepFiles = true } = {}) {
   saveState();
 }
 
-function buildVideoEditorLaunchUrl() {
-  const baseUrl = getApiBaseUrl();
-  const params = new URLSearchParams();
-  if (state.authToken) params.set('token', state.authToken);
-  params.set('api_base', baseUrl);
-  params.set('return_url', window.location.href);
-  return `${baseUrl}/workspace/video-editor-v2?${params.toString()}`;
+function openVideoVoiceover(generationId = '') {
+  if (!requireAuth()) return;
+  const editor = new URL('/workspace/video-editor-v2', getApiBaseUrl());
+  editor.searchParams.set('mode', 'voiceover');
+  editor.searchParams.set('return_url', window.location.origin + window.location.pathname);
+  if (generationId) editor.searchParams.set('generation_id', generationId);
+  if (state.authToken) editor.hash = new URLSearchParams({ token: state.authToken }).toString();
+  window.location.assign(editor.href);
 }
 
 async function openVideoDubbing() {
@@ -5913,6 +5914,7 @@ function renderVideoWorkspace() {
   const activeItem = historySelectedItem();
   const showHistoryVideo = state.video.panel === 'library' && activeItem && historyVideoUrl(activeItem);
   const previewUrl = showHistoryVideo ? historyVideoUrl(activeItem) : state.video.outputUrl;
+  const voiceoverSourceId = showHistoryVideo ? activeItem.id : state.video.generationId;
   const statusLabel = videoStatusLabel(state.video.lastStatus);
   const loadingHeadline = getVideoLoadingHeadline(state.video.percent, state.video.lastStatus);
   const loadingSubline = getVideoLoadingSubline(state.video.percent, state.video.lastStatus);
@@ -5949,6 +5951,7 @@ function renderVideoWorkspace() {
       <video class="preview-media" src="${escapeHtml(previewUrl)}" controls playsinline poster="${escapeHtml(state.video.coverUrl || '')}"></video>
       <div class="actions compact-gap" style="justify-content:center; flex-wrap:wrap; margin-top:14px;">
         <a class="btn primary" href="${escapeHtml(state.video.downloadUrl || previewUrl)}" download>Скачать видео</a>
+        ${voiceoverSourceId ? `<button class="btn outline" type="button" data-action="open-video-voiceover" data-generation-id="${escapeHtml(voiceoverSourceId)}">Озвучить видео</button>` : ''}
         <button class="btn outline" data-action="clear-video-run">Очистить</button>
       </div>
     </div>
@@ -6002,7 +6005,10 @@ function renderVideoWorkspace() {
   return `
     <div class="workspace-grid single video-workspace-grid">
       <div class="workspace-main scroll video-workspace-main">
-        <div class="actions compact-gap"><button class="btn outline" type="button" data-action="open-video-dubbing">Перевести видео</button></div>
+        <div class="actions compact-gap">
+          <button class="btn outline" type="button" data-action="open-video-dubbing">Перевести видео</button>
+          ${!voiceoverSourceId || !previewUrl ? '<button class="btn outline" type="button" data-action="open-video-voiceover">Озвучить видео</button>' : ''}
+        </div>
         <div class="result-card video-stage-card video-stage-card-plain">
           <div class="placeholder-stage video video-stage-clean">
             ${stageInner}
@@ -12551,6 +12557,7 @@ function handleAction(action, dataset = {}) {
       render();
       break;
     case 'open-video-dubbing': void openVideoDubbing(); break;
+    case 'open-video-voiceover': openVideoVoiceover(dataset.generationId); break;
     case 'clear-video-run': clearVideoRunState({ keepPrompt: true }); render(); break;
     case 'refresh-site-projects':
       loadSiteBuilderProjects({ silent: false, keepSelection: true });

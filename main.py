@@ -307,6 +307,7 @@ from app.routers.songwriter import router as songwriter_router
 from app.routers.web_workspace_api import router as workspace_router
 from app.routers.video_editor_v2 import router as video_editor_v2_router, page_router as video_editor_v2_page_router
 from app.routers.video_dubbing import router as video_dubbing_router
+import video_voiceover
 from app.routers.site_builder_api import router as site_builder_router
 from app.routers.partner_program_api import router as partner_program_router
 from app.services.partner_program import (
@@ -1849,6 +1850,8 @@ async def webapp_kling():
         content = f.read().replace('"__NABEX_MUSE_VIDEO2_PRICES__"', json.dumps(muse.PRICES if muse.enabled() else None))
         if dubbing_enabled():
             content = content.replace('id="videoDubbingBtn" hidden', 'id="videoDubbingBtn"', 1)
+        if video_voiceover.enabled():
+            content = content.replace('id="videoVoiceoverBtn" hidden', 'id="videoVoiceoverBtn"', 1)
         return HTMLResponse(
             content=content,
             headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
@@ -5503,6 +5506,37 @@ async def _handle_kling4_entry_message(message: Dict[str, Any]) -> bool:
     base = (os.getenv("KLING4_PUBLIC_BASE_URL") or os.getenv("PUBLIC_BASE_URL") or "https://nabex.ru").rstrip("/")
     await tg_send_message(chat_id, "Kling 4.0 — видео по тексту, референсам и ключевым кадрам.\nОткройте форму: стоимость появится до запуска.",
         reply_markup={"inline_keyboard": [[{"text": "🎬 Открыть Kling 4.0", "web_app": {"url": base + "/api/kling4/studio"}}]]})
+    return True
+
+
+
+async def _handle_voiceover_entry_message(message: Dict[str, Any]) -> bool:
+    parts = _telegram_message_text(message).strip().lower().split(maxsplit=1)
+    command = parts[0].split("@", 1)[0] if parts else ""
+    requested = command == "/voiceover"
+    web_data = message.get("web_app_data")
+    if isinstance(web_data, dict):
+        try:
+            payload = json.loads(str(web_data.get("data") or ""))
+            requested = requested or (isinstance(payload, dict) and payload.get("action") == "open_video_voiceover")
+        except (TypeError, ValueError):
+            pass
+    if not requested:
+        return False
+    chat, sender = message.get("chat") or {}, message.get("from") or {}
+    chat_id, user_id = int(chat.get("id") or 0), int(sender.get("id") or 0)
+    if chat.get("type") != "private" or chat_id <= 0 or chat_id != user_id:
+        if chat_id:
+            await tg_send_message(chat_id, "Откройте озвучку в личном чате с ботом: /voiceover")
+        return True
+    base = (os.getenv("NABEX_VIDEO_VOICEOVER_PUBLIC_URL") or PUBLIC_BASE_URL).strip().rstrip("/")
+    if not video_voiceover.enabled() or not base.startswith("https://"):
+        await tg_send_message(chat_id, "Озвучка видео пока недоступна.")
+        return True
+    await tg_send_message(chat_id, "Загрузите видео, выберите голос и узнайте стоимость до запуска.",
+        reply_markup={"inline_keyboard": [[{"text": "Озвучить видео", "web_app": {
+            "url": base + "/workspace/video-editor-v2?mode=voiceover",
+        }}]]})
     return True
 
 
@@ -13015,6 +13049,9 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         return {"ok": True}
 
     if await _handle_kling4_entry_message(message):
+        return {"ok": True}
+
+    if await _handle_voiceover_entry_message(message):
         return {"ok": True}
 
     # Handle cabinet entry before generation/email/payout states consume it.

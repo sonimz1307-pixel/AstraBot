@@ -3,11 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
   <title>AstraBot Video Editor v2</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/workspace/video-editor-v2/styles.css">
+  <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
 </head>
 <body>
   <div class="editor-shell">
@@ -15,13 +17,14 @@
       <div class="header-main">
         <a id="backLink" href="https://astrabot-workspace.onrender.com" class="back-link">← Назад в Workspace</a>
         <div class="eyebrow">AstraBot Workspace</div>
-        <h1>Видео редактор v2</h1>
-        <p>Нормальный layout: медиатека слева, превью по центру, настройки справа, монтажная зона ниже по центру.</p>
+        <h1 id="editorHeading">Редактор видео</h1>
+        <p id="editorDescription">Добавьте видео и аудио, настройте дорожки и экспортируйте MP4.</p>
       </div>
       <div class="header-actions">
         <button id="refreshLibraryBtn" class="btn ghost">Обновить</button>
         <button id="saveProjectBtn" class="btn secondary">Сохранить проект</button>
         <button id="renderBtn" class="btn primary">Экспорт</button>
+        <a id="renderDownload" class="btn secondary hidden" download>Скачать MP4</a>
       </div>
     </header>
 
@@ -45,12 +48,22 @@
 
         <div class="upload-stack">
           <label class="upload-btn">+ Загрузить видео<input id="videoUploadInput" type="file" accept="video/*" hidden></label>
-          <label class="upload-btn">+ Загрузить музыку<input id="audioUploadInput" type="file" accept="audio/*" hidden></label>
+          <label class="upload-btn">+ Загрузить аудио<input id="audioUploadInput" type="file" accept=".mp3,.wav,.m4a,audio/*" hidden></label>
         </div>
+
+        <form id="textVoiceoverForm" class="upload-stack hidden">
+          <label for="voiceoverText">Текст озвучки</label>
+          <textarea id="voiceoverText" rows="4" maxlength="4000" required></textarea>
+          <label for="voiceoverVoice">Голос</label>
+          <select id="voiceoverVoice" required></select>
+          <button class="btn secondary" type="submit">Узнать стоимость</button>
+          <button id="voiceoverStart" class="btn primary hidden" type="button"></button>
+          <div id="voiceoverStatus" role="status"></div>
+        </form>
 
         <div class="tab-row" id="libraryTabs">
           <button class="tab active" data-library-tab="videos">Видео</button>
-          <button class="tab" data-library-tab="audio">Музыка</button>
+          <button class="tab" data-library-tab="audio">Аудио</button>
         </div>
 
         <label class="search-box">
@@ -139,7 +152,7 @@
                   </div>
 
                   <div class="track-shell">
-                    <div class="track-title">Музыка</div>
+                    <div class="track-title">Аудио</div>
                     <div id="audioTrack" class="track audio-track"></div>
                   </div>
                 </div>

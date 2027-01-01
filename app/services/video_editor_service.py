@@ -471,11 +471,12 @@ def _copy_video(src_path: str, out_path: str) -> None:
     shutil.copyfile(src_path, out_path)
 
 
-def _apply_audio_pipeline(*, video_path: str, output_path: str, original_audio: Dict[str, Any], audio_clips: List[Dict[str, Any]]) -> None:
+def _apply_audio_pipeline(*, video_path: str, output_path: str, original_audio: Dict[str, Any], audio_clips: List[Dict[str, Any]], preserve_video_duration: bool = False) -> None:
     meta = probe_media(video_path)
     has_original_audio = bool(meta.get("has_audio"))
     mute = bool((original_audio or {}).get("mute"))
-    volume_pct = max(0, min(100, int((original_audio or {}).get("volume") or 100)))
+    original_volume = (original_audio or {}).get("volume")
+    volume_pct = max(0, min(100, int(100 if original_volume is None else original_volume)))
     if volume_pct == 0:
         mute = True
 
@@ -517,7 +518,11 @@ def _apply_audio_pipeline(*, video_path: str, output_path: str, original_audio: 
         joined = "".join(f"[{label}]" for label in mix_labels)
         filter_parts.append(f"{joined}amix=inputs={len(mix_labels)}:duration=longest:dropout_transition=0[mixout]")
 
-    cmd = inputs + ["-filter_complex", ";".join(filter_parts), "-map", "0:v:0", "-map", "[mixout]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", "-shortest", output_path]
+    output_audio = "[mixout]"
+    if preserve_video_duration:
+        filter_parts.append("[mixout]apad[padded]")
+        output_audio = "[padded]"
+    cmd = inputs + ["-filter_complex", ";".join(filter_parts), "-map", "0:v:0", "-map", output_audio, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-ac", "2", "-movflags", "+faststart", "-shortest", output_path]
     _run(cmd)
 
 

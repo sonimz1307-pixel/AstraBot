@@ -571,6 +571,7 @@
 
     <nav class="videoActions" aria-label="Видео будущего">
       <button id="videoDubbingBtn" hidden type="button">Перевести видео</button>
+      <button id="videoVoiceoverBtn" hidden type="button">Озвучить видео</button>
     </nav>
 
     <!-- Provider compact tabs -->
@@ -2491,6 +2492,15 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
     qs('#videoDubbingBtn')?.addEventListener('click', () => {
       if (!tg || typeof tg.sendData !== 'function') return;
       tg.sendData(JSON.stringify({ action: 'open_video_dubbing' }));
+    });
+    qs('#videoVoiceoverBtn')?.addEventListener('click', () => {
+      if (!tg) return;
+      if (tg.initData) {
+        window.location.href = '/workspace/video-editor-v2?mode=voiceover';
+      } else {
+        tg.sendData(JSON.stringify({ action: 'open_video_voiceover' }));
+        tg.close();
+      }
     });
     document.getElementById('openKling4').addEventListener('click', () => {
       if (tg && tg.initData) {

@@ -1,9 +1,13 @@
 const urlParams = new URLSearchParams(window.location.search);
+const voiceoverMode = urlParams.get('mode') === 'voiceover';
+const voiceoverGenerationId = voiceoverMode ? urlParams.get('generation_id') || '' : '';
+const voiceoverToken = voiceoverMode ? new URLSearchParams(window.location.hash.slice(1)).get('token') : '';
 const incomingApiBase = urlParams.get('api_base') || urlParams.get('apiBase') || '';
 const incomingToken = urlParams.get('token') || urlParams.get('authToken') || '';
 const incomingReturnUrl = urlParams.get('return_url') || urlParams.get('returnUrl') || '';
 
-const apiBase = incomingApiBase || window.localStorage.getItem('astrabot:apiBaseUrl') || 'https://astrabot-tchj.onrender.com';
+const apiBase = voiceoverMode ? window.location.origin
+  : incomingApiBase || window.localStorage.getItem('astrabot:apiBaseUrl') || 'https://astrabot-tchj.onrender.com';
 const FILTER_OPTIONS = [
   { value: 'none', label: 'Без фильтра' },
   { value: 'warm', label: 'Тёплый' },
@@ -28,12 +32,16 @@ const TRANSITION_OPTIONS = [
 ];
 
 const state = {
-  token: incomingToken || window.localStorage.getItem('astrabot:authToken') || '',
+  token: (voiceoverMode ? voiceoverToken : incomingToken) || window.localStorage.getItem('astrabot:authToken') || '',
   returnUrl: incomingReturnUrl || 'https://astrabot-workspace.onrender.com',
   libraryTab: 'videos',
   librarySearch: '',
   projectId: '',
   renderJobId: '',
+  renderStarting: false,
+  voiceoverJobId: '',
+  voiceoverQuote: null,
+  voiceoverTimer: null,
   polling: null,
   selectedType: 'none',
   selectedId: '',
@@ -50,6 +58,7 @@ const state = {
   previewMode: 'timeline',
   project: {
     title: 'Новый видеопроект',
+    ...(voiceoverMode ? { voiceover: true } : {}),
     video_clips: [],
     audio_tracks: [],
     text_overlays: [],
@@ -77,12 +86,125 @@ async function api(path, options = {}) {
   const text = await res.text();
   let data = {};
   try { data = text ? JSON.parse(text) : {}; } catch { data = { detail: text }; }
-  if (!res.ok) throw new Error(data.detail || 'API error');
+  if (!res.ok) {
+    const error = new Error(data.detail?.message || data.detail || 'Ошибка API');
+    error.status = res.status;
+    throw error;
+  }
   return data;
 }
 function saveAuthSilently() {
   if (state.token) window.localStorage.setItem('astrabot:authToken', state.token);
   if (apiBase) window.localStorage.setItem('astrabot:apiBaseUrl', apiBase);
+}
+
+const VOICEOVER_JOB_KEY = 'nabex:voiceover:active-job';
+
+function voiceoverRequest() {
+  const clip = state.project.video_clips[0];
+  if (!clip) throw new Error('Сначала добавьте видео.');
+  return {
+    source_type: clip.source_type,
+    source_id: clip.source_id,
+    text: $('voiceoverText').value.trim(),
+    voice_id: $('voiceoverVoice').value,
+    original_volume: clip.volume ?? 100,
+  };
+}
+
+async function quoteVoiceover(event) {
+  event.preventDefault();
+  const button = $('voiceoverStart');
+  button.classList.add('hidden');
+  state.voiceoverQuote = null;
+  if (state.voiceoverJobId) return;
+  const payload = voiceoverRequest();
+  const value = await api('/api/video-editor-v2/voiceover/quote', {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify(payload),
+  });
+  state.voiceoverQuote = { ...payload, quoted_tokens: value.cost_tokens, job_id: crypto.randomUUID() };
+  button.textContent = `Озвучить за ${value.cost_tokens} ток.`;
+  button.classList.remove('hidden');
+}
+
+function showVoiceoverResult(item) {
+  if (!item.video_url) return;
+  const preview = $('previewVideo');
+  preview.src = item.video_url;
+  preview.classList.remove('hidden');
+  $('previewEmpty').classList.add('hidden');
+  $('previewMeta').textContent = 'Озвученное видео';
+  const download = $('renderDownload');
+  download.href = item.download_url || item.video_url;
+  download.classList.remove('hidden');
+}
+
+async function pollVoiceover() {
+  clearTimeout(state.voiceoverTimer);
+  const jobId = state.voiceoverJobId;
+  if (!jobId) return;
+  const status = $('voiceoverStatus');
+  try {
+    const item = await api(`/api/video-editor-v2/voiceover/jobs/${encodeURIComponent(jobId)}`, {
+      headers: authHeaders(false),
+    });
+    if (item.status === 'completed' || item.status === 'failed') {
+      state.voiceoverJobId = '';
+      state.voiceoverQuote = null;
+      $('voiceoverStart').classList.add('hidden');
+      status.textContent = item.status === 'completed' ? 'Озвучка готова.' : item.error_message || 'Не удалось озвучить видео.';
+      if (item.status === 'completed') showVoiceoverResult(item);
+      return;
+    }
+    status.textContent = 'Создаём озвучку и собираем MP4…';
+  } catch (error) {
+    if (error.status === 404 || error.status === 401 || error.status === 428) {
+      state.voiceoverJobId = '';
+      window.localStorage.removeItem(VOICEOVER_JOB_KEY);
+      status.textContent = error.message;
+      return;
+    }
+    status.textContent = 'Уточняем состояние озвучки…';
+  }
+  state.voiceoverTimer = setTimeout(pollVoiceover, 3000);
+}
+
+async function startVoiceover() {
+  const quoted = state.voiceoverQuote;
+  if (state.voiceoverJobId || !quoted) return;
+  if (Object.entries(voiceoverRequest()).some(([name, value]) => quoted[name] !== value)) {
+    $('voiceoverStart').classList.add('hidden');
+    return toast('Параметры изменились. Проверьте стоимость ещё раз.');
+  }
+  const button = $('voiceoverStart');
+  state.voiceoverJobId = quoted.job_id;
+  button.disabled = true;
+  try {
+    await api('/api/video-editor-v2/voiceover/jobs', {
+      method: 'POST', headers: authHeaders(), body: JSON.stringify(quoted),
+    });
+    window.localStorage.setItem(VOICEOVER_JOB_KEY, quoted.job_id);
+    button.classList.add('hidden');
+    await pollVoiceover();
+  } catch (error) {
+    state.voiceoverJobId = '';
+    throw error;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function initTextVoiceover() {
+  if (!voiceoverMode) return;
+  const { enabled, voices } = await api('/api/video-editor-v2/voiceover/options', { headers: authHeaders(false) });
+  if (!enabled) return;
+  const form = $('textVoiceoverForm');
+  $('voiceoverVoice').replaceChildren(...voices.map(({ name, voice_id }) => new Option(name, voice_id)));
+  form.classList.remove('hidden');
+  form.addEventListener('submit', (event) => quoteVoiceover(event).catch((error) => toast(error.message, 5000)));
+  $('voiceoverStart').addEventListener('click', () => startVoiceover().catch((error) => toast(error.message, 5000)));
+  state.voiceoverJobId = window.localStorage.getItem(VOICEOVER_JOB_KEY) || '';
+  if (state.voiceoverJobId) await pollVoiceover();
 }
 function clamp(v, min, max) { return Math.min(max, Math.max(min, v)); }
 function fmtSec(v) {
@@ -297,12 +419,26 @@ async function loadLibrary() {
     api('/api/video-editor-v2/library/uploads?file_type=video', { headers: authHeaders(false) }),
     api('/api/video-editor-v2/library/uploads?file_type=audio', { headers: authHeaders(false) }),
   ]);
-  const mergedMap = new Map();
+  const pinnedSource = voiceoverGenerationId && state.videos.find((item) => item.id === voiceoverGenerationId);
+  const mergedMap = new Map(pinnedSource ? [[pinnedSource.id, pinnedSource]] : []);
   [...(uploadedVideosRes.items || []), ...(videosRes.items || [])].forEach((item) => mergedMap.set(item.id, item));
   state.videos = Array.from(mergedMap.values());
   state.audioLibrary = audioRes.items || [];
   renderLibrary();
   renderSessionState();
+}
+async function loadVoiceoverSource() {
+  if (!voiceoverGenerationId || state.project.video_clips.length) return;
+  if (!state.videos.some((item) => item.id === voiceoverGenerationId)) {
+    const { item } = await api(`/api/workspace/history/${encodeURIComponent(voiceoverGenerationId)}`, {
+      headers: authHeaders(false),
+    });
+    if (item?.id !== voiceoverGenerationId || !['completed', 'succeeded', 'success'].includes(item.status)) {
+      throw new Error('Исходный ролик ещё не готов или недоступен.');
+    }
+    state.videos.unshift(item);
+  }
+  if (!state.project.video_clips.length) addVideoFromLibrary(voiceoverGenerationId);
 }
 function ensureVideoSelection() {
   if (state.selectedType === 'video' && state.project.video_clips.some((x) => x.id === state.selectedId)) return;
@@ -346,7 +482,8 @@ function addVideoFromLibrary(id) {
   const item = state.videos.find((x) => x.id === id);
   if (!item) return;
   const clip = makeVideoClipFromLibrary(item);
-  state.project.video_clips.push(clip);
+  if (voiceoverMode) state.project.video_clips = [clip];
+  else state.project.video_clips.push(clip);
   setSelection('video', clip.id);
   setPlayhead(getClipProjectStart(clip.id), { syncPreview: false });
   rerender();
@@ -357,7 +494,8 @@ function addAudioFromLibrary(id) {
   const audio = makeAudioClipFromLibrary(item);
   const endOfVideo = state.project.video_clips.reduce((sum, clip) => sum + clipDuration(clip), 0);
   audio.timeline_start = endOfVideo > 0 ? 0 : 0;
-  state.project.audio_tracks.push(audio);
+  if (voiceoverMode) state.project.audio_tracks = [audio];
+  else state.project.audio_tracks.push(audio);
   setSelection('audio', audio.id);
   setPlayhead(Number(audio.timeline_start || 0), { syncPreview: false });
   rerender();
@@ -388,7 +526,7 @@ function renderSelectionPanel() {
       <div class="inspector-card">
         <div class="kv-grid">
           <label class="kv-row"><span>Название</span><input id="clipLabelInput" value="${escapeHtml(clip.label || '')}"></label>
-          <label class="kv-row"><span>Громкость, %</span><input id="clipVolumeInput" type="number" min="0" max="100" step="1" value="${Number(clip.volume || 100)}"></label>
+          <label class="kv-row"><span>Громкость, %</span><input id="clipVolumeInput" type="number" min="0" max="100" step="1" value="${Number(clip.volume ?? 100)}"></label>
           <label class="kv-row"><span>Старт фрагмента, сек</span><input id="clipStartInput" type="number" min="0" step="0.1" value="${Number(clip.source_start || 0)}"></label>
           <label class="kv-row"><span>Конец фрагмента, сек</span><input id="clipEndInput" type="number" min="0" step="0.1" value="${Number(clip.source_end || 0)}"></label>
           <label class="kv-row"><span>Длит. перехода, сек</span><input id="transitionDurationInput" type="number" min="0" max="1" step="0.1" value="${Number(clip.transition?.duration || 0)}"></label>
@@ -593,7 +731,7 @@ async function uploadMedia(kind, file) {
   const form = new FormData();
   form.append('file', file);
   const data = await api(`/api/video-editor-v2/upload/${kind}`, { method: 'POST', headers: authHeaders(false), body: form });
-  toast(kind === 'video' ? 'Видео загружено' : 'Музыка загружена');
+  toast(kind === 'video' ? 'Видео загружено' : 'Аудио загружено');
   await loadLibrary();
   state.libraryTab = kind === 'video' ? 'videos' : 'audio';
   const itemId = data?.item?.id;
@@ -620,12 +758,21 @@ async function saveProject() {
 async function startRender() {
   if (!state.token) return toast('Открой редактор из Workspace, чтобы запустить экспорт');
   if (!state.project.video_clips.length) return toast('Сначала добавь хотя бы один клип');
-  if (!state.projectId) await saveProject();
-  if (!state.projectId) return;
-  const data = await api('/api/video-editor-v2/render', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ project_id: state.projectId }) });
-  state.renderJobId = data.item.id;
-  $('renderStatus').textContent = 'рендер...';
-  pollRender();
+  if (voiceoverMode && !state.project.audio_tracks.length) return toast('Сначала добавь дорожку озвучки');
+  if (state.renderStarting) return;
+  if (state.renderJobId) return pollRender();
+  state.renderStarting = true;
+  try {
+    await saveProject();
+    if (!state.projectId) return;
+    const data = await api('/api/video-editor-v2/render', { method: 'POST', headers: authHeaders(), body: JSON.stringify({ project_id: state.projectId }) });
+    state.renderJobId = data.item.id;
+    $('renderDownload').classList.add('hidden');
+    $('renderStatus').textContent = 'рендер...';
+    await pollRender();
+  } finally {
+    state.renderStarting = false;
+  }
 }
 async function pollRender() {
   clearTimeout(state.polling);
@@ -635,6 +782,7 @@ async function pollRender() {
     const item = data.item || {};
     $('renderStatus').textContent = `${item.status || 'queued'} ${item.progress || 0}%`;
     if (item.status === 'completed') {
+      state.renderJobId = '';
       toast('Рендер завершён');
       if (item.output_url) {
         const videoEl = $('previewVideo');
@@ -642,10 +790,14 @@ async function pollRender() {
         videoEl.classList.remove('hidden');
         $('previewEmpty').classList.add('hidden');
         $('previewMeta').textContent = `Результат рендера · ${fmtSec(item.duration_sec || 0)}`;
+        const download = $('renderDownload');
+        download.href = item.download_url || item.output_url;
+        download.classList.remove('hidden');
       }
       return;
     }
     if (item.status === 'failed') {
+      state.renderJobId = '';
       toast(item.error_text || 'Ошибка рендера', 6000);
       return;
     }
@@ -942,6 +1094,7 @@ $('projectTitleInput')?.addEventListener('input', (e) => {
   $('projectSummary').textContent = `${state.project.video_clips.length} клипов · ${fmtSec(projectDuration())}`;
 });
 window.addEventListener('message', async (event) => {
+  if (voiceoverMode) return;
   try {
     const data = event.data || {};
     if (!data || data.type !== 'astrabot-workspace-auth') return;
@@ -957,12 +1110,36 @@ window.addEventListener('message', async (event) => {
   }
 });
 window.addEventListener('load', async () => {
+  if (voiceoverMode) {
+    if (voiceoverToken) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    $('editorHeading').textContent = 'Озвучить видео';
+    $('editorDescription').textContent = 'Добавьте голосовую дорожку, настройте громкость оригинала и скачайте MP4.';
+    state.libraryTab = voiceoverGenerationId ? 'audio' : 'videos';
+    const telegram = window.Telegram?.WebApp;
+    if (telegram?.initData) {
+      telegram.ready();
+      try {
+        const auth = await api('/api/workspace/auth/telegram/webapp', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ init_data: telegram.initData }),
+        });
+        state.token = auth.access_token;
+      } catch (error) {
+        state.token = '';
+        toast(error.message, 5000);
+      }
+    }
+  }
   saveAuthSilently();
   configureLinks();
   setPlayhead(0, { syncPreview: false });
   rerender({ preservePlayhead: true });
   if (state.token) {
-    try { await loadLibrary(); } catch (e) { toast(e.message, 5000); }
+    try {
+      await loadLibrary();
+      await loadVoiceoverSource();
+      await initTextVoiceover();
+    } catch (e) { toast(e.message, 5000); }
   }
   rerender({ preservePlayhead: true });
 });
