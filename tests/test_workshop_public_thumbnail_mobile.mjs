@@ -25,8 +25,11 @@ try {
   const statuses = [];
   const unexpected = [];
   let thumbnailRequests = 0;
+  let catalogRequests = 0;
   let pageLoads = 0;
   let allowThumbnail = false;
+  let catalogStarted;
+  const firstCatalog = new Promise(resolve => { catalogStarted = resolve; });
 
   page.on('response', response => {
     if (response.url() === thumbnail) statuses.push(response.status());
@@ -50,6 +53,8 @@ try {
     if (url.pathname === '/api/trends/config') return route.fulfill({json: {marketplace_enabled: true}});
     if (url.pathname === '/api/trends') {
       assert.equal(request.headers()['x-nabex-workshop-surface'], 'web');
+      catalogRequests++;
+      catalogStarted();
       return route.fulfill({json: {items: [card]}});
     }
     if (url.pathname === '/trends') {
@@ -62,6 +67,11 @@ try {
     return route.fulfill({status: 404, body: ''});
   });
 
+  await page.route('**/trends.js?*', async route => {
+    // The default catalog request must start independently of the main script.
+    await firstCatalog;
+    return route.fallback();
+  });
   await page.goto(origin + '/trends');
   const tile = page.getByRole('article').filter({has: page.getByRole('heading', {name: card.title, exact: true})});
   const image = tile.getByRole('img', {name: card.title, exact: true});
@@ -83,6 +93,7 @@ try {
   }));
   assert.deepEqual(statuses, [503, 503, 503, 200]);
   assert.equal(thumbnailRequests, 4);
+  assert.equal(catalogRequests, 1);
   assert.equal(pageLoads, 1);
   assert.deepEqual(unexpected, []);
   console.log('Mobile Edge: the public thumbnail recovered after 503 on tap without reloading or writes.');

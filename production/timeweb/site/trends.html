@@ -8,11 +8,38 @@
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <link rel="canonical" href="https://nabex.ru/trends">
   <link rel="icon" href="/favicon.png">
+  <script>
+    (() => {
+      if (location.pathname !== '/trends' || location.search) return;
+      const telegram = window.TelegramWebviewProxy?.postEvent
+        || window.webkit?.messageHandlers?.performAction?.postMessage;
+      const surface = telegram ? 'telegram' : 'web';
+      let session = '';
+      if (telegram) {
+        try { session = sessionStorage.getItem('nabex:workshopTelegramSession') || ''; } catch {}
+      }
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      const headers = {Accept: 'application/json', 'X-Nabex-Workshop-Surface': surface};
+      if (session) headers.Authorization = 'Bearer ' + session;
+      const mark = 'nabex.workshop.catalog.early';
+      performance.mark(mark);
+      // Keep the response for the first default catalog request in this document.
+      const response = fetch('/api/trends?sort=trending', {
+        credentials: 'include', cache: 'no-store', headers, signal: controller.signal,
+      }).catch(() => null);
+      window.nabexWorkshopCatalogStart = {
+        mark, response,
+        matches: (actualSurface, actualSession) => surface === actualSurface && session === actualSession,
+        finish: () => { clearTimeout(timeout); controller.abort(); },
+      };
+    })();
+  </script>
   <link rel="stylesheet" href="/trends.css?v=3.7-photo-collections">
   <script src="/trends-media.js?v=3.2.4" defer></script>
   <script src="/trends-catalog-video.js?v=3.7-card-playback" defer></script>
   <script src="/trends-telegram-nav.js?v=2" defer></script>
-  <script src="/trends.js?v=3.7.3-workshop-timing" defer></script>
+  <script src="/trends.js?v=3.7.4-catalog-start" defer></script>
 </head>
 <body>
   <header class="tw-topbar">
