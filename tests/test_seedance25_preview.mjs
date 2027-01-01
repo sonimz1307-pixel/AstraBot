@@ -271,7 +271,11 @@ try {
       );
       assert.deepEqual(options.sort(), [...snapshot.modelIds, ...Object.keys(quotedModels)].sort());
       for (const [model, tokens] of Object.entries(quotedModels)) {
-        await page.locator('#video_model').selectOption(model);
+        await page.locator('#video_model').evaluate((select, nextModel) => {
+          select.value = nextModel;
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+        }, model);
+        await page.waitForFunction((nextModel) => state.video.model === nextModel, model);
         const quote = await page.evaluate(() => getVideoRunCost());
         assert.equal(quote.known, true);
         assert.equal(quote.tokens, tokens);
