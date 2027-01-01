@@ -1052,7 +1052,7 @@ async def handle_switchx_job(job: Dict[str, Any]) -> None:
                 pass
 
         out_bytes = await http_get_bytes(result.render_url, timeout=300.0)
-        await review_bytes(out_bytes, video=True)
+        await moderation.review_output_bytes(out_bytes)
         await tg_send_video_bytes(
             chat_id,
             out_bytes,
@@ -1163,7 +1163,7 @@ async def handle_sora_job(job: Dict[str, Any]) -> None:
                 pass
 
         video_bytes = await sora_download_video(video_id)
-        await review_bytes(video_bytes, video=True)
+        await moderation.review_output_bytes(video_bytes)
         await tg_send_video_bytes(
             chat_id,
             video_bytes,
@@ -1539,7 +1539,7 @@ async def handle_topaz_video_job(job: Dict[str, Any]) -> None:
             raise ReplicateError("Topaz Video returned empty output_url")
         out_ext = _ext_from_url(out_url, default="mp4")
         out_bytes = await download_bytes(workspace_storage_download_url(out_url), timeout_sec=900.0)
-        await review_bytes(out_bytes, video=True)
+        await moderation.review_output_bytes(out_bytes)
 
         public_output_url = ""
         try:
