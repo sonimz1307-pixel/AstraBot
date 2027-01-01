@@ -41,6 +41,7 @@ STATIC.update({
 })
 app = FastAPI()
 app.post(AUTH_PATH)(workspace.workspace_auth_telegram_webapp)
+app.post("/api/workspace/logout")(workspace.workspace_logout)
 app.get("/api/workspace/me")(workspace.workspace_me)
 
 
@@ -79,10 +80,10 @@ class LocalWorkshop(BaseHTTPRequestHandler):
             self.reply(404, b"", "text/plain")
 
     def do_POST(self):
-        if self.path != AUTH_PATH:
+        if self.path not in {AUTH_PATH, "/api/workspace/logout"}:
             self.reply(405, b"", "text/plain")
             return
-        self.forward("POST", AUTH_PATH, self.rfile.read(int(self.headers["Content-Length"])))
+        self.forward("POST", self.path, self.rfile.read(int(self.headers.get("Content-Length", 0))))
 
     def forward(self, method, path, body=None):
         # A fresh transport per request keeps cookie ownership in the browser.
@@ -172,9 +173,10 @@ def main():
         assert response.status_code == 403 and "set-cookie" not in response.headers
         find_user.assert_not_called()
 
-        client.cookies.set(auth.WORKSPACE_SESSION_COOKIE_NAME, auth.create_access_token(user={
+        other_session = auth.create_access_token(user={
             "workspace_user_id": 42002, "linked_telegram_user_id": 31002,
-        }))
+        })
+        client.cookies.set(auth.WORKSPACE_SESSION_COOKIE_NAME, other_session)
         conflict = client.post(AUTH_PATH, json={"init_data": launch}, headers=headers)
         assert conflict.status_code == 409 and "set-cookie" not in conflict.headers
         resolve.assert_not_called()
@@ -219,9 +221,11 @@ def main():
         try:
             subprocess.run(
                 ["node", str(ROOT / "tests/test_workshop_telegram_login_mobile.mjs"), origin],
-                input=launch, encoding="utf-8", check=True, timeout=150,
+                input=json.dumps({"initData": launch, "otherSession": other_session,
+                                  "cookieName": auth.WORKSPACE_SESSION_COOKIE_NAME}),
+                encoding="utf-8", check=True, timeout=180,
             )
-            assert resolve.call_count == 9  # Three HTTP logins and six mobile scenarios.
+            assert resolve.call_count == 10  # Three HTTP logins, account switch and six mobile scenarios.
             assert all(call.args[0]["id"] == TELEGRAM_ID for call in resolve.call_args_list)
             assert all(call.args == (TELEGRAM_ID,) for call in find_user.call_args_list)
             assert len(updates) == 2 * resolve.call_count

@@ -99,7 +99,11 @@
       if (response.status === 401 && session && session === telegramSession) setTelegramSession('');
       const detail = data.detail || data.message || data.error;
       const message = typeof detail === 'string' ? detail : detail?.message || (Array.isArray(detail) ? 'Проверьте заполнение полей.' : `Не удалось выполнить действие (${response.status}).`);
-      const error = new Error(message); error.status = response.status; error.data = data; throw error;
+      const error = new Error(message);
+      error.status = response.status;
+      error.data = data;
+      error.telegramAccountConflict = path === telegramAuthPath && response.status === 409;
+      throw error;
     }
     return data;
   }
@@ -138,9 +142,17 @@
       : `<a class="tw-button" href="/index.html${error.status === 401 ? '?auth=login' : ''}#workspace">${error.status === 401 ? 'Войти' : 'Открыть Nabex'}</a>`;
     app.innerHTML = `<div class="tw-empty"><h2>${title}</h2><p>${esc(message)}</p><div class="tw-actions">${primaryAction}<a class="tw-button tw-quiet" href="/trends">В каталог</a></div></div>`;
   }
-  function needAuth() { if (state.user) return true; showDialog('<h2>Войдите, чтобы продолжить</h2><p class="tw-muted">Используйте свой аккаунт Nabex. После входа вернитесь к этому тренду.</p><div class="tw-spacer"></div><a class="tw-button" href="/index.html?auth=login#workspace">Войти в Nabex</a>'); return false; }
+  function needAuth() {
+    if (state.user) return true;
+    if (telegramAccountConflict) showDialog(accountErrorContent());
+    else showDialog('<h2>Войдите, чтобы продолжить</h2><p class="tw-muted">Используйте свой аккаунт Nabex. После входа вернитесь к этому тренду.</p><div class="tw-spacer"></div><a class="tw-button" href="/index.html?auth=login#workspace">Войти в Nabex</a>');
+    return false;
+  }
   function showDialog(html) { $('#tw-dialog-content').innerHTML = html; if (!dialog.open) dialog.showModal(); }
   function markNav(name) { document.querySelectorAll('[data-nav]').forEach(a => { if (a.dataset.nav === name) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current'); }); }
+  function pendingTelegramHash() {
+    return nativeTelegram && new URLSearchParams(location.hash.slice(1)).has('tgWebAppData') ? location.hash : '';
+  }
   function badge(value) { return `<span class="tw-badge tw-status-${attr(value)}">${esc(statuses[value] || value || 'Черновик')}</span>`; }
   function creatorName(item) { const c = item.creator || {}; return c.display_name || (c.username ? `@${c.username}` : '') || item.creator_name || 'Автор Nabex'; }
   function creatorId(item) { return item.creator?.id || item.creator?.user_id || item.creator_id; }
@@ -206,14 +218,21 @@
   let accountReady;
   let accountCheckFailed = false;
   let accountCheckMessage = '';
-  const retryAccount = '<h2>Не удалось проверить вход</h2><p>Попробуйте проверить сессию ещё раз.</p><button type="button" class="tw-button" data-action="retry-account">Повторить проверку входа</button>';
+  let telegramAccountConflict = false;
+  let switchingTelegramAccount = false;
+  function accountErrorContent() {
+    if (telegramAccountConflict) {
+      return '<h2>В Nabex открыт другой аккаунт</h2><p>Чтобы продолжить, выйдите из текущего аккаунта Nabex и войдите под аккаунтом, из которого открыли Мастерскую в Telegram.</p><button type="button" class="tw-button" data-action="switch-telegram-account">Выйти и войти через Telegram</button>';
+    }
+    return `<h2>Не удалось проверить вход</h2><p>${esc(accountCheckMessage || 'Попробуйте проверить сессию ещё раз.')}</p><button type="button" class="tw-button" data-action="retry-account">Повторить проверку входа</button>`;
+  }
   function authorAccountError() {
     markNav('studio');
-    app.innerHTML = `<div class="tw-empty"><h2>Не удалось проверить вход</h2><p>${esc(accountCheckMessage)}</p><div class="tw-actions"><button type="button" class="tw-button" data-action="retry-account">Повторить проверку входа</button><a class="tw-button tw-quiet" href="/trends">В каталог</a></div></div>`;
+    app.innerHTML = `<div class="tw-empty">${accountErrorContent()} <a class="tw-button tw-quiet" href="/trends">В каталог</a></div>`;
   }
   function canChangeLike() {
     if (accountCheckFailed) {
-      showDialog(retryAccount);
+      showDialog(accountErrorContent());
       return false;
     }
     return needAuth();
@@ -1223,7 +1242,7 @@
     else params.delete(key);
     // Older iOS WebViews support serialization but do not expose URLSearchParams.size.
     const query = params.toString();
-    history.pushState({}, '', query ? `/trends?${query}` : '/trends');
+    history.pushState({}, '', (query ? `/trends?${query}` : '/trends') + pendingTelegramHash());
     await route();
   }
   async function action(button) {
@@ -1252,6 +1271,23 @@
     if (name==='run' || name==='test-run') return run(name==='test-run');
     if (name==='new-run') {releaseBuyerPreviews();state.inputs={};document.querySelectorAll('input[data-slot]').forEach(i=>{i.value='';const el=$(`#tw-slot-${CSS.escape(i.dataset.slot)}`);if(el)el.textContent='';if(i.dataset.test!=='true')renderBuyerFiles(i.dataset.slot);});await updateQuote(false);$('#tw-run-status').innerHTML='';return;}
     if (name==='card-like') return cardLike(button,id);
+    if (name==='switch-telegram-account') {
+      if (!telegramAccountConflict || switchingTelegramAccount) return;
+      switchingTelegramAccount = true;
+      try {
+        const result = await timedApi('/api/workspace/logout', undefined, 'POST', 12000);
+        if (result.ok !== true) throw new Error('Не удалось выйти из текущего аккаунта. Попробуйте ещё раз.');
+        setTelegramSession('');
+        try {
+          for (const key of ['astrabot:authToken', 'astrabot:me', 'astrabot:partnerState']) localStorage.removeItem(key);
+        } catch {}
+        await checkWorkshopAccount();
+        if (dialog.open) dialog.close();
+        return await route();
+      } finally {
+        switchingTelegramAccount = false;
+      }
+    }
     if (name==='retry-account') {
       button.textContent = 'Проверяем вход…';
       await checkWorkshopAccount();
@@ -1356,6 +1392,19 @@
     if(form.id==='tw-payout-form'){const amountText=form.elements.amount.value;if(!/^\d+(\.\d{1,2})?$/.test(amountText))throw new Error('Введите сумму с точностью до копейки.');const [major,minor='']=amountText.split('.');const amount=Number(major)*100+Number(minor.padEnd(2,'0'));if(!Number.isSafeInteger(amount) || amount<1)throw new Error('Проверьте сумму выплаты.');const details=form.elements.details.value.trim(),payoutKey=intentKey({id:'payout:'+String(state.user.id || state.user.workspace_user_id || '')},{quote_id:String(amount)},{details});await api(`${CREATOR}/payouts`,{amount_kopecks:amount,payout_details:details,idempotency_key:payoutKey});forgetIntent('payout:'+String(state.user.id || state.user.workspace_user_id || ''));toast('Запрос на вывод создан.');await wallet();}
   }catch(error){toast(error.message,true);}finally{if(button?.isConnected)button.disabled=false;}});
   dialog.addEventListener('click',event=>{if(event.target===dialog){const r=dialog.getBoundingClientRect();if(event.clientX<r.left || event.clientX>r.right || event.clientY<r.top || event.clientY>r.bottom)dialog.close();}});
+  $('[data-nav="studio"]')?.addEventListener('click', async event => {
+    const hash = pendingTelegramHash();
+    if (!hash) return;
+    event.preventDefault();
+    history.pushState({}, '', '/trends?studio=1' + hash);
+    await accountReady;
+    await route().catch(bootError);
+  });
+  $('#tw-account')?.addEventListener('click', event => {
+    if (!telegramAccountConflict) return;
+    event.preventDefault();
+    showDialog(accountErrorContent());
+  });
   window.addEventListener('popstate',()=>route().catch(errorPanel));
   let studioRefresh = null, lastStudioRefresh = 0;
   function refreshStudioOnReturn() {
@@ -1421,6 +1470,7 @@
     accountReady = workshopAccount().then(result => {
       accountCheckFailed = false;
       accountCheckMessage = '';
+      telegramAccountConflict = false;
       state.user = result.user || result.account || null;
       $('#tw-account').textContent = state.user ? 'Мой Nabex' : 'Войти';
       if (!state.user) return;
@@ -1429,10 +1479,12 @@
       }
     }, error => {
       state.user = null;
-      accountCheckFailed = error.status !== 401;
+      const pendingTelegramLaunch = Boolean(pendingTelegramHash());
+      telegramAccountConflict = error.telegramAccountConflict === true;
+      accountCheckFailed = error.status !== 401 || pendingTelegramLaunch;
       accountCheckMessage = isTemporaryReadFailure(error) ? 'Связь с Nabex временно недоступна.' : error.message;
-      if (new URLSearchParams(location.hash.slice(1)).has('tgWebAppData')) toast(error.message, true);
-      $('#tw-account').textContent = accountCheckFailed ? 'Открыть Nabex' : 'Войти';
+      if (pendingTelegramLaunch && !telegramAccountConflict) toast(error.message, true);
+      $('#tw-account').textContent = telegramAccountConflict ? 'Сменить аккаунт' : accountCheckFailed ? 'Открыть Nabex' : 'Войти';
     });
     return accountReady;
   }
