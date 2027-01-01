@@ -14,8 +14,10 @@ class SiteImagePause:
         self.claiming = Counter()
         self.active = Counter()
 
-    async def receive(self, source, read, *args, **kwargs):
+    async def receive(self, source, read, *args, wait=True, **kwargs):
         while not self.open.is_set():
+            if not wait:
+                return None
             await self.open.wait()
         self.claiming[source] += 1
         try:
@@ -41,7 +43,7 @@ class SiteImagePause:
                     active=dict(self.active), drained=paused and not any(self.claiming.values())
                     and not any(self.active.values()))
 
-    async def serve(self):
+    async def serve(self, label='siteimage'):
         async def handle(reader, writer):
             try:
                 command = (await asyncio.wait_for(reader.readline(), 3)).decode().strip()
@@ -51,10 +53,10 @@ class SiteImagePause:
                 writer.close()
                 await writer.wait_closed()
 
-        with tempfile.TemporaryDirectory(prefix="siteimage-control-") as directory:
+        with tempfile.TemporaryDirectory(prefix=f"{label}-control-") as directory:
             path = Path(directory) / "control.sock"
             async with await asyncio.start_unix_server(handle, path=str(path)) as server:
-                print(f"[siteimage] control={path} pid={os.getpid()}", flush=True)
+                print(f"[{label}] control={path} pid={os.getpid()}", flush=True)
                 await server.serve_forever()
 
 

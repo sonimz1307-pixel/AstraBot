@@ -23,11 +23,11 @@ from kling3_kie_recovery import (
     Kling3Recovery, configured_callback_base,
 )
 from kling3_kie_runner import run_kling3_kie_task_and_wait
+from redactor_pause import RedactorPause
 from queue_redis import (
     dequeue_job,
     enqueue_job,
     get_redis,
-    dequeue_reliable_job,
     ack_reliable_job,
     clear_reliable_user_settlement_block,
     requeue_reliable_job,
@@ -1321,13 +1321,13 @@ async def _handle_tg_stt(job: Dict[str, Any], sem: asyncio.Semaphore) -> None:
         )
 
 
-async def _tg_stt_loop() -> None:
+async def _tg_stt_loop(pause: RedactorPause) -> None:
     sem = asyncio.Semaphore(TG_STT_CONCURRENCY)
     tasks: set[asyncio.Task] = set()
     while True:
-        job = await dequeue_job(timeout_sec=10, queue_name=TG_STT_QUEUE_NAME)
+        job = await pause.receive("redis_stt", dequeue_job, timeout_sec=10, queue_name=TG_STT_QUEUE_NAME)
         if job:
-            tasks.add(asyncio.create_task(_handle_tg_stt(job, sem)))
+            tasks.add(asyncio.create_task(pause.handle("redis_stt", _handle_tg_stt, job, sem)))
         done = {t for t in tasks if t.done()}
         tasks -= done
 
@@ -1348,21 +1348,23 @@ async def _seedance25_lease_heartbeat(job: Dict[str, Any]) -> None:
         # observe ownership loss on the next successful heartbeat.
 
 
-async def _seedance25_worker_slot(slot: int) -> None:
+async def _seedance25_worker_slot(slot: int, pause: RedactorPause) -> None:
     consumer = f"{os.getenv('HOSTNAME', 'worker')}-{os.getpid()}-slot{slot}"
     while True:
         job: Optional[Dict[str, Any]] = None
+        received = None
+        acked = False
         heartbeat: Optional[asyncio.Task] = None
         handler_task: Optional[asyncio.Task] = None
         try:
-            job = await dequeue_reliable_job(
-                queue_name=SEEDANCE25_QUEUE_NAME,
+            job = await pause.receive_reliable(
+                "redis_seedance25", queue_name=SEEDANCE25_QUEUE_NAME,
                 consumer_name=consumer,
-                timeout_sec=10,
                 stale_after_sec=SEEDANCE25_RELIABLE_STALE_SEC,
             )
             if not job:
                 continue
+            received = job
             heartbeat = asyncio.create_task(_seedance25_lease_heartbeat(job))
             handler_task = asyncio.create_task(_handle_seedance25_with_slot(job))
             done, _pending = await asyncio.wait({handler_task, heartbeat}, return_when=asyncio.FIRST_COMPLETED)
@@ -1434,6 +1436,18 @@ async def _seedance25_worker_slot(slot: int) -> None:
                 handler_task.cancel()
             print(f"[redactor/seedance25] worker slot={slot} loop error={exc}", flush=True)
             await asyncio.sleep(1.0)
+        finally:
+            tasks = [task for task in (heartbeat, handler_task) if task is not None]
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            if received is not None:
+                if acked:
+                    pause.watch_workspace(received)
+                pause.finish_reliable("redis_seedance25", received, confirmed=acked,
+                                      retry_after=SEEDANCE25_RELIABLE_STALE_SEC)
 
 
 async def _handle_seedance25_with_slot(job: Dict[str, Any]) -> None:
@@ -1442,19 +1456,19 @@ async def _handle_seedance25_with_slot(job: Dict[str, Any]) -> None:
         await _handle_seedance25(job)
 
 
-async def _seedance25_loop() -> None:
+async def _seedance25_loop(pause: RedactorPause) -> None:
     await asyncio.gather(*(
-        _seedance25_worker_slot(slot) for slot in range(1, SEEDANCE25_CONCURRENCY + 1)
+        _seedance25_worker_slot(slot, pause) for slot in range(1, SEEDANCE25_CONCURRENCY + 1)
     ))
 
 
-async def _site_loop() -> None:
+async def _site_loop(pause: RedactorPause) -> None:
     sem = asyncio.Semaphore(SITE_WORKER_CONCURRENCY)
     tasks: set[asyncio.Task] = set()
     while True:
-        job = await dequeue_job(timeout_sec=10, queue_name=SITE_QUEUE_NAME)
+        job = await pause.receive("redis_site", dequeue_job, timeout_sec=10, queue_name=SITE_QUEUE_NAME)
         if job:
-            tasks.add(asyncio.create_task(_handle_site(job, sem)))
+            tasks.add(asyncio.create_task(pause.handle("redis_site", _handle_site, job, sem)))
         done = {t for t in tasks if t.done()}
         tasks -= done
 
@@ -1534,13 +1548,14 @@ async def _kling3_recovery_heartbeat(job: Dict[str, Any]) -> None:
             raise RuntimeError("Kling 3.0 New queue lease could not be renewed")
 
 
-async def _kling3_recovery_slot(callback_base: str, slot: int) -> None:
+async def _kling3_recovery_slot(callback_base: str, slot: int, pause: RedactorPause) -> None:
     consumer = f"redactor:kling3:{uuid4().hex}:{slot}"
     while True:
         job = None
+        acked = False
         try:
-            job = await dequeue_reliable_job(
-                queue_name=KLING3_KIE_QUEUE_NAME, consumer_name=consumer, stale_after_sec=30,
+            job = await pause.receive_reliable(
+                "redis_kling", queue_name=KLING3_KIE_QUEUE_NAME, consumer_name=consumer, stale_after_sec=30,
             )
             if not job:
                 continue
@@ -1554,7 +1569,7 @@ async def _kling3_recovery_slot(callback_base: str, slot: int) -> None:
                 if heartbeat in done:
                     await heartbeat
                 if await handler:
-                    await ack_reliable_job(queue_name=KLING3_KIE_QUEUE_NAME, job=job)
+                    acked = await ack_reliable_job(queue_name=KLING3_KIE_QUEUE_NAME, job=job)
             finally:
                 for task in (handler, heartbeat):
                     if not task.done():
@@ -1564,24 +1579,29 @@ async def _kling3_recovery_slot(callback_base: str, slot: int) -> None:
             job_id = job.get("job_id") if job else None
             print(f"[redactor/kling3_kie] retry/review job={job_id} type={type(exc).__name__}", flush=True)
             await asyncio.sleep(2)
+        finally:
+            if job is not None:
+                if acked:
+                    pause.watch_workspace(job)
+                pause.finish_reliable("redis_kling", job, confirmed=acked, retry_after=30)
 
 
-async def _kling_loop() -> None:
+async def _kling_loop(pause: RedactorPause) -> None:
     callback_base = configured_callback_base()
     if callback_base:
         if not KIE_API_TOKEN:
             raise RuntimeError("KIE API token is required for Kling 3.0 New recovery")
         await asyncio.gather(*(
-            _kling3_recovery_slot(callback_base, slot)
+            _kling3_recovery_slot(callback_base, slot, pause)
             for slot in range(KLING3_KIE_WORKER_CONCURRENCY)
         ))
         return
     sem = asyncio.Semaphore(KLING3_KIE_WORKER_CONCURRENCY)
     tasks: set[asyncio.Task] = set()
     while True:
-        job = await dequeue_job(timeout_sec=10, queue_name=KLING3_KIE_QUEUE_NAME)
+        job = await pause.receive("redis_kling", dequeue_job, timeout_sec=10, queue_name=KLING3_KIE_QUEUE_NAME)
         if job:
-            tasks.add(asyncio.create_task(_handle_kling3_kie(job, sem)))
+            tasks.add(asyncio.create_task(pause.handle("redis_kling", _handle_kling3_kie, job, sem)))
         done = {t for t in tasks if t.done()}
         tasks -= done
 
@@ -1596,8 +1616,14 @@ async def main() -> None:
         flush=True,
     )
     from app.services.trend_model_consumer import run_model_group
-    await asyncio.gather(_site_loop(), _kling_loop(), _tg_stt_loop(), _seedance25_loop(),
-                         run_model_group('seedance25', ['seedance25'], seedance25_sem, SEEDANCE25_CONCURRENCY))
+    pause = RedactorPause()
+    await asyncio.gather(
+        pause.serve('redactor'), _site_loop(pause), _kling_loop(pause), _tg_stt_loop(pause), _seedance25_loop(pause),
+        pause.watch_redis_completions("redis_kling", KLING3_KIE_QUEUE_NAME),
+        pause.watch_redis_completions("redis_seedance25", SEEDANCE25_QUEUE_NAME),
+        pause.watch_delivery("workspace", "workspace_video_generations", lambda: billing_supabase),
+        run_model_group('seedance25', ['seedance25'], seedance25_sem, SEEDANCE25_CONCURRENCY, pause=pause),
+    )
 
 
 if __name__ == "__main__":
