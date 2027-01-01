@@ -64,8 +64,8 @@ async def run_worker():
     configure("srv-d8md6pjtqb8s73bugts0")
     import tempfile
     from pathlib import Path
-    from uuid import uuid4
-    import video_voiceover
+    from uuid import NAMESPACE_URL, uuid4, uuid5
+    import video_voiceover as voiceover
 
     voiceover_stage_files = tempfile.TemporaryDirectory(prefix="nabex-stage-voiceover-")
     voiceover_audio = str(Path(voiceover_stage_files.name) / "speech.mp3")
@@ -84,12 +84,12 @@ async def run_worker():
         from seedance_standard_toapis import consume
 
         redis = await get_redis(voiceover.QUEUE)
-        synthesize = video_voiceover._synthesize
+        synthesize = voiceover._synthesize
 
         async def stage_synthesis(row, **kwargs):
             audio = await synthesize(row, **kwargs)
             if row["text"] == "NABEX VOICEOVER FAIL":
-                raise video_voiceover.ElevenTTSTaskFailed("Staging provider rejection")
+                raise voiceover.ElevenTTSTaskFailed("Staging provider rejection")
             if row["text"] == "NABEX VOICEOVER RESTART":
                 key = "nabex:stage:voiceover:first-instance:" + row["id"]
                 await redis.set(key, instance, nx=True, ex=3600)
@@ -98,8 +98,38 @@ async def run_worker():
                     await asyncio.Future()
             return audio
 
-        video_voiceover._synthesize = stage_synthesis
-        await consume(voiceover.QUEUE, video_voiceover.process)
+        voiceover._synthesize = stage_synthesis
+        await consume(voiceover.QUEUE, voiceover.process)
+
+    async def enqueue_voiceover_fixtures():
+        from app.services.video_editor_service import create_workspace_upload_record
+
+        os.environ["NABEX_VIDEO_VOICEOVER_TOKENS_PER_1000_CHARS"] = "1"
+        uid = 8800000000600154
+        cases = [(label, str(uuid5(NAMESPACE_URL, "nabex:stage:voiceover:" + label)))
+                 for label in ("RESTART", "FAIL")]
+        try:
+            pending = [(label, job_id) for label, job_id in cases
+                       if not await asyncio.to_thread(voiceover.get_job, job_id, uid)]
+            if not pending:
+                return
+            await asyncio.to_thread(lambda: voiceover.supabase.table("bot_user_balance").upsert(
+                {"telegram_user_id": uid, "balance_tokens": 10},
+                on_conflict="telegram_user_id", ignore_duplicates=True,
+            ).execute())
+            fixture = Path(__file__).parent / "tests" / "fixtures" / "robot-stage25-480.mp4"
+            source = await asyncio.to_thread(
+                create_workspace_upload_record, user_id=uid, filename="robot.mp4", content_type="video/mp4",
+                raw_bytes=fixture.read_bytes(),
+            )
+            for label, job_id in pending:
+                await voiceover.launch(uid, job_id, {
+                    "source_type": "upload", "source_id": source["id"],
+                    "text": "NABEX VOICEOVER " + label, "voice_id": "EXAVITQu4vr4xnSDxMaL", "original_volume": 0,
+                }, 1)
+                print(f"VOICEOVER_STAGE_FIXTURE {label} job={job_id}", flush=True)
+        except Exception as exc:
+            print(f"VOICEOVER_STAGE_FIXTURE_ERROR {type(exc).__name__}: {exc}", flush=True)
     from happywan_restart_stage import run as restart_probe
     from kling3_new_restart_stage import run as kling_restart_probe
     from kling3_new_queue_stage import consume as consume_kling3
@@ -138,6 +168,7 @@ async def run_worker():
         await adapter._routing_backend("toapis", model=model)
     await asyncio.gather(
         consume_voiceover(),
+        enqueue_voiceover_fixtures(),
         verify_restart(),
         verify_kling_restart(),
         consume_kling3(redis),
