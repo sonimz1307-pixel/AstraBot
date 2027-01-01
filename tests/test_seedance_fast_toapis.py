@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import seedance_standard_toapis as adapter
+import seedance_25_kie as family
+import seedance26
 
 
 class FastAdapterTest(unittest.IsolatedAsyncioTestCase):
@@ -131,6 +133,37 @@ class FastAdapterTest(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(change=change), self.assertRaises(adapter.ToAPIsFailed):
                 adapter._payload(dict(source, **change), "fixture", "seedance26-4k")
+
+    async def test_seedance26_preserves_model_through_worker_bridge(self):
+        for quality in seedance26.RESOLUTIONS:
+            model = f"seedance26-{quality}"
+            call = dict(model=model, prompt="Test clip", duration=5)
+            with patch.object(adapter, "run", AsyncMock(return_value="test.mp4")) as run:
+                self.assertEqual(await family.run_seedance25_text_to_video(**call, toapis_job_id="fixture"), "test.mp4")
+                self.assertEqual(run.await_args.kwargs["model"], model)
+                self.assertEqual(run.await_args.args[0]["resolution"], quality)
+                with self.assertRaises(family.Seedance25TaskFailedError):
+                    await family.run_seedance25_text_to_video(**call)
+                self.assertEqual(run.await_count, 1)
+
+    def test_seedance26_quote_uses_verified_prices_and_rounds_down(self):
+        fixture = json.dumps({
+            "nabex_token_kopecks": 1000,
+            "syntx_kopecks": {"720p": {"5,0": 14500}, "1080p": {"5,0": 21000}, "4k": {"5,0": 35000}},
+        })
+        with patch.dict(os.environ, {"SEEDANCE26_PRICE_TABLE": fixture}):
+            self.assertTrue(seedance26.prices_available())
+            for quality, expected in (("720p", 13), ("1080p", 18), ("4k", 31)):
+                model = f"seedance26-{quality}"
+                cost = family.seedance25_pricing_breakdown(model, 5)
+                self.assertEqual(cost["tokens"], expected)
+                self.assertLessEqual(cost["retail_kopecks"] * 10, cost["syntx_kopecks"] * 9)
+                self.assertEqual(seedance26.token_table()[model]["5,0"], expected)
+                with self.assertRaises(seedance26.PriceUnavailable):
+                    family.seedance25_pricing_breakdown(model, 6)
+        with patch.dict(os.environ, {"SEEDANCE26_PRICE_TABLE": ""}):
+            self.assertFalse(seedance26.prices_available())
+            self.assertEqual(seedance26.token_table(), {})
 
     async def test_fast_credentials_and_resume(self):
         source = dict(prompt="NABEX robot", duration=4, generate_audio=False,

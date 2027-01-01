@@ -3,6 +3,7 @@ import ast
 import asyncio
 import copy
 import json
+import os
 import re
 import time
 import unittest
@@ -10,6 +11,8 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
+
+import seedance26
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +29,7 @@ ROUTER = definitions("main.py", """
     process_telegram_update _telegram_update_actor _telegram_update_message_marker
     _seedance25_update_needs_shared_lookup _seedance25_update_is_reset _seedance25_webapp_selection
     _seedance25_selection _telegram_message_text _telegram_rich_message_to_plain
-    _normalize_btn_text _is_nav_or_menu_text _ensure_state _get_user_key _seedance25_is_active
+    _normalize_btn_text _tg_main_menu_button_alias _is_nav_or_menu_text _ensure_state _get_user_key _seedance25_is_active
     _seedance25_acquire_draft_update_lock _seedance25_restore_shared_draft _seedance25_apply_shared_draft
     _forget_processed_message_for_retry _TelegramDraftRoutingError _Seedance25DraftRestoreError
     _Seedance25DraftPersistenceError
@@ -81,7 +84,8 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
     async def test_seedance_webapp_reserves_lease_before_creating_first_snapshot(self):
         self.client.eval.return_value = 1
         for payload in ({"provider": "seedance_25"}, {"type": "seedance_settings", "variant": "2.5"},
-                        {"preset": "seedance25-480p"}):
+                        {"preset": "seedance25-480p"}, {"model": "seedance26-720p"},
+                        {"model": "seedance26-1080p"}, {"model": "seedance26-4k"}):
             self.s["STATE"].clear()
             def open_draft(_update):
                 self.s["_seedance25_apply_shared_draft"](self.s["STATE"][8, 9], snapshot())

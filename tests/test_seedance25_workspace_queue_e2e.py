@@ -4,6 +4,7 @@ Uses a real disposable Redis instance and a fake KIE response. It never calls
 KIE, Telegram, production storage, Supabase, or real billing.
 """
 import asyncio
+import json
 import os
 import unittest
 from contextlib import ExitStack
@@ -11,9 +12,11 @@ from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 from starlette.datastructures import FormData
+import httpx
 
 import queue_redis
 import redactor_pause
+import seedance_standard_toapis
 import worker_redactor
 from app.routers import web_workspace_api
 from app.services import workspace_worker_jobs
@@ -39,6 +42,14 @@ class FakeRequest:
 
 class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
     async def test_workspace_omni_reference_reaches_seedance_worker_via_real_redis(self):
+        await self._check_workspace_route("seedance25-720p", "720p")
+
+    async def test_seedance26_qualities_reach_toapis_via_real_redis_without_duplicate_debits(self):
+        for quality in ("720p", "1080p", "4k"):
+            with self.subTest(quality=quality):
+                await self._check_workspace_route(f"seedance26-{quality}", quality)
+
+    async def _check_workspace_route(self, model, quality):
         redis_url = os.getenv("NABEX_TEST_REDIS_URL", "").strip()
         if not redis_url:
             self.skipTest("NABEX_TEST_REDIS_URL is not configured for this isolated CI test")
@@ -47,8 +58,11 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
         client_request_id = "seedance25-e2e-client-request-001"
         generation_id = web_workspace_api._workspace_seedance25_submission_ids(123, client_request_id)[0]
         upload_url = "https://storage.example.invalid/seedance25-reference.png"
-        result_url = "https://provider.example.invalid/seedance25-result.mp4"
-        expected_task_id = "kie-task-offline-e2e-001"
+        toapis = model.startswith("seedance26-")
+        result_url = ("https://files.toapis.com/seedance26-test.mp4" if toapis
+                      else "https://provider.example.invalid/seedance25-result.mp4")
+        expected_task_id = "tsk_vid_seedance26fixture" if toapis else "kie-task-offline-e2e-001"
+        provider_posts = []
 
         enqueued_jobs = []
         dequeued_jobs = []
@@ -89,13 +103,23 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
             await kwargs["on_task_id"](expected_task_id)
             return result_url
 
+        def fake_toapis(request):
+            if request.method == "POST":
+                self.assertEqual(str(request.url), seedance_standard_toapis.API_URL)
+                provider_posts.append(json.loads(request.content))
+                return httpx.Response(200, json={"id": expected_task_id})
+            self.assertTrue(request.url.path.endswith("/" + expected_task_id))
+            return httpx.Response(200, json={
+                "id": expected_task_id, "status": "completed", "result": {"data": [{"url": result_url}]},
+            })
+
         request = FakeRequest([
             ("provider", "seedance25"),
-            ("model", "seedance25-720p"),
+            ("model", model),
             ("mode", "omni_reference"),
             ("prompt", "A calm cinematic landscape."),
             ("duration", "5"),
-            ("resolution", "720p"),
+            ("resolution", quality),
             ("aspect_ratio", "16:9"),
             ("max_tokens", "24"),
             ("client_request_id", client_request_id),
@@ -110,16 +134,19 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
             stack.enter_context(patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_TARIFF_APPROVED", True))
             stack.enter_context(patch.object(web_workspace_api, "ensure_user_row"))
             stack.enter_context(patch.object(web_workspace_api, "get_balance", return_value=1000))
-            stack.enter_context(patch.object(
-                web_workspace_api,
-                "_workspace_video_charge_spec",
-                return_value={
-                    "tokens": 12,
-                    "charge_reason": "seedance25_video",
-                    "refund_reason": "seedance25_video_refund",
-                    "meta": {"origin": "workspace_video", "provider": "seedance25"},
-                },
-            ))
+            if toapis:
+                stack.enter_context(patch.dict(os.environ, {"SEEDANCE26_PRICE_TABLE": json.dumps({
+                    "nabex_token_kopecks": 990,
+                    "syntx_kopecks": {tier: {"5,0": 13200} for tier in ("720p", "1080p", "4k")},
+                })}))
+            else:
+                stack.enter_context(patch.object(
+                    web_workspace_api, "_workspace_video_charge_spec",
+                    return_value={
+                        "tokens": 12, "charge_reason": "seedance25_video", "refund_reason": "seedance25_video_refund",
+                        "meta": {"origin": "workspace_video", "provider": "seedance25"},
+                    },
+                ))
             charge = stack.enter_context(patch.object(
                 web_workspace_api, "charge_seedance25_once",
                 return_value={"ok": True, "charged": True},
@@ -138,9 +165,13 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
             finalize = stack.enter_context(patch.object(
                 web_workspace_api, "_finalize_workspace_generation_from_url", new=AsyncMock()
             ))
-            kie_submit = stack.enter_context(patch.object(
-                web_workspace_api, "run_seedance25_omni_reference_urls", new=AsyncMock(side_effect=fake_kie_submit)
-            ))
+            if toapis:
+                stack.enter_context(patch.object(seedance_standard_toapis, "_client", side_effect=lambda _:
+                    httpx.AsyncClient(transport=httpx.MockTransport(fake_toapis))))
+            else:
+                kie_submit = stack.enter_context(patch.object(
+                    web_workspace_api, "run_seedance25_omni_reference_urls", new=AsyncMock(side_effect=fake_kie_submit)
+                ))
             stack.enter_context(patch.object(workspace_worker_jobs, "_download_optional_bytes", new=AsyncMock(return_value=None)))
             stack.enter_context(patch.object(worker_redactor, "SEEDANCE25_QUEUE_NAME", queue_name))
             stack.enter_context(patch.object(redactor_pause, "dequeue_reliable_job", new=dequeue_one_then_stop))
@@ -183,11 +214,17 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
 
                 self.assertEqual(len(dequeued_jobs), 1)
                 self.assertEqual(dequeued_jobs[0]["job_id"], enqueued_jobs[0]["job_id"])
-                kie_submit.assert_awaited_once()
-                kie_args = kie_submit.await_args.kwargs
-                self.assertEqual(kie_args["reference_image_urls"], [upload_url])
-                self.assertEqual(kie_args["reference_video_urls"], [])
-                self.assertEqual(kie_args["reference_audio_urls"], [])
+                if toapis:
+                    self.assertEqual(len(provider_posts), 1)
+                    self.assertEqual(provider_posts[0]["model"], "seedance-2-6")
+                    self.assertEqual(provider_posts[0]["resolution"], quality)
+                    self.assertEqual(provider_posts[0]["image_with_roles"], [{"url": upload_url, "role": "reference_image"}])
+                else:
+                    kie_submit.assert_awaited_once()
+                    kie_args = kie_submit.await_args.kwargs
+                    self.assertEqual(kie_args["reference_image_urls"], [upload_url])
+                    self.assertEqual(kie_args["reference_video_urls"], [])
+                    self.assertEqual(kie_args["reference_audio_urls"], [])
                 finalize.assert_awaited_once_with(
                     generation_id=generation_id,
                     user_id=123,
@@ -225,6 +262,7 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
                         if job_id:
                             keys.append(queue_redis._reliable_dedupe_key(queue_name, job_id))
                             keys.append(queue_redis._reliable_state_key(queue_name, job_id))
+                            keys.append(f"nabex:seedance-toapis:submission:{job_id}")
                     await client.delete(*keys)
                 finally:
                     await queue_redis._reset_redis_client()

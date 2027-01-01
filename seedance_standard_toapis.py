@@ -13,12 +13,12 @@ from urllib.parse import urlsplit
 import httpx
 
 import magi2_toapis
+import seedance26
 
 
 STANDARD_MODEL = "seedance-kie-720p"
 STANDARD_1080_MODEL = "seedance-kie-1080p"
 FAST_MODEL = "seedance-kie-480p"
-SEEDANCE26_RESOLUTIONS = ("720p", "1080p", "4k")
 
 
 class Profile(NamedTuple):
@@ -36,8 +36,8 @@ PROFILES = {
     "seedance25-480p": Profile("2-5-480p", "seedance-2-5", "480p", "TOAPIS_SEEDANCE25_KEY"),
     "seedance25-720p": Profile("2-5-720p", "seedance-2-5", "720p", "TOAPIS_SEEDANCE25_KEY"),
     **{
-        f"seedance26-{quality}": Profile(f"2-6-{quality}", "seedance-2-6", quality, "TOAPIS_SEEDANCE26_KEY")
-        for quality in SEEDANCE26_RESOLUTIONS
+        model: Profile(f"2-6-{quality}", "seedance-2-6", quality, "TOAPIS_SEEDANCE26_KEY")
+        for model, quality in seedance26.MODELS.items()
     },
     FAST_MODEL: Profile("fast", "seedance-2-fast", "480p", "TOAPIS_SEEDANCE_FAST_KEY"),
 }
@@ -70,7 +70,7 @@ async def choose_backend(provider, model):
     if model not in PROFILES:
         return "kie"
     if PROFILES[model].api_model == "seedance-2-6":
-        if provider != "seedance26":
+        if provider not in {"seedance25", "seedance26"}:
             raise ToAPIsFailed("Seedance 2.6 requires the Seedance 2.6 provider route")
         return "toapis"
     expected_provider = "seedance25" if PROFILES[model].api_model == "seedance-2-5" else "seedance_kie"
