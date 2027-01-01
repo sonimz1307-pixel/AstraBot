@@ -175,6 +175,7 @@ async def run_worker():
     from happywan_toapis_stage import consume as consume_happywan, consume_confirmed as consume_happywan_confirmation
     from nano_pro_ui_stage import consume_ui
     from worker_workspace_image import siteimage_pause
+    from staging_kie_delivery import consume as consume_kie_delivery
     for model in ("seedance25-480p", "seedance25-720p"):
         await adapter._routing_backend("toapis", model=model)
     await asyncio.gather(
@@ -186,6 +187,7 @@ async def run_worker():
         consume_happywan(),
         consume_happywan_confirmation(),
         siteimage_pause.serve(),
+        consume_kie_delivery(),
         consume("site"), consume("telegram"),
         consume_ui("site"), consume_ui("telegram"), consume_ui("dedicated"),
         consume_toapis_queues(GenQueueControl(redis, "gen"), WorkerActivity(),

@@ -2712,6 +2712,7 @@ async def _finalize_workspace_generation_from_bytes(
     video_bytes: bytes,
     provider_video_url: Optional[str] = None,
     content_type: str = "video/mp4",
+    moderation_confirmed: bool = False,
 ) -> None:
     import staging_video_moderation as video_review
 
@@ -2729,7 +2730,8 @@ async def _finalize_workspace_generation_from_bytes(
         with tempfile.NamedTemporaryFile(delete=False, suffix=f".{ext}") as tmp:
             tmp.write(video_bytes)
             tmp_path = tmp.name
-        await video_review.review_file(tmp_path)
+        if not moderation_confirmed:
+            await video_review.review_file(tmp_path)
 
         uploaded = await asyncio.to_thread(
             _upload_workspace_video_file,
@@ -2764,10 +2766,11 @@ async def _finalize_workspace_generation_from_url(
     generation_id: str,
     user_id: int,
     provider_video_url: str,
+    moderation_confirmed: bool = False,
 ) -> None:
     import staging_video_moderation as video_review
 
-    if video_review.enabled():
+    if video_review.enabled() and not moderation_confirmed:
         try:
             await video_review.review_url(provider_video_url)
         except video_review.VideoOutputRejected as exc:
@@ -2825,6 +2828,9 @@ async def _finalize_workspace_generation_from_url(
             },
         )
     except Exception as e:
+        if moderation_confirmed:
+            # The moderation delivery queue retains ownership until the archive is complete.
+            raise _WorkspaceArchiveRecoveryError("Approved KIE video archive needs retry") from e
         if provider == "happywan":
             from happywan_billing import is_happywan_provider_submission_started
             marker_started = await asyncio.to_thread(is_happywan_provider_submission_started, charge_ref_id)
@@ -3733,6 +3739,24 @@ async def _run_workspace_video_job(
         if not provider_video_url:
             raise RuntimeError("Provider did not return video url")
 
+        from staging_kie_delivery import queue_result
+
+        kie_output = (
+            provider in {"wan3", "google", "grok"}
+            or provider in {"seedance25", "seedance_kie"} and seedance_backend == "kie"
+            or provider == "happywan" and happywan_backend == "kie"
+            or provider == "veo" and model == "veo-3.1-fast-relax"
+            or provider == "kling" and (
+                model == "kling-3.0-turbo" or model == "motion-control" and mode == "motion_control_3_0"
+            )
+        )
+        if kie_output and await queue_result(
+            {"user_id": user_id, "generation_id": generation_id, "job_id": job_id,
+             "charge_ref_id": charge_ref_id, "charge_tokens": charge_tokens,
+             "happywan_charge": happywan_charge},
+            provider_video_url, refund_reason=refund_reason, site=True,
+        ):
+            return True
         await _finalize_workspace_generation_from_url(
             generation_id=generation_id,
             user_id=user_id,

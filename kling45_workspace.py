@@ -160,6 +160,10 @@ async def process(job, *, on_task_id, refund, update, finalize, runner=None):
     uid, tokens = int(job['user_id']), int(job['charge_tokens'])
     if uid <= 0 or tokens <= 0 or not job.get('charge_ref_id'):
         raise ValueError('Kling 4.5 requires a verified source debit')
+    from staging_kie_delivery import already_queued, queue_result
+
+    if await already_queued(job, site=True):
+        return True
     run = run_kling45_task_and_wait if runner is None else runner
     try:
         task, raw, url = await run(prompt=job['prompt'], duration=job['duration'],
@@ -175,6 +179,8 @@ async def process(job, *, on_task_id, refund, update, finalize, runner=None):
             raise RuntimeError('Kling 4.5 refund was not confirmed')
         await call(update, job['generation_id'], {'status': 'failed', 'error_message': 'Provider rejected; tokens refunded'})
         return False
+    if await queue_result(job, url, refund_reason="kling45_video_refund", site=True):
+        return True
     from staging_video_moderation import VideoOutputRejected
 
     # Transient archival failures remain retryable; a moderation refusal is terminal.

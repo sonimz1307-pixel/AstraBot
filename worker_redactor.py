@@ -600,6 +600,11 @@ async def _handle_site(job: Dict[str, Any], sem: asyncio.Semaphore) -> None:
 
 
 async def _handle_kling3_kie(job: Dict[str, Any], sem: asyncio.Semaphore) -> None:
+    from staging_kie_delivery import already_queued, queue_result
+
+    workspace = str(job.get("origin") or "").strip().lower() == "workspace"
+    if await already_queued(job, site=workspace):
+        return
     async with sem:
         job_id = str(job.get("job_id") or "").strip()
         origin = str(job.get("origin") or "").strip().lower()
@@ -625,6 +630,10 @@ async def _handle_kling3_kie(job: Dict[str, Any], sem: asyncio.Semaphore) -> Non
             if not video_url:
                 raise RuntimeError(f"KIE completed without video url. taskId={task_id}")
 
+            if await queue_result(
+                job, video_url, refund_reason=refund_reason, caption="✅ Kling 3.0 - New готов", site=workspace,
+            ):
+                return
             if origin == "workspace":
                 from app.routers import web_workspace_api as ww
 

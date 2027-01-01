@@ -1516,6 +1516,10 @@ async def handle_job(job: Dict[str, Any]) -> None:
         use_seedance_kie = provider_kind == "seedance_kie" or seedance_model == "seedance-kie-mini" or task_type == "seedance-2-mini"
         toapis_job_id = str(job.get("job_id") or "") if job.get("seedance_backend") == "toapis" else ""
         toapis_options = {"toapis_job_id": toapis_job_id} if toapis_job_id else {}
+        from staging_kie_delivery import already_queued, queue_result
+
+        if use_seedance_kie and not toapis_job_id and await already_queued(job):
+            return
         if toapis_job_id and await seedance_standard_toapis.delivery_complete(toapis_job_id):
             return
 
@@ -1625,6 +1629,9 @@ async def handle_job(job: Dict[str, Any]) -> None:
                                 "task_id": task_id,
                                 "chat_id": chat_id,
                                 "charge_ref_id": charge_ref_id,
+                                "charge_tokens": charge_tokens,
+                                "job_id": job.get("job_id") or task_id,
+                                "user_id": user_id,
                             }))
                             if charge_ref_id and charge_tokens > 0:
                                 linked = await asyncio.to_thread(record_seedance_kie_task_id, charge_ref_id, task_id)
@@ -1693,6 +1700,12 @@ async def handle_job(job: Dict[str, Any]) -> None:
                 if toapis_job_id:
                     await _edit_seedance_video(chat_id, msg_id, url)
                     await seedance_standard_toapis.delivery_complete(toapis_job_id, mark=True)
+                    return
+                if await queue_result(
+                    job, url, refund_reason="seedance_video_refund", caption="🎬 Seedance 2.0 видео",
+                ):
+                    if recovery_key:
+                        await recovery_redis.delete(recovery_key)
                     return
                 try:
                     await tg_send_video_from_url(chat_id, url, caption="🎬 Seedance 2.0 видео")
@@ -1801,6 +1814,12 @@ async def handle_job(job: Dict[str, Any]) -> None:
                     from seedance_kie import resume_seedance_kie_task
                     recovered_url = await resume_seedance_kie_task(task_id)
                     recovered_url = workspace_storage_public_url(recovered_url)
+                    if await queue_result(
+                        job, recovered_url, refund_reason="seedance_video_refund", caption="🎬 Seedance 2.0 видео",
+                    ):
+                        if recovery_key:
+                            await recovery_redis.delete(recovery_key)
+                        return
                     try:
                         await tg_send_video_from_url(chat_id, recovered_url)
                     except video_review.VideoOutputRejected:
@@ -1937,8 +1956,18 @@ async def recover_seedance_deliveries() -> None:
             if not raw:
                 continue
             pending = json.loads(raw)
+            from staging_kie_delivery import already_queued, queue_result
+
+            staged_job = pending if pending.get("user_id") and pending.get("job_id") else None
+            if staged_job and await already_queued(staged_job):
+                await redis.delete(key)
+                continue
             url = await asyncio.wait_for(resume_seedance_kie_task(pending["task_id"]), timeout=60)
             url = workspace_storage_public_url(url)
+            if staged_job and await queue_result(staged_job, url, refund_reason="seedance_video_refund",
+                                                  caption="🎬 Seedance 2.0 видео"):
+                await redis.delete(key)
+                continue
             try:
                 await asyncio.wait_for(tg_send_video_from_url(pending["chat_id"], url), timeout=60)
             except video_review.VideoOutputRejected:

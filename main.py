@@ -20146,7 +20146,10 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         duration_seconds=video_duration,
                         bill_user=True,
                         billing_meta={"origin": "telegram", "ui_flow": "motion_control_3_0"},
+                        stage_delivery_chat_id=chat_id,
                     )
+                    if not out_url:
+                        return {"ok": True}
                 else:
                     out_url = await run_motion_control_from_bytes(
                         user_id=user_id,

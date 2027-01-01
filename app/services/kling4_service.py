@@ -253,6 +253,13 @@ async def settle_from_info(job: dict, info: dict) -> dict | None:
     verify_task(job, info)
     if info.get("state") == "success":
         url = result_url(info)
+        from staging_kie_delivery import queue_result
+
+        chat_id = job.get("telegram_chat_id")
+        receipt = {"moderation_native": "kling4", "job_id": job["id"], "generation_id": job["id"],
+                   "user_id": job["user_id"], "chat_id": chat_id, "charge_tokens": 0}
+        if await queue_result(receipt, url, refund_reason="", site=not bool(chat_id)):
+            return {"status": "processing"}
         try:
             await review_url(url)
         except VideoOutputRejected as exc:
@@ -305,6 +312,15 @@ async def process_claimed(job: dict) -> None:
     elif not job.get("provider_task_id"):
         await asyncio.to_thread(release_lease, job, review=True)
         LOG.error("Kling4 stale submission requires reconciliation job=%s", job["id"])
+        return
+    from staging_kie_delivery import already_queued
+
+    chat_id = job.get("telegram_chat_id")
+    if await already_queued(
+        {"user_id": job["user_id"], "chat_id": chat_id, "job_id": job["id"], "generation_id": job["id"]},
+        site=not bool(chat_id),
+    ):
+        await asyncio.to_thread(release_lease, job, delay=60)
         return
     info = await task_info(job["provider_task_id"])
     if not await settle_from_info(job, info):
@@ -415,7 +431,12 @@ async def notify_finished() -> None:
         try:
             async with httpx.AsyncClient(timeout=40) as client:
                 if row["status"] == "completed":
-                    await review_url(row["result_url"])
+                    from staging_kie_delivery import already_queued
+
+                    if not await already_queued(
+                        {"user_id": row["user_id"], "job_id": row["id"], "chat_id": row["telegram_chat_id"]},
+                    ):
+                        await review_url(row["result_url"])
                     payload = {"chat_id": row["telegram_chat_id"], "video": row["result_url"],
                         "caption": f"Kling 4.0 · {row['resolution']} · {row['duration']} сек · {row['tokens']} ток."}
                     response = await client.post(f"https://api.telegram.org/bot{token}/sendVideo", json=payload)
