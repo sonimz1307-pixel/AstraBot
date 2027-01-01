@@ -77,6 +77,8 @@ async def run_worker():
         raise RuntimeError("Unable to build staging voiceover fixture")
     os.environ["NABEX_VIDEO_VOICEOVER_PROVIDER"] = "stub"
     os.environ["NABEX_VIDEO_VOICEOVER_STUB_AUDIO"] = voiceover_audio
+    os.environ["NABEX_VIDEO_VOICEOVER_PUBLIC_URL"] = "https://nabex-backend-stage.onrender.com"
+    os.environ.setdefault("NABEX_VIDEO_VOICEOVER_CALLBACK_SECRET", os.environ["TELEGRAM_BOT_TOKEN"])
     instance = uuid4().hex
 
     def prepare_audio_bucket():
@@ -98,6 +100,27 @@ async def run_worker():
         synthesize = voiceover._synthesize
 
         async def stage_synthesis(row, **kwargs):
+            if row["text"] == "NABEX VOICEOVER LOST-REPLY-V2" and not row.get("task_id"):
+                job_id = row["id"]
+                key = "nabex:stage:voiceover:lost-reply-v2:" + job_id
+                task_id = "voiceover-stub-" + job_id
+                if await asyncio.to_thread(voiceover._update, job_id, {
+                    "submission_started_at": voiceover.utc_now_iso(),
+                }, reserve=True):
+                    # Record acceptance only in the stub, then stop before NABEX receives the response.
+                    await redis.set(key, instance, ex=86400)
+                    print(f"VOICEOVER_LOST_REPLY_WAITING_RESTART job={job_id}", flush=True)
+                    await asyncio.Future()
+                if await redis.get(key) == instance:
+                    await asyncio.Future()
+                if not await redis.exists(key):
+                    raise RuntimeError("The staging provider has no recorded acceptance")
+                async with httpx.AsyncClient(timeout=15) as client:
+                    for _ in range(2):
+                        result = await client.post(voiceover.callback_url(job_id), json={"data": {"taskId": task_id}})
+                        if result.status_code != 200:
+                            raise RuntimeError(f"Staging voiceover callback returned {result.status_code}")
+                print(f"VOICEOVER_LOST_REPLY_CALLBACK_RECORDED job={job_id}", flush=True)
             audio = await synthesize(row, **kwargs)
             if row["text"] == "NABEX VOICEOVER FAIL":
                 raise voiceover.ElevenTTSTaskFailed("Staging provider rejection")
@@ -109,8 +132,21 @@ async def run_worker():
                     await asyncio.Future()
             return audio
 
+        async def process_voiceover(job, queue_name):
+            await voiceover.process(job, queue_name)
+            row = await asyncio.to_thread(voiceover.get_job, job["job_id"])
+            if not row or row["text"] != "NABEX VOICEOVER LOST-REPLY-V2" or row["status"] != "completed":
+                return
+            events = await asyncio.to_thread(lambda: voiceover.supabase.table("bot_balance_ledger")
+                .select("delta_tokens,reason").eq("ref_id", row["id"]).execute().data)
+            expected = [{"delta_tokens": -row["cost_tokens"], "reason": "video_voiceover"}]
+            result = await asyncio.to_thread(voiceover._download_storage_bytes, row["output_path"])
+            if events != expected or result[4:8] != b"ftyp":
+                raise RuntimeError("The staging voiceover MP4 or balance journal is inconsistent")
+            print(f"VOICEOVER_LOST_REPLY_VERIFIED job={row['id']} mp4=1 charges=1 refunds=0 tokens={row['cost_tokens']}", flush=True)
+
         voiceover._synthesize = stage_synthesis
-        await consume(voiceover.QUEUE, voiceover.process)
+        await consume(voiceover.QUEUE, process_voiceover)
 
     async def enqueue_voiceover_fixtures():
         from app.services.video_editor_service import create_workspace_upload_record
@@ -118,7 +154,7 @@ async def run_worker():
         os.environ["NABEX_VIDEO_VOICEOVER_TOKENS_PER_1000_CHARS"] = "1"
         uid = 8800000000600154
         cases = [(label, str(uuid5(NAMESPACE_URL, "nabex:stage:voiceover:" + label)))
-                 for label in ("RESTART", "FAIL")]
+                 for label in ("RESTART", "FAIL", "LOST-REPLY-V2")]
         try:
             pending = [(label, job_id) for label, job_id in cases
                        if not await asyncio.to_thread(voiceover.get_job, job_id, uid)]
