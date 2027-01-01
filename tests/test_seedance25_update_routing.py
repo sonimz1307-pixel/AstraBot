@@ -38,6 +38,7 @@ ROUTER = definitions("main.py", """
     _seedance25_selection _telegram_message_text _telegram_rich_message_to_plain
     _normalize_btn_text _tg_main_menu_button_alias _is_nav_or_menu_text _ensure_state _get_user_key _seedance25_is_active
     _seedance25_acquire_draft_update_lock _seedance25_restore_shared_draft _seedance25_apply_shared_draft
+    _seedance25_matches_reference_replacement
     _forget_processed_message_for_retry _TelegramDraftRoutingError _Seedance25DraftRestoreError
     _Seedance25DraftPersistenceError
 """)
@@ -106,12 +107,16 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         await open_job(8, 9, draft, "seedance25_again:edit:old-job")
         quote.assert_not_awaited()
         buttons = send.await_args.kwargs["reply_markup"]["inline_keyboard"]
-        self.assertIn("seedance_refs:replace", [item["callback_data"] for row in buttons for item in row])
+        nonce = draft["seedance_omni"]["reference_replacement_nonce"]
+        self.assertIn(f"seedance_refs:replace:{nonce}", [item["callback_data"] for row in buttons for item in row])
+        await open_job(8, 9, draft, "seedance25_again:edit:old-job")
+        self.assertNotEqual(draft["seedance_omni"]["reference_replacement_nonce"], nonce)
         draft["seedance_omni"]["video_file_ids"].clear()
         await open_job(8, 9, draft, "seedance25_again:run:old-job")
         quote.assert_awaited_once_with(8, 9, draft, "original prompt", confirmed=False)
         self.assertEqual(draft["seedance_omni"]["video_file_ids"], ["original-video"])
         self.assertNotIn("seedance25_confirmation", draft)
+        self.assertNotIn("reference_replacement_nonce", draft["seedance_omni"])
 
         prior["ts"] = time.time() - 7200
         await open_job(8, 9, draft, "seedance25_again:run:old-job")
@@ -224,6 +229,73 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.dispatch.assert_awaited_once_with(update)
         self.s["load_seedance25_draft"].assert_not_awaited()
         self.release.assert_not_awaited()
+
+    async def test_old_replace_button_cannot_change_new_shared_draft(self):
+        self.client.eval.return_value = 1
+        stale = "a" * 32
+        fresh = "b" * 32
+        self.s["STATE"][8, 9] = {
+            "mode": "seedance_omni", "ts": time.time(), "seedance_settings": {"provider_kind": "seedance25"},
+            "seedance_omni": {"reference_replacement_nonce": stale, "video_file_ids": ["old-ref"]},
+        }
+        current = snapshot()
+        current["context"].update(
+            reference_replacement_nonce=fresh, video_file_ids=["new-ref"], video_durations_sec=[5],
+        )
+        current["seedance25_confirmation"] = {"nonce": "new-confirmation"}
+        self.s["load_seedance25_draft"].return_value = current
+        redis_url = os.getenv("NABEX_TEST_REDIS_URL")
+        if redis_url:
+            import queue_redis
+            from redis.asyncio import Redis
+
+            client = Redis.from_url(redis_url)
+            self.addAsyncCleanup(client.aclose)
+            self.enterContext(patch.object(queue_redis, "get_redis", new=AsyncMock(return_value=client)))
+            self.enterContext(patch.object(queue_redis, "_SEEDANCE25_DRAFT_PREFIX", f"test:{uuid4().hex}"))
+            await queue_redis.save_seedance25_draft(8, 9, current)
+            self.addAsyncCleanup(queue_redis.clear_seedance25_draft, 8, 9)
+            shared_before = await queue_redis.load_seedance25_draft(8, 9)
+            self.s["load_seedance25_draft"].side_effect = queue_redis.load_seedance25_draft
+
+        def update(data):
+            return {"callback_query": {"data": data, "from": {"id": 9}, "message": {"chat": {"id": 8}}}}
+
+        for data in ("seedance_refs:replace", f"seedance_refs:replace:{stale}"):
+            await self.run_update(update(data))
+            self.assertEqual(self.s["STATE"][8, 9]["seedance_omni"], current["context"])
+            self.assertEqual(self.s["STATE"][8, 9]["seedance25_confirmation"], current["seedance25_confirmation"])
+        self.dispatch.assert_not_awaited()
+        self.s["_seedance25_save_shared_draft"].assert_not_awaited()
+        self.s["load_seedance25_draft"].assert_awaited_with(8, 9)
+        if redis_url:
+            self.assertEqual(await queue_redis.load_seedance25_draft(8, 9), shared_before)
+
+        tree = ast.parse((ROOT / "main.py").read_text(encoding="utf-8"))
+        branch = next(
+            node for node in ast.walk(tree) if isinstance(node, ast.If)
+            and ast.unparse(node.test) == "chat_id and user_id and data.startswith('seedance_refs:')"
+        )
+        wrapper = ast.parse("async def dispatch_references(chat_id, user_id, data):\n    pass")
+        wrapper.body[0].body = [branch]
+        self.s.update(
+            _seedance_send_for_provider=AsyncMock(),
+            _seedance_collect_summary_text=Mock(return_value=""),
+            _seedance_refs_collect_kb=Mock(return_value={}),
+        )
+        exec(compile(ast.fix_missing_locations(wrapper), "main.py", "exec"), self.s)
+
+        async def dispatch(event):
+            return await self.s["dispatch_references"](8, 9, event["callback_query"]["data"])
+
+        self.dispatch.side_effect = dispatch
+        await self.run_update(update(f"seedance_refs:replace:{fresh}"))
+        draft = self.s["STATE"][8, 9]
+        self.assertEqual(draft["seedance_omni"]["step"], "collect_refs")
+        self.assertEqual(draft["seedance_omni"]["prompt"], current["context"]["prompt"])
+        self.assertNotIn("video_file_ids", draft["seedance_omni"])
+        self.assertNotIn("seedance25_confirmation", draft)
+        self.s["_seedance25_save_shared_draft"].assert_awaited_once()
 
     async def test_busy_retries_only_report_on_last_attempt_without_touching_other_lease(self):
         self.client.eval.return_value = 0

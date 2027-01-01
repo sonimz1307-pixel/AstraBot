@@ -5741,7 +5741,7 @@ def _seedance_refs_collect_kb() -> dict:
     }
 
 
-def _seedance_prompt_collect_kb(mode: str = "", *, offer_reference_replacement: bool = False) -> dict:
+def _seedance_prompt_collect_kb(mode: str = "", *, reference_replacement_nonce: str = "") -> dict:
     rows = [
         [{"text": "✅ Запустить", "callback_data": "seedance_prompt:done"}],
         [{"text": "👁 Показать промпт", "callback_data": "seedance_prompt:show"}],
@@ -5749,8 +5749,11 @@ def _seedance_prompt_collect_kb(mode: str = "", *, offer_reference_replacement: 
     ]
     if str(mode or "").strip() in ("seedance_i2v", "seedance_omni"):
         rows.append([{"text": "⬅️ Вернуться к refs", "callback_data": "seedance_refs:back"}])
-        if offer_reference_replacement:
-            rows.append([{"text": "♻️ Заменить референсы", "callback_data": "seedance_refs:replace"}])
+        if reference_replacement_nonce:
+            rows.append([{
+                "text": "♻️ Заменить референсы",
+                "callback_data": f"seedance_refs:replace:{reference_replacement_nonce}",
+            }])
     rows.append([{"text": "❌ Отмена", "callback_data": "seedance_prompt:cancel"}])
     return {"inline_keyboard": rows}
 
@@ -5974,8 +5977,10 @@ async def _seedance25_restore_shared_draft(
     chat_id: int,
     user_id: int,
     st: Dict[str, Any],
+    *,
+    force_reload: bool = False,
 ) -> bool:
-    if _seedance25_is_active(st):
+    if not force_reload and _seedance25_is_active(st):
         return True
     try:
         snapshot = await asyncio.wait_for(
@@ -6372,6 +6377,7 @@ def _seedance_restore_submission_snapshot(
 
     st["seedance_settings"] = copy.deepcopy(settings)
     st[mode_now] = copy.deepcopy(context)
+    st[mode_now].pop("reference_replacement_nonce", None)
     st[mode_now]["step"] = "need_prompt"
     st["seedance_last_submission"] = copy.deepcopy(snapshot)
     st.pop("seedance_last_error", None)
@@ -6423,13 +6429,29 @@ async def _seedance25_open_completed_job(chat_id: int, user_id: int, st: Dict[st
             chat_id, user_id, st, _seedance_prompt_text_from_state(st), confirmed=False,
         )
 
+    reference_replacement_nonce = ""
+    if st["mode"] in {"seedance_i2v", "seedance_omni"}:
+        reference_replacement_nonce = uuid4().hex
+        st[st["mode"]]["reference_replacement_nonce"] = reference_replacement_nonce
     await _seedance25_send_required(
         chat_id,
         "Промпт, настройки и референсы восстановлены. Чтобы написать новый промпт, очисти текущий. "
         "Когда всё будет готово, нажми «Запустить», чтобы увидеть цену и подтвердить.",
-        reply_markup=_seedance_prompt_collect_kb(st["mode"], offer_reference_replacement=True),
+        reply_markup=_seedance_prompt_collect_kb(
+            st["mode"], reference_replacement_nonce=reference_replacement_nonce,
+        ),
     )
     return {"ok": True}
+
+
+def _seedance25_matches_reference_replacement(st: Dict[str, Any], nonce: str) -> bool:
+    mode = st.get("mode")
+    if not nonce or mode not in ("seedance_i2v", "seedance_omni"):
+        return False
+    context = st.get(mode) or {}
+    return (st.get("seedance_settings") or {}).get("provider_kind") == "seedance25" and (
+        context.get("reference_replacement_nonce") == nonce
+    )
 
 
 def _seedance_recovery_markup(st: Optional[Dict[str, Any]], user_id: int) -> dict:
@@ -11613,7 +11635,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
         if chat_id and user_id and data.startswith("seedance_refs:"):
             st = _ensure_state(chat_id, user_id)
-            action = data.split(":", 1)[1].strip()
+            action, _, replacement_nonce = data.split(":", 1)[1].partition(":")
             mode_now = str(st.get("mode") or "").strip()
             refs_settings = st.get("seedance_settings") if isinstance(st.get("seedance_settings"), dict) else {}
             refs_provider = str(refs_settings.get("provider_kind") or "").strip().lower()
@@ -11658,9 +11680,10 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
             if action in {"back", "replace"}:
                 if action == "replace":
-                    if refs_provider != "seedance25":
-                        return {"ok": True}
                     context = st.get(mode_now) or {}
+                    if not _seedance25_matches_reference_replacement(st, replacement_nonce):
+                        await _seedance25_send_required(chat_id, "Эта кнопка относится к другому черновику.")
+                        return {"ok": True}
                     st[mode_now] = {
                         "prompt": context.get("prompt"),
                         "prompt_parts": list(context.get("prompt_parts") or []),
@@ -21659,18 +21682,35 @@ async def process_telegram_update(update: Dict[str, Any], *, notify_draft_error:
             st = _ensure_state(chat_id, user_id)
             lookup = _seedance25_update_needs_shared_lookup(update)
             local_draft = _seedance25_is_active(st)
+            callback = update.get("callback_query") or {}
+            callback_data = str(callback.get("data") or "").strip()
+            replace_requested = (
+                callback_data == "seedance_refs:replace" or callback_data.startswith("seedance_refs:replace:")
+            )
             if lookup or reset_requested or local_draft:
                 message = update.get("message") or update.get("edited_message") or {}
                 text = _telegram_message_text(message)
-                callback = update.get("callback_query") or {}
-                repeat_requested = str(callback.get("data") or "").startswith("seedance25_again:")
                 draft_lock_owner = await _seedance25_acquire_draft_update_lock(
                     chat_id, user_id, update,
-                    required=local_draft or reset_requested or repeat_requested or _seedance25_webapp_selection(message),
+                    required=(
+                        local_draft or reset_requested or replace_requested
+                        or callback_data.startswith("seedance25_again:") or _seedance25_webapp_selection(message)
+                    ),
                     navigation=text.startswith("/start") or _is_nav_or_menu_text(text),
                 )
-            if draft_lock_owner and lookup and not local_draft:
-                restored = await _seedance25_restore_shared_draft(chat_id, user_id, st)
+            # The shared draft can have changed since this worker cached its local draft.
+            if draft_lock_owner and lookup and (not local_draft or replace_requested):
+                restored = await _seedance25_restore_shared_draft(
+                    chat_id, user_id, st, force_reload=replace_requested,
+                )
+                if replace_requested and (
+                    not restored
+                    or not _seedance25_matches_reference_replacement(
+                        st, callback_data.removeprefix("seedance_refs:replace:"),
+                    )
+                ):
+                    await _seedance25_send_required(chat_id, "Эта кнопка относится к другому черновику.")
+                    return {"ok": True}
                 if restored:
                     logging.info(
                         "Seedance 2.5 shared draft restored chat_id=%s user_id=%s mode=%s",
