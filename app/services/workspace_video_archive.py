@@ -50,6 +50,20 @@ async def process(job: dict, worker_id: str) -> None:
         return
     temporary = ''
     try:
+        from kie_video_delivery import recover_site_archive
+
+        recovery = await recover_site_archive(job, history)
+        if recovery:
+            # The moderation queue owns both delivery and any refund for this result.
+            if recovery == 'needs_review':
+                await asyncio.to_thread(ww._update_workspace_generation, generation_id,
+                                        {'provider_video_url': None, 'error_code': 'moderation_review_required'})
+                await asyncio.to_thread(rpc, 'finish', generation_id=generation_id, worker_id=worker_id,
+                                        needs_review=True, error_code='moderation_review_required')
+                return
+            await asyncio.to_thread(rpc, 'finish', generation_id=generation_id, worker_id=worker_id,
+                                    delay_seconds=60, error_code='moderation_pending')
+            return
         await moderation.review_delivery(job['source_url'])
         size = 0
         mime = 'video/mp4'
