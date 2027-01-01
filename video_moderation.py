@@ -32,8 +32,8 @@ _LOCAL_PORN = re.compile(
     re.I,
 )
 _NEGATED_EXPLICIT = re.compile(r"(?:\bwithout|\bno|\bavoid|\bбез|\bникаких)\s+(?:(?:an?|any)\s+)?$", re.I)
-_EXPLICIT_VIDEO_SCORE = 0.97
-_EXPLICIT_STILL_SCORE = 0.995
+_EXPLICIT_VIDEO_SCORE = 0.88
+_EXPLICIT_STILL_SCORE = 0.85
 _EXPLICIT_CLASS_INDICES = (1, 3)  # hentai, porn
 _MEDIA_HOSTS = {
     "files.toapis.com", "files.toapis.xyz", "files2.toapis.xyz", "storage.nabex.ru",

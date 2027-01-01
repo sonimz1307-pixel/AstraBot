@@ -1,4 +1,5 @@
 import asyncio
+import video_moderation as moderation
 import base64
 import json
 import os
@@ -555,11 +556,15 @@ async def process_telegram_midjourney_job(job: Dict[str, Any]) -> None:
 
         image_items: List[Tuple[Union[bytes, BinaryIO], str]] = []
         image_entries: List[Dict[str, str]] = []
-        for idx, url in enumerate(image_urls[:4], start=1):
+        for url in image_urls[:4]:
             original = await originals.get(url)
             payload = original.read()
+            await moderation.review_bytes(payload, video=False)
             ext = _detect_image_ext_from_bytes(payload, fallback="jpg")
             image_items.append((original, ext))
+        for idx, ((original, ext), url) in enumerate(zip(image_items, image_urls), start=1):
+            original.seek(0)
+            payload = original.read()
             try:
                 stored_url = _upload_midjourney_tg_asset(user_id=user_id, payload=payload, ext=ext, prefix=f"image_{idx}")
             except Exception as upload_exc:
@@ -742,6 +747,8 @@ async def process_telegram_nano_banana_2_lite_job(job: Dict[str, Any]) -> None:
             except Exception:
                 pass
 
+        await moderation.review_bytes(out_bytes, video=False)
+
         token = await register_dl2k_slot(chat_id, user_id, out_bytes)
         reply_markup = _download_keyboard(token, "1K")
         await tg_send_photo_bytes(
@@ -838,6 +845,8 @@ async def process_telegram_seedream_5_pro_kie_job(job: Dict[str, Any]) -> None:
                 await tg_edit_message_text(chat_id, status_msg_id, "✅ Seedream 5.0 Pro: готово. Отправляю файл…")
             except Exception:
                 pass
+
+        await moderation.review_bytes(out_bytes, video=False)
 
         token = await register_dl2k_slot(chat_id, user_id, out_bytes)
         reply_markup = _download_keyboard(token, resolution)
@@ -987,6 +996,8 @@ async def process_telegram_gpt_image_2_kie_job(job: Dict[str, Any]) -> None:
                 await tg_edit_message_text(chat_id, status_msg_id, "✅ Gpt Image 2: готово. Отправляю файл…")
             except Exception:
                 pass
+
+        await moderation.review_bytes(out_bytes, video=False)
 
         token = await register_dl2k_slot(chat_id, user_id, out_bytes)
         reply_markup = _download_keyboard(token, resolution)
@@ -1260,6 +1271,7 @@ async def process_telegram_gpt_image_26_job(
         on_task_id=on_provider_task_id,
         resume_task_id=str(job.get("resume_task_id") or ""),
     )
+    await moderation.review_bytes(out_bytes, video=False)
     token = await register_dl2k_slot(chat_id, user_id, out_bytes)
     await tg_send_photo_bytes(
         chat_id,
@@ -1358,6 +1370,7 @@ async def process_telegram_nano_banana_3_job(
         on_task_complete=_save_usage,
         resume_task_id=str(job.get("resume_task_id") or ""),
     )
+    await moderation.review_bytes(out_bytes, video=False)
     token = await register_dl2k_slot(chat_id, user_id, out_bytes)
     await tg_send_photo_bytes(
         chat_id,
