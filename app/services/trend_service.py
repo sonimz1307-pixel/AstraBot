@@ -146,6 +146,13 @@ def public_read(operation: str, read: Callable[[], _ReadResult]) -> _ReadResult:
     return _retry_workshop_transport(operation, read, "public read")
 
 
+def isolated_public_read_connection():
+    # A transport retry may already own an isolated connection.
+    if workshop_client(supabase) is not supabase:
+        return nullcontext()
+    return fresh_workshop_connection(supabase)
+
+
 def _retry_workshop_transport(
     operation: str, request: Callable[[], _ReadResult], diagnostic: str,
 ) -> _ReadResult:
@@ -167,10 +174,11 @@ def _retry_workshop_transport(
             )
             code = str(getattr(cause, "code", "") or "")
             code = code if re.fullmatch(r"PGRST[0-9]{3}|[A-Z0-9]{5}", code) else "-"
+            transport = "fresh" if attempt > 1 else "initial" if operation == "thumbnail" else "shared"
             LOG.warning(
                 "Workshop %s failed operation=%s error_type=%s error_code=%s attempt=%d retry=%s transport=%s",
                 diagnostic, operation, type(cause).__name__, code, attempt, retry,
-                "shared" if attempt == 1 else "fresh",
+                transport,
             )
             if not retry:
                 raise
