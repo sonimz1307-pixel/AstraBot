@@ -3073,6 +3073,7 @@ async def _run_workspace_video_job(
     happywan_charge: Optional[Dict[str, Any]] = None,
     seedance_backend: str = "kie",
 ) -> bool:
+    import staging_video_moderation as video_review
     refund_reason = _canonical_workspace_video_refund_reason(provider, refund_reason)
     if (provider in {"seedance25", "wan3", "happywan"} or seedance_backend == "toapis") and supabase is not None:
         row = {}
@@ -3756,6 +3757,20 @@ async def _run_workspace_video_job(
             except Exception:
                 pass
         raise
+    except video_review.VideoOutputRejected as e:
+        if provider != "happywan":
+            raise
+        if int(charge_tokens or 0) > 0:
+            await _workspace_happywan_refund_or_pending(
+                charge=happywan_charge, charge_ref_id=charge_ref_id, generation_id=generation_id,
+                stage="moderation_denied", error=e,
+            )
+        _update_workspace_generation(generation_id, {"provider_video_url": None, "storage_path": None})
+        _mark_workspace_generation_failed(
+            generation_id, str(e) + (" Токены возвращены." if int(charge_tokens or 0) > 0 else ""),
+            error_code="moderation_denied",
+        )
+        return False
     except HappyWanTaskFailedError as e:
         _mark_workspace_generation_failed(generation_id, str(e), error_code="provider_error")
         if int(charge_tokens or 0) > 0:
