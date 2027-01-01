@@ -1,6 +1,7 @@
 """Exercise the actual worker functions without importing live service clients."""
 import ast
 import asyncio
+import json
 from pathlib import Path
 import tempfile
 from typing import BinaryIO, Optional
@@ -26,7 +27,7 @@ class VideoFallback(unittest.IsolatedAsyncioTestCase):
         self.direct = False
         self.failure = None
 
-    async def run_send(self):
+    async def run_send(self, *, reply_markup=None):
         real_client = httpx.AsyncClient
         real_file = tempfile.TemporaryFile
 
@@ -48,7 +49,7 @@ class VideoFallback(unittest.IsolatedAsyncioTestCase):
         with patch.object(httpx, "AsyncClient", lambda **kw: real_client(
                 transport=httpx.MockTransport(handler), **kw)), patch.object(
                 tempfile, "TemporaryFile", new_file):
-            await self.send(42, self.url, "caption")
+            await self.send(42, self.url, "caption", reply_markup=reply_markup)
 
     async def test_direct(self):
         self.direct = True
@@ -63,6 +64,13 @@ class VideoFallback(unittest.IsolatedAsyncioTestCase):
         self.assertIn(b'filename="seedance.mp4"', self.body)
         self.assertTrue(self.files[0].closed)
         self.message.assert_not_awaited()
+
+    async def test_multipart_keeps_the_voiceover_button(self):
+        await self.run_send(reply_markup={"inline_keyboard": [[{"text": "Voiceover", "web_app": {
+            "url": "https://editor.test/workspace/video-editor-v2?mode=voiceover&generation_id=source",
+        }}]]})
+        self.assertIn(b'name="reply_markup"', self.body)
+        self.assertIn(b"generation_id=source", self.body)
 
     async def test_failure(self):
         self.failure = httpx.ReadError("offline")
