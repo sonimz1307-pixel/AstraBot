@@ -3,14 +3,41 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, Header, HTTPException, UploadFile, File, Form
 from pydantic import BaseModel, Field
 
 from billing_db import add_tokens
 from kling3_kie_flow import Kling3KieError, create_kling3_kie_task, get_kling3_kie_task, normalize_kling3_kie_task, upload_kling3_kie_input_bytes
 from kling3_kie_pricing import calculate_kling3_kie_price, normalize_kling3_kie_duration, normalize_kling3_kie_mode
 
+from kling3_kie_recovery import Kling3Recovery, QUEUE_NAME
+from kling45_webhook import KieWebhookVerificationError, extract_kie_webhook_task_id, verify_kie_webhook_signature
+from queue_redis import get_redis
+
 router = APIRouter()
+
+
+@router.post("/callback/{job_id}/{token}", include_in_schema=False)
+async def kling3_kie_callback(
+    job_id: str,
+    token: str,
+    payload: Dict[str, Any],
+    x_webhook_timestamp: str = Header(default=""),
+    x_webhook_signature: str = Header(default=""),
+) -> Dict[str, bool]:
+    task_id = extract_kie_webhook_task_id(payload)
+    try:
+        verify_kie_webhook_signature(
+            task_id=task_id, timestamp=x_webhook_timestamp, signature=x_webhook_signature,
+        )
+        journal = Kling3Recovery(await get_redis(QUEUE_NAME))
+        await journal.bind_callback(job_id, token, task_id)
+    except (KieWebhookVerificationError, PermissionError) as exc:
+        raise HTTPException(403, "Invalid Kling callback") from exc
+    except ValueError as exc:
+        raise HTTPException(409, "Conflicting Kling task ID") from exc
+    return {"ok": True}
+
 
 
 def _model_dump(obj: Any) -> Dict[str, Any]:
