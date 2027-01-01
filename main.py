@@ -11139,6 +11139,15 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             await handle_callback(callback_query, tg_send_message)
             return {"ok": True}
 
+        if data.startswith("video_review:"):
+            from kie_video_review import handle_callback as handle_video_review_callback
+
+            await handle_video_review_callback(
+                data, user_id=user_id, chat_id=chat_id, chat_type=str(chat.get("type") or ""),
+                admin_ids=ADMIN_IDS, send_message=tg_send_message,
+            )
+            return {"ok": True}
+
         if data.startswith("magi2:"):
             from magi2_telegram import handle_callback as handle_magi2_callback
 
