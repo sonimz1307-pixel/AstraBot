@@ -802,7 +802,7 @@ async def run_seedance_kie_omni_reference(
     return await _run_seedance_task(model=normalized_model, input_payload=input_payload, on_task_id=on_task_id, toapis_job_id=toapis_job_id)
 
 
-async def resume_seedance_kie_task(task_id: str) -> str:
+async def resume_seedance_kie_task(task_id: str, *, review_output: bool = True) -> str:
     """Recover an existing KIE task without creating a new generation."""
     task_id = str(task_id or "").strip()
     if not task_id:
@@ -823,4 +823,4 @@ async def resume_seedance_kie_task(task_id: str) -> str:
     video_url = _extract_video_url_from_result(result)
     if not video_url:
         raise SeedanceKieError("Recovered task has no video URL")
-    return await _review_seedance_result(video_url)
+    return await _review_seedance_result(video_url) if review_output else video_url

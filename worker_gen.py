@@ -1994,6 +1994,27 @@ async def recover_seedance_deliveries() -> None:
             if not raw:
                 continue
             pending = json.loads(raw)
+            from kie_video_delivery import already_queued, enabled as kie_recovery_enabled, queue_result
+
+            if kie_recovery_enabled():
+                chat_id = int(pending.get("chat_id") or 0)
+                user_id = int(pending.get("user_id") or chat_id)
+                if chat_id <= 0 or user_id <= 0 or "charge_tokens" not in pending:
+                    raise ValueError("KIE recovery has no confirmed request identity")
+                if str(pending.get("task_id") or "") != task_id:
+                    raise ValueError("KIE recovery task does not match its queue record")
+                recovered_job = {**pending, "chat_id": chat_id, "user_id": user_id,
+                                 "job_id": pending.get("job_id") or task_id}
+                if not await already_queued(recovered_job):
+                    url = await asyncio.wait_for(
+                        resume_seedance_kie_task(task_id, review_output=False), timeout=60,
+                    )
+                    if not await queue_result(
+                        recovered_job, url, refund_reason="seedance_video_refund", caption="Seedance 2.0 видео",
+                    ):
+                        raise RuntimeError("Recovered KIE video was not handed to moderation")
+                await redis.delete(key)
+                continue
             url = await asyncio.wait_for(resume_seedance_kie_task(pending["task_id"]), timeout=60)
             url = workspace_storage_public_url(url)
             try:
@@ -2100,10 +2121,13 @@ async def run_generation_worker() -> None:
             _deliver_magi2_telegram,
             admission=lambda: admit_provider_job(control, activity, export_capacity),
         ))
+    from kie_video_delivery import consume as consume_kie_recovery, enabled as kie_recovery_enabled
+
+    kie_recovery = asyncio.create_task(consume_kie_recovery()) if kie_recovery_enabled() else None
     try:
         await worker_loop(control, activity, capacity=capacity)
     finally:
-        tasks = [task for task in (recovery, reporter, toapis, export, dubbing, voiceover) if task is not None]
+        tasks = [task for task in (recovery, reporter, toapis, export, dubbing, voiceover, kie_recovery) if task is not None]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
