@@ -98,8 +98,19 @@ async def launch(user_id, job_id, fields, quoted_tokens):
         row = await asyncio.to_thread(get_job, job_id, user_id)
     if row is None or row["cost_tokens"] != quoted_tokens or any(row[k] != value for k, value in fields.items()):
         raise ValueError("Этот номер уже связан с другой заявкой. Обновите параметры.")
+    await _enqueue_queued(row)
+    return row
+
+
+async def _enqueue_queued(row):
     if row["status"] == "queued":
-        await enqueue({"kind": QUEUE, "job_id": job_id}, QUEUE)
+        await enqueue({"kind": QUEUE, "job_id": row["id"]}, QUEUE)
+
+
+async def resume(job_id, user_id):
+    row = await asyncio.to_thread(get_job, job_id, user_id)
+    if row is not None:
+        await _enqueue_queued(row)
     return row
 
 
