@@ -2,7 +2,10 @@ import os
 import unittest
 from unittest.mock import AsyncMock, patch
 
+import httpx
+
 import video_voiceover as voiceover
+from app.services.eleven_tts import _created_task_id
 
 
 class VideoVoiceoverTests(unittest.IsolatedAsyncioTestCase):
@@ -82,6 +85,53 @@ class VideoVoiceoverTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("output_path", self.row)
         self.render.assert_not_called()
         self.tts.assert_awaited_once()
+
+    async def test_confirmed_create_rejection_refunds_once_without_a_provider_task(self):
+        request = httpx.Request("POST", "https://fixtures.invalid/createTask")
+        response = httpx.Response(200, json={"code": 402}, request=request)
+
+        async def rejected(**kwargs):
+            return _created_task_id(response)
+
+        self.tts.side_effect = rejected
+        await self.run_worker()
+        await self.run_worker()
+        self.assertEqual(self.row["status"], "failed")
+        self.assertNotIn("task_id", self.row)
+        self.assertEqual(self.ledger, [-3, 3])
+        self.tts.assert_awaited_once()
+        self.render.assert_not_called()
+
+    def test_create_classifies_explicit_rejection_and_uncertain_responses_separately(self):
+        request = httpx.Request("POST", "https://fixtures.invalid/createTask")
+        for code in (400, 401, 402, 403, 422, 433):
+            with self.subTest(code=code):
+                for response in (httpx.Response(code, request=request),
+                                 httpx.Response(200, json={"code": code}, request=request)):
+                    with self.assertRaises(voiceover.ElevenTTSTaskFailed):
+                        _created_task_id(response)
+        uncertain = (
+            httpx.Response(500, json={"code": 402}, request=request),
+            httpx.Response(200, json={"code": 500}, request=request),
+            httpx.Response(200, json={"code": 422, "data": {"taskId": "existing"}}, request=request),
+            httpx.Response(200, content=b"incomplete", request=request),
+        )
+        for response in uncertain:
+            with self.assertRaises((RuntimeError, httpx.HTTPStatusError)) as error:
+                _created_task_id(response)
+            self.assertNotIsInstance(error.exception, voiceover.ElevenTTSTaskFailed)
+
+    async def test_resume_enqueues_the_persisted_job_only_for_its_owner(self):
+        job = {"id": "original-job", "status": "queued"}
+        with patch.object(voiceover, "get_job", side_effect=lambda _, user_id: job if user_id == 7 else None), \
+             patch.object(voiceover, "enqueue", new_callable=AsyncMock) as enqueue:
+            self.assertIsNone(await voiceover.resume("original-job", 8))
+            enqueue.assert_not_awaited()
+            self.assertIs(await voiceover.resume("original-job", 7), job)
+            enqueue.assert_awaited_once_with({"kind": voiceover.QUEUE, "job_id": "original-job"}, voiceover.QUEUE)
+            job["status"] = "processing"
+            self.assertIs(await voiceover.resume("original-job", 7), job)
+            enqueue.assert_awaited_once()
 
     async def test_retry_after_lost_create_response_never_calls_provider_again(self):
         self.row.update(submission_started_at=True)

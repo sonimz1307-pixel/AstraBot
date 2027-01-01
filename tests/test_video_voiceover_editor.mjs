@@ -78,3 +78,47 @@ test('the editor recovers an accepted voiceover after the response is lost and t
   assert.deepEqual(displayedVideos, [mp4]);
   assert.equal(sessionStorage.getItem('nabex:voiceover:pending-submission'), null);
 });
+
+for (const { title, persisted, owner, expectedPost } of [
+  { title: 'resumes an already persisted row after token rotation', persisted: true, expectedPost: 'resume' },
+  { title: 'resubmits an unsaved draft with the same ID for the same account', owner: '7', expectedPost: 'jobs' },
+  { title: 'does not replay a draft for another account', owner: '8' },
+]) {
+  test(`Telegram session refresh ${title}`, async () => {
+    const localStorage = storage();
+    const sessionStorage = storage();
+    const jobId = 'original-job';
+    const posts = [];
+    const displayedVideos = [];
+    const mp4 = 'https://fixtures.invalid/result.mp4';
+    localStorage.setItem('nabex:voiceover:active-job', jobId);
+    sessionStorage.setItem('nabex:voiceover:pending-submission', JSON.stringify({
+      accountId: owner, session: 'old-session-fingerprint', payload: { job_id: jobId },
+    }));
+    const context = vm.createContext({
+      state: { token: 'new-telegram-token' }, voiceoverMode: true, crypto: webcrypto, TextEncoder,
+      window: { localStorage, sessionStorage }, clearTimeout() {}, setTimeout() { return 1; },
+      authHeaders() { return {}; },
+      $() {
+        return { classList: { add() {}, remove() {} }, addEventListener() {}, replaceChildren() {},
+          set src(url) { displayedVideos.push(url); } };
+      },
+      async api(path, options) {
+        if (path.endsWith('/options')) return { enabled: true, voices: [], account_id: '7' };
+        if (options.method === 'POST') {
+          if (path.endsWith('/resume')) assert.ok(path.endsWith(`/jobs/${jobId}/resume`));
+          else assert.equal(JSON.parse(options.body).job_id, jobId);
+          posts.push(path.split('/').at(-1));
+          return { id: jobId, status: 'completed', video_url: mp4 };
+        }
+        assert.ok(path.endsWith(`/jobs/${jobId}`));
+        if (persisted) return { id: jobId, status: 'queued' };
+        throw Object.assign(new Error('not found'), { status: 404 });
+      },
+    });
+    vm.runInContext(editor, context);
+    await vm.runInContext('initTextVoiceover()', context);
+    assert.deepEqual(posts, expectedPost ? [expectedPost] : []);
+    assert.deepEqual(displayedVideos, expectedPost ? [mp4] : []);
+  });
+}

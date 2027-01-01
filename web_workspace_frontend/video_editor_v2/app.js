@@ -100,6 +100,7 @@ function saveAuthSilently() {
 
 const VOICEOVER_JOB_KEY = 'nabex:voiceover:active-job';
 const VOICEOVER_SUBMISSION_KEY = 'nabex:voiceover:pending-submission';
+let voiceoverAccountId = '';
 
 async function voiceoverSessionKey() {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(state.token));
@@ -168,10 +169,16 @@ async function pollVoiceover() {
       if (error.status !== 404) throw error;
       return null;
     });
-    if (!item || item.status === 'queued') {
+    if (item?.status === 'queued') {
+      // A persisted job can be enqueued again by its owner even after Telegram refreshes the session.
+      item = await api(`/api/video-editor-v2/voiceover/jobs/${encodeURIComponent(jobId)}/resume`, {
+        method: 'POST', headers: authHeaders(false),
+      });
+    } else if (!item) {
       const pending = JSON.parse(window.sessionStorage.getItem(VOICEOVER_SUBMISSION_KEY) || 'null');
-      if (pending?.payload?.job_id === jobId && pending.session === await voiceoverSessionKey()) {
-        // Also repair a queued row if the first POST stopped before publishing the queue message.
+      if (pending?.payload?.job_id === jobId && (pending.accountId
+        ? pending.accountId === voiceoverAccountId
+        : pending.session === await voiceoverSessionKey())) {
         item = await sendVoiceover(pending.payload);
       }
     }
@@ -212,8 +219,9 @@ async function startVoiceover() {
   state.voiceoverJobId = quoted.job_id;
   button.disabled = true;
   try {
-    const session = await voiceoverSessionKey();
-    window.sessionStorage.setItem(VOICEOVER_SUBMISSION_KEY, JSON.stringify({ session, payload: quoted }));
+    window.sessionStorage.setItem(VOICEOVER_SUBMISSION_KEY, JSON.stringify({
+      accountId: voiceoverAccountId, payload: quoted,
+    }));
     window.localStorage.setItem(VOICEOVER_JOB_KEY, quoted.job_id);
   } catch (error) {
     state.voiceoverJobId = '';
@@ -241,8 +249,9 @@ async function startVoiceover() {
 
 async function initTextVoiceover() {
   if (!voiceoverMode) return;
-  const { enabled, voices } = await api('/api/video-editor-v2/voiceover/options', { headers: authHeaders(false) });
+  const { enabled, voices, account_id } = await api('/api/video-editor-v2/voiceover/options', { headers: authHeaders(false) });
   if (!enabled) return;
+  voiceoverAccountId = String(account_id || '');
   const form = $('textVoiceoverForm');
   $('voiceoverVoice').replaceChildren(...voices.map(({ name, voice_id }) => new Option(name, voice_id)));
   form.classList.remove('hidden');
