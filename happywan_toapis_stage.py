@@ -212,6 +212,8 @@ async def fixture_video(ref, case):
 
 
 async def process(redis, channel, case):
+    from staging_video_moderation import review_bytes
+
     ref = identity(channel, case)
     state = QUEUE + ":" + ref
     if await redis.hget(state, "status") in ("refunded", "delivered"):
@@ -227,6 +229,7 @@ async def process(redis, channel, case):
         await redis.hset(state, mapping={"status":"refunded"})
         print(f"HAPPYWAN_ACCEPT {channel} failure debit=1 refunds=1 net=0", flush=True)
         return
+    await review_bytes(data)
     if channel == "site":
         await redis.set(QUEUE + ":video", data.hex())
     else:
@@ -245,12 +248,15 @@ async def process(redis, channel, case):
 
 
 async def confirmed_fixture_video(case):
+    from staging_video_moderation import review_bytes
+
     if case == "failure":
         return None
     path = Path(__file__).with_name("tests") / "fixtures" / "robot-stage25-720.mp4"
     data = await asyncio.to_thread(path.read_bytes)
     if data[4:8] != b"ftyp":
         raise ValueError("Invalid HappyWan MP4 fixture")
+    await review_bytes(data)
     return data
 
 

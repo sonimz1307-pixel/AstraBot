@@ -165,6 +165,9 @@ async def _tg_send_audio_bytes(
 
 
 async def _tg_send_video_url(chat_id: int, video_url: str, caption: Optional[str] = None) -> None:
+    from staging_video_moderation import review_url
+
+    await review_url(video_url)
     payload: Dict[str, Any] = {"chat_id": int(chat_id), "video": str(video_url or "").strip()}
     if caption:
         payload["caption"] = str(caption)

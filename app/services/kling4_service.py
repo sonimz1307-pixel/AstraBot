@@ -248,9 +248,17 @@ def result_url(info: dict) -> str:
 
 
 async def settle_from_info(job: dict, info: dict) -> dict | None:
+    from staging_video_moderation import VideoOutputRejected, review_url
+
     verify_task(job, info)
     if info.get("state") == "success":
-        return await asyncio.to_thread(rpc, "finish", job_id=job["id"], outcome="completed", result_url=result_url(info), error=None)
+        url = result_url(info)
+        try:
+            await review_url(url)
+        except VideoOutputRejected as exc:
+            return await asyncio.to_thread(rpc, "finish", job_id=job["id"], outcome="failed",
+                                           result_url=None, error=str(exc))
+        return await asyncio.to_thread(rpc, "finish", job_id=job["id"], outcome="completed", result_url=url, error=None)
     if info.get("state") == "fail":
         return await asyncio.to_thread(rpc, "finish", job_id=job["id"], outcome="failed", result_url=None,
             error="Kling не смог создать видео. Токены возвращены.")
@@ -397,6 +405,7 @@ def finished_notice_candidates() -> list[dict]:
 
 async def notify_finished() -> None:
     import httpx
+    from staging_video_moderation import review_url
     token = os.getenv("TELEGRAM_BOT_TOKEN", "")
     if not token:
         return
@@ -406,6 +415,7 @@ async def notify_finished() -> None:
         try:
             async with httpx.AsyncClient(timeout=40) as client:
                 if row["status"] == "completed":
+                    await review_url(row["result_url"])
                     payload = {"chat_id": row["telegram_chat_id"], "video": row["result_url"],
                         "caption": f"Kling 4.0 · {row['resolution']} · {row['duration']} сек · {row['tokens']} ток."}
                     response = await client.post(f"https://api.telegram.org/bot{token}/sendVideo", json=payload)

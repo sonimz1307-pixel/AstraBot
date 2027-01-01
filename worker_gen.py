@@ -12,6 +12,7 @@ from typing import Any, BinaryIO, Dict, Optional
 
 import httpx
 import seedance_standard_toapis
+import staging_video_moderation as video_review
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
@@ -715,6 +716,7 @@ async def _seedance_progress_message(job, chat_id, toapis_job_id):
 
 
 async def _edit_seedance_video(chat_id, message_id, url):
+    await video_review.review_url(url)
     # Every attempt targets the original acknowledgement, including binary fallback.
     # An ambiguous response can therefore be retried without creating another post.
     target = {"chat_id": chat_id, "message_id": message_id}
@@ -751,8 +753,10 @@ async def _edit_seedance_video(chat_id, message_id, url):
                 raise RuntimeError(f"Telegram video upload edit unconfirmed ({reply.status_code})")
 
 
-async def tg_send_video_from_url(chat_id: int, video_url: str, caption: str = "") -> None:
+async def tg_send_video_from_url(chat_id: int, video_url: str, caption: str = "", *, generated: bool = True) -> None:
     """Try sending via URL, fallback to direct upload if Telegram rejects the URL."""
+    if generated:
+        await video_review.review_url(video_url)
     if not TG_API:
         raise RuntimeError("TELEGRAM_BOT_TOKEN not set")
     async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
@@ -1692,6 +1696,8 @@ async def handle_job(job: Dict[str, Any]) -> None:
                     return
                 try:
                     await tg_send_video_from_url(chat_id, url, caption="🎬 Seedance 2.0 видео")
+                except video_review.VideoOutputRejected:
+                    raise
                 except Exception:
                     if not await tg_send_message(chat_id, f"✅ Seedance 2.0 готово!\n🎬 {url}"):
                         raise RuntimeError("Telegram link delivery not confirmed")
@@ -1761,6 +1767,8 @@ async def handle_job(job: Dict[str, Any]) -> None:
 
             try:
                 await tg_send_video_from_url(chat_id, url, caption="🎬 Seedance видео")
+            except video_review.VideoOutputRejected:
+                raise
             except Exception:
                 await tg_send_message(chat_id, f"✅ Seedance готово!\n🎬 {url}")
 
@@ -1795,6 +1803,8 @@ async def handle_job(job: Dict[str, Any]) -> None:
                     recovered_url = workspace_storage_public_url(recovered_url)
                     try:
                         await tg_send_video_from_url(chat_id, recovered_url)
+                    except video_review.VideoOutputRejected:
+                        raise
                     except Exception:
                         if not await tg_send_message(chat_id, recovered_url):
                             raise RuntimeError("Recovered video delivery not confirmed")
@@ -1823,6 +1833,8 @@ async def handle_job(job: Dict[str, Any]) -> None:
                                     pass
                                 try:
                                     await tg_send_video_from_url(chat_id, recovered_url, caption="🎬 Seedance видео")
+                                except video_review.VideoOutputRejected:
+                                    raise
                                 except Exception:
                                     await tg_send_message(chat_id, f"✅ Seedance готово!\n🎬 {recovered_url}")
                                 if task_type != "seedance-2-mini":
@@ -1929,6 +1941,8 @@ async def recover_seedance_deliveries() -> None:
             url = workspace_storage_public_url(url)
             try:
                 await asyncio.wait_for(tg_send_video_from_url(pending["chat_id"], url), timeout=60)
+            except video_review.VideoOutputRejected:
+                raise
             except Exception:
                 if not await asyncio.wait_for(tg_send_message(pending["chat_id"], url), timeout=30):
                     continue
@@ -2011,7 +2025,10 @@ async def _handle_dubbing_job(job: Dict[str, Any], queue_name: str) -> None:
         return await tg_send_document_bytes(chat_id, await read_subtitles(url), filename="subtitles.srt")
 
     async def deliver_files(row):
-        await deliver(row, tg_send_message, tg_send_video_from_url, send_subtitles)
+        async def send_dubbed_video(chat_id, video_url, caption=""):
+            await tg_send_video_from_url(chat_id, video_url, caption, generated=False)
+
+        await deliver(row, tg_send_message, send_dubbed_video, send_subtitles)
 
     if job.get("kind") == JOB_KIND:
         await process(job["job_id"], deliver_files)

@@ -172,6 +172,9 @@ async def tg_download_file_bytes(file_id: str) -> tuple[bytes, str]:
 
 
 async def tg_send_video_bytes(chat_id: int, video_bytes: bytes, *, filename: str = "switchx.mp4", caption: Optional[str] = None) -> None:
+    from staging_video_moderation import review_bytes
+
+    await review_bytes(video_bytes)
     if not TG_API:
         raise RuntimeError("TELEGRAM_BOT_TOKEN not set")
     data = {"chat_id": str(chat_id)}

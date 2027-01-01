@@ -41,6 +41,7 @@ def get_history(job: dict) -> dict:
 
 async def process(job: dict, worker_id: str) -> None:
     from app.routers import web_workspace_api as ww
+    import staging_video_moderation as video_review
     generation_id = job['generation_id']
     history = await asyncio.to_thread(get_history, job)
     if not history or history.get('deleted_at') or history.get('storage_path') or history.get('status') in {'failed', 'cancelled'}:
@@ -48,6 +49,7 @@ async def process(job: dict, worker_id: str) -> None:
         return
     temporary = ''
     try:
+        await video_review.review_url(job['source_url'])
         size = 0
         mime = 'video/mp4'
         result = None
@@ -78,6 +80,11 @@ async def process(job: dict, worker_id: str) -> None:
 
         await asyncio.to_thread(rpc, 'finish', generation_id=generation_id, worker_id=worker_id,
             storage_path=result['storage_path'], file_size=int(result.get('file_size_bytes') or size), mime_type=result.get('mime_type') or mime)
+    except video_review.VideoOutputRejected as exc:
+        await asyncio.to_thread(ww._update_workspace_generation, generation_id, {"provider_video_url": None})
+        await asyncio.to_thread(ww._mark_workspace_generation_failed, generation_id, str(exc), "moderation_denied")
+        await asyncio.to_thread(rpc, 'finish', generation_id=generation_id, worker_id=worker_id, needs_review=True,
+                                error_code='moderation_denied')
     except asyncio.CancelledError:
         raise
     except Exception as exc:

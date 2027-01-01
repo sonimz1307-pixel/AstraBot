@@ -102,8 +102,14 @@ if (code) {
 
         @app.get(self.path + '/video')
         async def video(request: Request):
+            from staging_video_moderation import VideoOutputRejected, review_file
+
             if not self.allowed('pilot-session', request.cookies.get(COOKIE)):
                 raise HTTPException(403, 'Access denied')
+            try:
+                await review_file(FIXTURE)
+            except VideoOutputRejected as exc:
+                raise HTTPException(422, str(exc)) from exc
             return FileResponse(FIXTURE, media_type='video/mp4',
                                 headers={'Cache-Control': 'private, no-store'})
 
@@ -137,6 +143,13 @@ if (code) {
             return
         if str(chat) != str(self.store.account_id):
             await call('sendMessage', data={**params, 'text': 'Доступ к закрытому пилоту Kling 4.5 запрещён.'})
+            return
+        from staging_video_moderation import VideoOutputRejected, review_file
+
+        try:
+            await review_file(FIXTURE)
+        except VideoOutputRejected as exc:
+            await call('sendMessage', data={**params, 'text': str(exc)})
             return
         code = self.grant('pilot-login', 300)
         with FIXTURE.open('rb') as video:
