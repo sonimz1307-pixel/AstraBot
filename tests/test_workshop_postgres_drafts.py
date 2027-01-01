@@ -27,6 +27,7 @@ def prepare(conn):
 def check(dsn):
     check_wan3_guards(dsn)
     check_author_token_rewards(dsn)
+    check_catalog_bundle(dsn)
     with psycopg.connect(dsn, autocommit=True) as conn:
         prepare(conn)
         draft = conn.execute(SAVE, (31001,)).fetchone()[0]
@@ -44,6 +45,74 @@ def check(dsn):
             raise AssertionError("Suspended author saved a draft")
         assert conn.execute("SELECT count(*) FROM trends").fetchone() == (1,)
         print("PostgreSQL", conn.info.server_version, "draft reopened; suspended author: TREND_FORBIDDEN", flush=True)
+
+
+def check_catalog_bundle(dsn):
+    fixtures = Path(__file__).parent / "fixtures/workshop_drafts"
+    migration_path = Path(__file__).resolve().parents[1] / "sql/workshop_catalog_bundle.sql"
+    migration = migration_path.read_text(encoding="utf-8").strip().removeprefix("BEGIN;").removesuffix("COMMIT;")
+    photo, video, hidden, deleted = (str(uuid4()) for _ in range(4))
+    photo_version, video_version, preview, cover = (str(uuid4()) for _ in range(4))
+    fetch = "SELECT public.nabex_trend_catalog_bundle(%s,%s,%s,%s,%s,%s,%s::uuid[],%s::uuid[])"
+    with psycopg.connect(dsn) as conn, conn.transaction(force_rollback=True):
+        conn.execute((fixtures / "before.sql").read_text(encoding="utf-8"))
+        conn.execute((fixtures / "catalog.sql").read_text(encoding="utf-8"))
+        conn.execute(migration)
+        conn.execute(
+            """INSERT INTO trend_settings(config) VALUES ('{"marketplace_enabled":true}');
+               INSERT INTO trend_creators(user_id,display_name) VALUES (1,'Fixture author');
+               INSERT INTO trend_enabled_models(model_key,enabled,media_type)
+                   VALUES ('gpt_image_2_kie',true,'photo'),('wan3',false,'video');"""
+        )
+        conn.execute(
+            """INSERT INTO trends(id,creator_id,slug,type,title,category,status,current_version_id,likes_count,video_cover_asset_id,deleted_at)
+               VALUES (%s,1,'photo','photo','Photo 100%%','portrait','published',%s,3,NULL,NULL),
+                      (%s,1,'video','video','Video','motion','published',%s,7,%s,NULL),
+                      (%s,1,'hidden','photo','Hidden','portrait','hidden',%s,0,NULL,NULL),
+                      (%s,1,'deleted','photo','Deleted','portrait','published',%s,0,NULL,now())""",
+            (photo, photo_version, video, video_version, cover, hidden, photo_version, deleted, photo_version),
+        )
+        conn.execute(
+            """INSERT INTO trend_versions(id,trend_id,version_number,model_key,recipe_json,recipe_hash,preview_asset_id,status)
+               VALUES (%s,%s,1,'gpt_image_2_kie','{"settings":{"resolution":"2K"}}','photo-hash',%s,'published'),
+                      (%s,%s,1,'wan3','{}','video-hash',NULL,'published')""",
+            (photo_version, photo, preview, video_version, video),
+        )
+        conn.execute("UPDATE trend_versions SET launch_review_required=true WHERE id=%s", (video_version,))
+        conn.execute(
+            """INSERT INTO trend_assets(id,owner_id,trend_id,kind,result_type,bucket,storage_key,content_type,size_bytes,sha256)
+               VALUES (%s,1,%s,'preview','image','trend-public','preview.webp','image/webp',1,'fixture'),
+                      (%s,1,%s,'cover','image','trend-public','cover.webp','image/webp',1,'fixture')""",
+            (preview, photo, cover, video),
+        )
+        conn.execute(
+            """INSERT INTO trend_input_slots(trend_version_id,position,input_type,required,min_files,max_files)
+               VALUES (%s,0,'image',true,1,1),(%s,1,'image',true,1,1)""", (photo_version, photo_version),
+        )
+        signature = "public.nabex_trend_catalog_bundle(text,text,text,text,integer,integer,uuid[],uuid[])"
+        for role, allowed in (("anon", False), ("authenticated", False), ("service_role", True)):
+            assert conn.execute("SELECT has_function_privilege(%s,%s,'EXECUTE')", (role, signature)).fetchone() == (allowed,)
+        conn.execute("SET LOCAL ROLE service_role")
+        bundle, = conn.execute(fetch, ("", "loved", "", "", 0, 24, None, [photo])).fetchone()
+        assert [row["id"] for row in bundle["trends"]] == [video, photo]
+        assert bundle["settings"] == {"marketplace_enabled": True}
+        versions = {row["id"]: row for row in bundle["versions"]}
+        assert versions[photo_version]["recipe_json"] == {"settings": {"resolution": "2K"}}
+        assert versions[video_version]["launch_review_required"] is True
+        assert {row["model_key"]: row["enabled"] for row in bundle["models"]} == {"gpt_image_2_kie": True, "wan3": False}
+        assert {row["id"] for row in bundle["assets"]} == {preview, cover}
+        assert [row["user_id"] for row in bundle["creators"]] == [1]
+        assert sorted((slot["position"], slot["min_files"]) for slot in bundle["slots"]) == [(0, 1), (1, 1)]
+
+        filtered, = conn.execute(fetch, ("photo", "loved", "100%", "portrait", 0, 1, None, [])).fetchone()
+        assert [row["id"] for row in filtered["trends"]] == [photo]
+        assert filtered["slots"] == []
+        page, = conn.execute(fetch, ("", "loved", "", "", 1, 1, None, [])).fetchone()
+        assert [row["id"] for row in page["trends"]] == [photo]
+        collection, = conn.execute(fetch, ("photo", "loved", "", "", 0, 24, [video, photo, hidden, deleted], [photo])).fetchone()
+        assert [row["id"] for row in collection["trends"]] == [photo]
+        assert len(collection["slots"]) == 2
+    print("PostgreSQL: one catalog bundle preserves ranking, filters, publication, price and launch inputs", flush=True)
 
 
 def check_wan3_guards(dsn):

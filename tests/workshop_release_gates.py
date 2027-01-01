@@ -383,7 +383,6 @@ def check_catalog_protocol_recovery():
     card = {"id": TREND, "price_tokens": 2, "available": True}
     with (
         patch.dict(os.environ, {"TREND_GENERATION_ENABLED": "0"}),
-        patch.object(routes.svc, "config", return_value=flags),
         patch.object(routes.svc, "db") as db,
         patch.object(routes.svc, "public_trend", return_value=card),
         patch.object(routes.svc, "sleep") as delay,
@@ -391,15 +390,18 @@ def check_catalog_protocol_recovery():
     ):
         os.environ.pop("TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS", None)
         upstream = db.return_value
-        upstream.table.return_value.select.return_value.in_.return_value.execute.return_value = SimpleNamespace(data=[])
         read = upstream.rpc.return_value.execute
         interrupted = [ReadError("fixture read interrupted"), LocalProtocolError("fixture protocol failure")]
-        read.side_effect = [*interrupted, SimpleNamespace(data=[{"creator_id": A, "type": "video"}])]
+        bundle = {"settings": flags, "trends": [{"creator_id": A, "type": "video", "current_version_id": TREND}],
+                  "versions": [], "models": [], "assets": [], "creators": [], "slots": []}
+        read.side_effect = [*interrupted, SimpleNamespace(data=bundle)]
 
         result = client.get("/api/trends?sort=trending&type=video")
         assert result.status_code == 200, result.text
         assert result.json() == {"items": [card], "next_cursor": None}
         assert read.call_count == 3 and delay.call_count == 2
+        assert all(call.args[0] == "nabex_trend_catalog_bundle" for call in upstream.rpc.call_args_list)
+        upstream.table.assert_not_called()
 
         read.reset_mock()
         delay.reset_mock()
