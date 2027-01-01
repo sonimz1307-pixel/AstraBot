@@ -24,6 +24,10 @@ class Kling3Error(Exception):
     pass
 
 
+class Kling3PreSubmitError(Kling3Error):
+    """Preparation failed before any provider create request was attempted."""
+
+
 def _build_headers() -> Dict[str, str]:
     if not PIAPI_KEY:
         raise Kling3Error(
@@ -264,86 +268,90 @@ async def create_kling3_task(
     - Kling 3.0 Omni API: https://piapi.ai/docs/kling-api/kling-3-omni-api
     """
 
-    _validate_inputs(int(duration), str(resolution))
-
-    input_obj: Dict[str, Any] = {
-        "version": "3.0",
-        "resolution": _resolution_to_omni(str(resolution)),
-        "enable_audio": bool(enable_audio),
-        "prefer_multi_shots": bool(prefer_multi_shots),
-    }
-
-    if aspect_ratio:
-        input_obj["aspect_ratio"] = str(aspect_ratio)
-    # Multi-shot
-    ms = [x for x in (multi_shots or []) if isinstance(x, dict)]
-
-    # If UI toggled prefer_multi_shots but backend didn't provide structured multi_shots,
-    # try to parse them from the free-form prompt (no main.py changes required).
-    if (not ms) and bool(prefer_multi_shots):
-        parsed = _parse_multishot_prompt(prompt)
-        if parsed:
-            ms = _apply_ref_images_to_shots(parsed, has_start=bool(start_image_bytes), has_end=bool(end_image_bytes))
-
-    if ms:
-        _validate_multi_shots(ms)
-        input_obj["multi_shots"] = ms
-        # In omni, prompt/duration are ignored when multi_shots used (per docs).
-    else:
-        input_obj["duration"] = int(duration)
-
-    # Upload reference images (order matters: @image_1, @image_2, ...)
-    images: List[str] = []
-
-    if start_image_bytes:
-        ct, ext = _detect_image_ct_ext(start_image_bytes)
-        start_url = _sb_upload_bytes_public(bytes(start_image_bytes), ext=ext, content_type=ct)
-        images.append(start_url)
-
-    if end_image_bytes:
-        ct, ext = _detect_image_ct_ext(end_image_bytes)
-        end_url = _sb_upload_bytes_public(bytes(end_image_bytes), ext=ext, content_type=ct)
-        images.append(end_url)
-
-    if images:
-        # PiAPI omni uses a list of ref images, referenced by @image_i in prompt.
-        input_obj["images"] = images
-
-    # Prompt building (single-shot)
-    if not ms:
-        # If we have ref images, steer first/last frames via @image_i.
-        input_obj["prompt"] = _append_frame_constraints_to_prompt(
-            prompt=prompt,
-            has_start=bool(start_image_bytes),
-            has_end=bool(end_image_bytes),
-        )
-    else:
-        # In multi-shot mode: do NOT overwrite shot prompts.
-        # But for debugging, we can warn if end frame exists but isn't referenced anywhere.
-        pass
-
-    payload = {
-        "model": "kling",
-        "task_type": "omni_video_generation",
-        "input": input_obj,
-        "config": {"service_mode": "public"},
-    }
-
-    headers = _build_headers()
-    if request_id:
-        headers["x-request-id"] = str(request_id)
-
-    # Log outgoing meta (no secrets)
     try:
-        safe = {"model": payload["model"], "task_type": payload["task_type"], "config": payload["config"]}
-        safe_in = dict(input_obj)
-        if "images" in safe_in:
-            safe_in["images"] = [f"<set:{len(images)}>" for _ in safe_in.get("images", [])]
-        safe["input"] = safe_in
-        ulog.warning("PIAPI_CREATE -> %s payload=%s", BASE_URL, safe)
-        ulog.warning("Kling3Omni refs: start=%s end=%s images_count=%s", bool(start_image_bytes), bool(end_image_bytes), len(images))
-    except Exception:
-        pass
+        _validate_inputs(int(duration), str(resolution))
+
+        input_obj: Dict[str, Any] = {
+            "version": "3.0",
+            "resolution": _resolution_to_omni(str(resolution)),
+            "enable_audio": bool(enable_audio),
+            "prefer_multi_shots": bool(prefer_multi_shots),
+        }
+
+        if aspect_ratio:
+            input_obj["aspect_ratio"] = str(aspect_ratio)
+        # Multi-shot
+        ms = [x for x in (multi_shots or []) if isinstance(x, dict)]
+
+        # If UI toggled prefer_multi_shots but backend didn't provide structured multi_shots,
+        # try to parse them from the free-form prompt (no main.py changes required).
+        if (not ms) and bool(prefer_multi_shots):
+            parsed = _parse_multishot_prompt(prompt)
+            if parsed:
+                ms = _apply_ref_images_to_shots(parsed, has_start=bool(start_image_bytes), has_end=bool(end_image_bytes))
+
+        if ms:
+            _validate_multi_shots(ms)
+            input_obj["multi_shots"] = ms
+            # In omni, prompt/duration are ignored when multi_shots used (per docs).
+        else:
+            input_obj["duration"] = int(duration)
+
+        # Upload reference images (order matters: @image_1, @image_2, ...)
+        images: List[str] = []
+
+        if start_image_bytes:
+            ct, ext = _detect_image_ct_ext(start_image_bytes)
+            start_url = _sb_upload_bytes_public(bytes(start_image_bytes), ext=ext, content_type=ct)
+            images.append(start_url)
+
+        if end_image_bytes:
+            ct, ext = _detect_image_ct_ext(end_image_bytes)
+            end_url = _sb_upload_bytes_public(bytes(end_image_bytes), ext=ext, content_type=ct)
+            images.append(end_url)
+
+        if images:
+            # PiAPI omni uses a list of ref images, referenced by @image_i in prompt.
+            input_obj["images"] = images
+
+        # Prompt building (single-shot)
+        if not ms:
+            # If we have ref images, steer first/last frames via @image_i.
+            input_obj["prompt"] = _append_frame_constraints_to_prompt(
+                prompt=prompt,
+                has_start=bool(start_image_bytes),
+                has_end=bool(end_image_bytes),
+            )
+        else:
+            # In multi-shot mode: do NOT overwrite shot prompts.
+            # But for debugging, we can warn if end frame exists but isn't referenced anywhere.
+            pass
+
+        payload = {
+            "model": "kling",
+            "task_type": "omni_video_generation",
+            "input": input_obj,
+            "config": {"service_mode": "public"},
+        }
+
+        headers = _build_headers()
+        if request_id:
+            headers["x-request-id"] = str(request_id)
+
+        # Log outgoing meta (no secrets)
+        try:
+            safe = {"model": payload["model"], "task_type": payload["task_type"], "config": payload["config"]}
+            safe_in = dict(input_obj)
+            if "images" in safe_in:
+                safe_in["images"] = [f"<set:{len(images)}>" for _ in safe_in.get("images", [])]
+            safe["input"] = safe_in
+            ulog.warning("PIAPI_CREATE -> %s payload=%s", BASE_URL, safe)
+            ulog.warning("Kling3Omni refs: start=%s end=%s images_count=%s", bool(start_image_bytes), bool(end_image_bytes), len(images))
+        except Exception:
+            pass
+    except Exception as exc:
+        # No provider POST has been attempted in this block.
+        raise Kling3PreSubmitError(str(exc)) from exc
 
     async with httpx.AsyncClient(timeout=120) as client:
         try:

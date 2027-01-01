@@ -1,9 +1,14 @@
-import time
+from uuid import uuid4
 from typing import Any, Dict, Callable, Awaitable, Optional, List
 
 from kling3_pricing import calculate_kling3_price
-from kling3_runner import run_kling3_task_and_wait, Kling3RunnerError
+from kling3_runner import run_kling3_task_and_wait, Kling3RefundableError
 from billing_db import ensure_user_row, get_balance, add_tokens
+
+
+def _new_kling3_billing_ref() -> str:
+    """Return a UUID accepted by billing_db and shared by debit/refund."""
+    return str(uuid4())
 
 
 def _friendly_kling3_error(err: Exception) -> str:
@@ -89,6 +94,15 @@ async def handle_kling3_wait_prompt(
     _set_mode = deps["_set_mode"]
     _now = deps["_now"]
     sb_clear_user_state = deps["sb_clear_user_state"]
+
+    def finish_prompt() -> None:
+        st.pop("kling3_settings", None)
+        _set_mode(chat_id, user_id, "chat")
+        st["ts"] = _now()
+        try:
+            sb_clear_user_state(user_id)
+        except Exception as exc:
+            print(f"[kling3] prompt cleanup failed error_type={type(exc).__name__}", flush=True)
 
     settings = st.get("kling3_settings") or {}
 
@@ -182,26 +196,44 @@ async def handle_kling3_wait_prompt(
         return True
 
     # 4) charge
-    ref_id = f"kling3_{user_id}_{int(time.time() * 1000)}"
-    add_tokens(
-        user_id,
-        -tokens_required,
-        reason="kling3_create",
-        ref_id=ref_id,
-        meta={
-            "bill_seconds": bill_seconds,
-            "duration": duration,
-            "resolution": resolution,
-            "enable_audio": enable_audio,
-            "aspect_ratio": aspect_ratio,
-            "flow": flow,
-            "multi_shots": bool(multi_shots),
-            "has_start_image": bool(start_image_bytes),
-            "has_end_image": bool(end_image_bytes),
-        },
-    )
+    # add_tokens requires a UUID; keep this exact reference for both debit and refund.
+    ref_id = _new_kling3_billing_ref()
+    try:
+        add_tokens(
+            user_id,
+            -tokens_required,
+            reason="kling3_create",
+            ref_id=ref_id,
+            meta={
+                "bill_seconds": bill_seconds,
+                "duration": duration,
+                "resolution": resolution,
+                "enable_audio": enable_audio,
+                "aspect_ratio": aspect_ratio,
+                "flow": flow,
+                "multi_shots": bool(multi_shots),
+                "has_start_image": bool(start_image_bytes),
+                "has_end_image": bool(end_image_bytes),
+            },
+        )
+    except Exception as exc:
+        print(f"[kling3] charge unconfirmed ref_id={ref_id} error_type={type(exc).__name__}", flush=True)
+        finish_prompt()
+        await tg_send_message(
+            chat_id,
+            f"⚠️ Списание не подтверждено. Не повторяй генерацию до сверки баланса.\nКод операции: {ref_id}",
+            reply_markup=_main_menu_for(user_id),
+        )
+        return True
 
-    await tg_send_message(chat_id, "⏳ Генерирую Kling PRO 3.0…")
+    # Exit the local prompt mode before waiting for an expensive provider call.
+    # This is not a cross-process replay lock.
+    finish_prompt()
+    try:
+        await tg_send_message(chat_id, "⏳ Генерирую Kling PRO 3.0…")
+    except Exception as exc:
+        # A notification error cannot cancel the confirmed charge.
+        print(f"[kling3] progress notification failed ref_id={ref_id} error_type={type(exc).__name__}", flush=True)
 
     try:
         task_id, final_task, video_url = await run_kling3_task_and_wait(
@@ -218,41 +250,57 @@ async def handle_kling3_wait_prompt(
             timeout_sec=deps.get("timeout_sec", 1200),
         )
 
-        if not video_url:
-            await tg_send_message(
-                chat_id,
-                f"✅ Готово, но PiAPI не вернул ссылку на видео.\nTask: {task_id}",
-                reply_markup=_main_menu_for(user_id),
-            )
-        else:
-            await tg_send_message(
-                chat_id,
-                f"✅ Kling PRO 3.0 готово!\n🎬 MP4: {video_url}",
-                reply_markup=_main_menu_for(user_id),
-            )
-
-    except (Kling3RunnerError, Exception) as e:
-        # Refund on error
+    except Kling3RefundableError as exc:
+        # Only explicit pre-submit failures or observed terminal task failures
+        # enter the existing refund path. Never retry an ambiguous credit.
         try:
             add_tokens(
                 user_id,
                 tokens_required,
                 reason="kling3_refund",
                 ref_id=ref_id,
-                meta={"error": str(e)},
+                meta={"stage": exc.stage, "task_id": exc.task_id},
             )
-        except Exception:
-            pass
-
+        except Exception as refund_exc:
+            print(
+                f"[kling3] refund unconfirmed ref_id={ref_id} error_type={type(refund_exc).__name__}",
+                flush=True,
+            )
+            message = (
+                "⚠️ Генерация завершилась ошибкой, возврат токенов не подтверждён. "
+                f"Обратись в поддержку.\nКод операции: {ref_id}"
+            )
+        else:
+            message = f"❌ Генерация завершилась ошибкой. Токены возвращены.\nКод операции: {ref_id}"
+        await tg_send_message(chat_id, message, reply_markup=_main_menu_for(user_id))
+        return True
+    except Exception as exc:
+        # A timeout or lost create/poll reply does not prove failure.
+        print(
+            f"[kling3] generation unconfirmed ref_id={ref_id} "
+            f"task_id={getattr(exc, 'task_id', None)} error_type={type(exc).__name__}",
+            flush=True,
+        )
         await tg_send_message(
             chat_id,
-            _friendly_kling3_error(e),
+            "⚠️ Статус генерации пока не подтверждён. Задача могла быть принята. "
+            f"Не повторяй её до сверки со службой поддержки.\nКод операции: {ref_id}",
             reply_markup=_main_menu_for(user_id),
         )
+        return True
 
-    # 5) cleanup
-    _set_mode(chat_id, user_id, "chat")
-    st.pop("kling3_settings", None)
-    st["ts"] = _now()
-    sb_clear_user_state(user_id)
+    # Provider success is final for billing; Telegram delivery is a separate
+    # operation. Never credit the account merely because notification failed.
+    if not video_url:
+        message = f"✅ Готово, но PiAPI не вернул ссылку на видео.\nTask: {task_id}"
+    else:
+        message = f"✅ Kling PRO 3.0 готово!\n🎬 MP4: {video_url}"
+    try:
+        await tg_send_message(chat_id, message, reply_markup=_main_menu_for(user_id))
+    except Exception as exc:
+        print(
+            f"[kling3] result notification failed ref_id={ref_id} "
+            f"task_id={task_id} error_type={type(exc).__name__}",
+            flush=True,
+        )
     return True
