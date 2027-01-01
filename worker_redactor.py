@@ -508,6 +508,9 @@ async def _enqueue_recognized_voice_to_chat(job: Dict[str, Any], recognized_text
 
 
 async def tg_send_video_url(chat_id: int, video_url: str, *, caption: Optional[str] = None) -> None:
+    from staging_video_moderation import review_url
+
+    await review_url(video_url)
     if not TG_API:
         raise RuntimeError("TELEGRAM_BOT_TOKEN not set")
     payload: Dict[str, Any] = {"chat_id": int(chat_id), "video": str(video_url)}

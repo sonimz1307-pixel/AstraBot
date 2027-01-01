@@ -78,6 +78,9 @@ def _register_test(router, store, path, business_id, build_payload, title=None, 
 
     @router.get(path + "/task")
     def status():
+        from anyio import from_thread
+        from staging_video_moderation import VideoOutputRejected, enabled, review_url
+
         key, _ = config()
         state = store.get(key_name)
         if not state:
@@ -105,6 +108,11 @@ def _register_test(router, store, path, business_id, build_payload, title=None, 
             or urlsplit(video).hostname not in {"files.toapis.xyz", "files.toapis.com"}
         ):
             video = None
+        if video and enabled():
+            try:
+                from_thread.run(review_url, video)
+            except VideoOutputRejected as exc:
+                return {"id": state, "status": "failed", "error": str(exc), "video": None}
         return {"id": state, "status": result.get("status"), "billing": result.get("billing"), "video": video}
 
     @router.post(path + "/task")

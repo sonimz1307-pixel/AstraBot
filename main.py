@@ -9250,7 +9250,19 @@ def tg_build_file_url(file_path: str) -> str:
 
 async def tg_send_video_url(chat_id: int, video_url: str, caption: str | None = None, reply_markup: dict | None = None):
     """Send video by URL (Telegram will fetch). Falls back to text with link if fails."""
+    from staging_video_moderation import VideoOutputRejected, review_url
+
     if not TELEGRAM_BOT_TOKEN:
+        return
+    try:
+        await review_url(video_url)
+    except VideoOutputRejected as exc:
+        # A moderation outcome cannot fall through to a raw-link delivery.
+        try:
+            await tg_send_message(chat_id, str(exc), reply_markup=reply_markup)
+        except Exception:
+            logger = logging.getLogger(__name__)
+            logger.warning("Staging moderation notice was not delivered")
         return
     payload = {"chat_id": chat_id, "video": video_url}
     if caption:

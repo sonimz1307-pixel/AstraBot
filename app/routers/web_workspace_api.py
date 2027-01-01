@@ -2368,6 +2368,8 @@ def _mark_workspace_generation_failed(generation_id: Optional[str], error_messag
 
 
 async def _sync_workspace_generation_by_task(user_id: int, task_id: Optional[str], normalized: Dict[str, Any]) -> None:
+    import staging_video_moderation as video_review
+
     task_id_text = str(task_id or normalized.get("task_id") or "").strip()
     if supabase is None or not task_id_text:
         return
@@ -2382,6 +2384,15 @@ async def _sync_workspace_generation_by_task(user_id: int, task_id: Optional[str
         normalized.get("download_url"),
         normalized.get("output_url"),
     )
+    if db_status == "completed" and provider_video_url and video_review.enabled():
+        try:
+            await video_review.review_url(provider_video_url)
+        except video_review.VideoOutputRejected as exc:
+            normalized.clear()
+            normalized.update(task_id=task_id_text, status="failed", error_message=str(exc))
+            db_status = patch["status"] = "failed"
+            patch["provider_video_url"] = None
+            provider_video_url = None
     if provider_video_url:
         patch["provider_video_url"] = provider_video_url
 
@@ -2702,6 +2713,8 @@ async def _finalize_workspace_generation_from_bytes(
     provider_video_url: Optional[str] = None,
     content_type: str = "video/mp4",
 ) -> None:
+    import staging_video_moderation as video_review
+
     if not video_bytes:
         raise RuntimeError("Provider returned empty video bytes")
 
@@ -2716,6 +2729,7 @@ async def _finalize_workspace_generation_from_bytes(
         with tempfile.NamedTemporaryFile(delete=False, suffix=f".{ext}") as tmp:
             tmp.write(video_bytes)
             tmp_path = tmp.name
+        await video_review.review_file(tmp_path)
 
         uploaded = await asyncio.to_thread(
             _upload_workspace_video_file,
@@ -2751,6 +2765,16 @@ async def _finalize_workspace_generation_from_url(
     user_id: int,
     provider_video_url: str,
 ) -> None:
+    import staging_video_moderation as video_review
+
+    if video_review.enabled():
+        try:
+            await video_review.review_url(provider_video_url)
+        except video_review.VideoOutputRejected as exc:
+            _update_workspace_generation(generation_id, {"provider_video_url": None})
+            _mark_workspace_generation_failed(generation_id, str(exc), error_code="moderation_denied")
+            raise
+
     tmp_path = ""
     downloaded_bytes = 0
     content_type = "video/mp4"

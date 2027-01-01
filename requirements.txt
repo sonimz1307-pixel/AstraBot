@@ -9,4 +9,6 @@ requests>=2.31.0
 python-multipart
 redis>=5.0.0
 pypdf>=4.3.1
+nudenet==3.4.2
+imageio-ffmpeg==0.6.0
 google-auth>=2.29.0
