@@ -1958,7 +1958,14 @@ async def recover_seedance_deliveries() -> None:
             pending = json.loads(raw)
             from staging_kie_delivery import already_queued, queue_result
 
-            staged_job = pending if pending.get("user_id") and pending.get("job_id") else None
+            staged_job = None
+            if video_review.enabled():
+                chat_id = int(pending.get("chat_id") or 0)
+                user_id = int(pending.get("user_id") or chat_id)
+                if chat_id <= 0 or user_id <= 0 or "charge_tokens" not in pending:
+                    raise ValueError("KIE recovery has no confirmed request identity")
+                staged_job = {**pending, "chat_id": chat_id, "user_id": user_id,
+                              "job_id": pending.get("job_id") or pending["task_id"]}
             if staged_job and await already_queued(staged_job):
                 await redis.delete(key)
                 continue
@@ -1968,6 +1975,8 @@ async def recover_seedance_deliveries() -> None:
                                                   caption="🎬 Seedance 2.0 видео"):
                 await redis.delete(key)
                 continue
+            if staged_job:
+                raise RuntimeError("Recovered KIE result was not handed to moderation")
             try:
                 await asyncio.wait_for(tg_send_video_from_url(pending["chat_id"], url), timeout=60)
             except video_review.VideoOutputRejected:

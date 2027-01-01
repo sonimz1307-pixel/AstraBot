@@ -3,6 +3,7 @@
 import asyncio
 import json
 from time import time
+from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from queue_redis import _queue_key, get_redis
@@ -26,10 +27,15 @@ _REFUND_REASONS = {
 }
 _JOB_TTL = 7 * 24 * 3600
 _ENQUEUE = """
+if #KEYS == 3 then
+    local owner = redis.call('GET', KEYS[3])
+    if owner and owner ~= ARGV[4] then return -1 end
+end
 if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
 redis.call('HSET', KEYS[1], 'payload', ARGV[1], 'phase', 'review')
 redis.call('EXPIRE', KEYS[1], ARGV[2])
 redis.call('ZADD', KEYS[2], ARGV[3], ARGV[4])
+if #KEYS == 3 then redis.call('SET', KEYS[3], ARGV[4], 'EX', ARGV[2]) end
 return 1
 """
 
@@ -40,6 +46,61 @@ def _record_key(job_id):
 
 def _due_key():
     return _queue_key("stage-kie-delivery:due")
+
+
+def _site_owner_key(user_id, generation_id):
+    return _queue_key(f"stage-kie-delivery:site:{int(user_id)}:{UUID(str(generation_id))}")
+
+
+async def owns_site_archive(user_id, generation_id):
+    if not enabled():
+        return False
+    try:
+        key = _site_owner_key(user_id, generation_id)
+    except (TypeError, ValueError):
+        return False
+    return bool(await (await get_redis()).exists(key))
+
+
+def _archive_charge(user_id, generation_id, reason):
+    from billing_db import resolve_billing_user_id, supabase
+
+    owner = int(resolve_billing_user_id(user_id))
+    rows = (supabase.table("bot_balance_ledger").select("ref_id,delta_tokens")
+            .eq("telegram_user_id", owner).eq("reason", _REFUND_REASONS[reason])
+            .eq("meta->>generation_id", generation_id).lt("delta_tokens", 0).limit(2).execute().data or [])
+    if len(rows) != 1 or not rows[0].get("ref_id"):
+        return None
+    return {"charge_ref_id": rows[0]["ref_id"], "charge_tokens": -int(rows[0]["delta_tokens"])}
+
+
+async def recover_site_archive(job, history):
+    if not enabled():
+        return None
+    user_id = int(job["user_id"])
+    generation_id = str(job["generation_id"])
+    if await owns_site_archive(user_id, generation_id):
+        return "owned"
+
+    url = str(job["source_url"])
+    from staging_video_moderation import _is_toapis_output
+
+    if await _is_toapis_output(url):
+        return None
+    # Legacy archives lack a provider receipt. Hand off only a known KIE
+    # source with an original debit linked to this exact generation.
+    if urlsplit(url).hostname not in {"tempfile.aiquickdraw.com", "files.kie.ai"}:
+        return None
+    reasons = {"seedance_kie": "seedance_kie_video_refund", "seedance25": "seedance25_video_refund",
+               "wan3": "wan3_video_refund", "google": "gemini_omni_video_refund", "grok": "grok_video_refund"}
+    reason = reasons.get(history.get("provider"))
+    charge = await asyncio.to_thread(_archive_charge, user_id, generation_id, reason) if reason else None
+    if not charge:
+        return "needs_review"
+    if await queue_result({"user_id": user_id, "generation_id": generation_id, **charge},
+                          url, refund_reason=reason, site=True):
+        return "owned"
+    return None
 
 
 def _delivery_id(user_id, destination, request):
@@ -94,9 +155,14 @@ async def queue_result(job, url, *, refund_reason, caption="", site=False):
             }
     redis = await get_redis()
     key = _record_key(job_id)
+    keys = [key, _due_key()]
+    if site:
+        keys.append(_site_owner_key(user_id, generation_id))
     stored = await redis.eval(
-        _ENQUEUE, 2, key, _due_key(), json.dumps(payload), str(_JOB_TTL), str(time()), job_id,
+        _ENQUEUE, len(keys), *keys, json.dumps(payload), str(_JOB_TTL), str(time()), job_id,
     )
+    if stored == -1:
+        raise RuntimeError("A KIE review already owns this generation")
     if stored and site and not native:
         from app.routers import web_workspace_api as web
 
@@ -110,6 +176,11 @@ async def queue_result(job, url, *, refund_reason, caption="", site=False):
         # Some providers rotate signatures on a retry. Keep the first saved output.
         if any(saved.get(field) != payload[field] for field in ("owner", "chat", "generation", "tokens", "ref", "reason")):
             raise RuntimeError("Staged KIE result identity conflicts with an existing delivery")
+        if site:
+            ttl = await redis.ttl(key)
+            if ttl > 0 and not await redis.set(keys[-1], job_id, ex=ttl, nx=True):
+                if await redis.get(keys[-1]) != job_id:
+                    raise RuntimeError("A KIE review already owns this generation")
     return True
 
 
