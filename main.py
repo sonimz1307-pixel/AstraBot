@@ -15085,6 +15085,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
         _busy_start(int(user_id), "Seedance Extend")
         seedance_charged = False
+        job_id = uuid4().hex
         try:
             try:
                 ensure_user_row(user_id)
@@ -15105,6 +15106,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     user_id,
                     -cost_tokens,
                     reason="seedance_extend",
+                    ref_id=job_id,
                     meta={
                         "extend_from_task_id": extend_from_task_id,
                         "duration": int(duration),
@@ -15124,7 +15126,6 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 )
             seedance_charged = True
 
-            job_id = uuid4().hex
             job = {
                 "job_id": job_id,
                 "type": "seedance_extend",
@@ -15134,6 +15135,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 "prompt": prompt,
                 "duration": int(duration),
                 "charge_tokens": int(cost_tokens),
+                "charge_ref_id": job_id,
             }
 
             st.pop("seedance_extend", None)
