@@ -1,0 +1,20 @@
+[
+  {
+    "name": "blog/ozvuchka-video-svoim-tekstom/index.html",
+    "size": 10804,
+    "sha256": "6b5a72ba0e5c4e5195d3e6f6b549616255441acab7020ac648d62481f431cc11",
+    "before": null
+  },
+  {
+    "name": "blog/index.html",
+    "size": 35686,
+    "sha256": "57edb82dc35418ede9dc9a26ed733fbbfce4754e3ce2425bda135c8a205c102e",
+    "before": "f4e8f8e9c5707946341b384ed6c1300d671bd17f99ceaa11a28484b316d637ef"
+  },
+  {
+    "name": "sitemap.xml",
+    "size": 7251,
+    "sha256": "d76329cf6c00f8207843183d2cc38fd7641021ccefceda116964376a6adb035e",
+    "before": "89f958adf7504eb228b988ec93eaab3d2687524975ab6cae57094007d070d678"
+  }
+]
