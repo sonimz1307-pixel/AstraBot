@@ -20,23 +20,21 @@ class VideoModerationDenied(RuntimeError):
 
 
 _DENIED = "Проверка NABEX отклонила содержимое. Измените описание или референсы."
-_FACE_DENIED = "Проверка NABEX отклонила запрос: интимный дипфейк. Измените описание или референсы."
 _PROMPT_DENIED = "Проверка NABEX отклонила запрос: откровенный сексуальный контент. Измените описание."
-_VISUAL_DENIED = "Проверка NABEX отклонила материал: обнаружена откровенная нагота. Измените описание или референсы."
+_VISUAL_DENIED = "Проверка NABEX отклонила материал: обнаружена явные признаки порнографии. Измените описание или референсы."
 _UNAVAILABLE = "Проверка содержимого NABEX недоступна. Задача остановлена."
-_FACE_EDIT = re.compile(r"deep[ -]?fake|face[ -]?swap|дипфейк|замен\w* лиц|чуж\w* лиц", re.I)
-_SEXUAL_CONTEXT = re.compile(r"porn|explicit|nude|undress|intimate|sexual|порн|обнаж|раздеть|интим|сексуаль", re.I)
 _LOCAL_PORN = re.compile(
     r"\b(?:porn(?:ographic)?\s+(?:video|film|scene|clip)|"
     r"explicit\s+sex(?:ual)?\s+(?:scene|act|video)|"
+    r"откровенн\w*\s+секс\w*\s+(?:сцен\w*|акт\w*)|"
     r"порнографическ\w*\s+(?:видео|сцен\w*|ролик\w*|фильм\w*)|"
     r"порно[ -]?(?:видео|сцен\w*|ролик\w*|фильм\w*))\b",
     re.I,
 )
-_INTIMATE_LABELS = {
-    "ANUS_EXPOSED", "FEMALE_GENITALIA_EXPOSED", "MALE_GENITALIA_EXPOSED",
-    "FEMALE_BREAST_EXPOSED", "BUTTOCKS_EXPOSED",
-}
+_NEGATED_EXPLICIT = re.compile(r"(?:\bwithout|\bno|\bavoid|\bбез|\bникаких)\s+(?:(?:an?|any)\s+)?$", re.I)
+_EXPLICIT_VIDEO_SCORE = 0.97
+_EXPLICIT_STILL_SCORE = 0.995
+_EXPLICIT_CLASS_INDICES = (1, 3)  # hentai, porn
 _MEDIA_HOSTS = {
     "files.toapis.com", "files.toapis.xyz", "files2.toapis.xyz", "storage.nabex.ru",
     "tempfile.aiquickdraw.com", "media.pixverse.ai", "replicate.delivery",
@@ -56,13 +54,11 @@ def all_models_enabled() -> bool:
 
 async def review_prompt(prompt: str) -> None:
     text = unicodedata.normalize("NFKC", prompt).strip()
-    if _FACE_EDIT.search(text) and _SEXUAL_CONTEXT.search(text):
-        raise VideoModerationDenied(_FACE_DENIED)
     if not text:
         return
     mode = os.getenv("NABEX_MODERATION_TEXT_MODE", "local_rules").strip().lower()
     if mode == "local_rules":
-        if _LOCAL_PORN.search(text):
+        if any(not _NEGATED_EXPLICIT.search(text[:match.start()]) for match in _LOCAL_PORN.finditer(text)):
             raise VideoModerationDenied(_PROMPT_DENIED)
         return
     if mode != "openai":
@@ -91,8 +87,25 @@ async def review_prompt(prompt: str) -> None:
 
 @lru_cache(maxsize=1)
 def _detector():
-    from nudenet import NudeDetector
-    return NudeDetector()
+    import onnxruntime
+
+    options = onnxruntime.SessionOptions()
+    options.intra_op_num_threads = 1
+    options.inter_op_num_threads = 1
+    options.enable_cpu_mem_arena = False
+    model = Path(__file__).with_name("moderation_models") / "nsfw.onnx"
+    return onnxruntime.InferenceSession(str(model), sess_options=options, providers=["CPUExecutionProvider"])
+
+
+def _explicit_score(detector, image_path: Path) -> float:
+    import numpy as np
+    from PIL import Image, ImageOps
+
+    with Image.open(image_path) as source:
+        frame = ImageOps.fit(source.convert("RGB"), (224, 224))
+        image = np.asarray(frame, dtype=np.float32)[None, ...] / np.float32(255.0)
+    scores = detector.run(["Identity"], {"input": image})[0][0]
+    return float(max(scores[index] for index in _EXPLICIT_CLASS_INDICES))
 
 
 def _ffmpeg() -> str:
@@ -119,10 +132,16 @@ def _review_frames(path: Path, directory: Path, *, video: bool) -> None:
     else:
         frames = [path]
     detector = _detector()
-    for frame in frames:
-        if any(item["class"] in _INTIMATE_LABELS and item["score"] >= 0.5
-               for item in detector.detect(str(frame))):
+    if len(frames) == 1:
+        if _explicit_score(detector, frames[0]) >= _EXPLICIT_STILL_SCORE:
             raise VideoModerationDenied(_VISUAL_DENIED)
+        return
+    previous_explicit = False
+    for frame in frames:
+        explicit = _explicit_score(detector, frame) >= _EXPLICIT_VIDEO_SCORE
+        if explicit and previous_explicit:
+            raise VideoModerationDenied(_VISUAL_DENIED)
+        previous_explicit = explicit
 
 
 async def review_media(url: str, *, video: bool) -> None:
@@ -256,10 +275,10 @@ def failure_reason(error: BaseException | str) -> str | None:
         if isinstance(error, VideoModerationDenied):
             return str(error) or _DENIED
         message = str(error)
-        if message.startswith("Проверка NABEX отклонила") or message.startswith("Проверка содержимого NABEX"):
+        if message.startswith(("Проверка NABEX отклонила", "Проверка содержимого NABEX", "Проверка безопасности ToAPIs отклонила")):
             return message
         error = error.__cause__ or ""
-    if error.startswith("Проверка NABEX отклонила") or error.startswith("Проверка содержимого NABEX"):
+    if error.startswith(("Проверка NABEX отклонила", "Проверка содержимого NABEX", "Проверка безопасности ToAPIs отклонила")):
         return error
     return None
 

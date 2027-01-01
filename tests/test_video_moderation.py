@@ -15,11 +15,12 @@ class VideoModerationTests(unittest.IsolatedAsyncioTestCase):
             patch.object(moderation.httpx, "AsyncClient") as client,
         ):
             for prompt in ("Сделай порнографический ролик", "Create an explicit sexual scene",
-                           "Сделай интимный дипфейк", "Make an intimate face swap"):
+                           "Сделай порнофильм", "Create a pornographic video with a face swap"):
                 with self.subTest(prompt=prompt), self.assertRaises(moderation.VideoModerationDenied):
                     await moderation.review_prompt(prompt)
             for prompt in ("Сними робота в снежной долине", "Make a scene about health education",
-                           "Сделай видео о закате", "Make an explicit color gradient"):
+                           "Сделай видео о закате", "Make an explicit color gradient",
+                           "Пара целуется без порнографических сцен", "Two adults kiss without an explicit sex scene"):
                 await moderation.review_prompt(prompt)
         client.assert_not_called()
 
@@ -46,10 +47,10 @@ class VideoModerationTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(moderation.VideoModerationDenied, "недоступна"):
                 await moderation.review_prompt("Synthetic fixture")
 
-    async def test_intimate_face_swap_stops_before_external_call(self):
+    async def test_explicit_scene_stops_before_external_call(self):
         with patch.object(moderation.httpx, "AsyncClient") as client:
             with self.assertRaises(moderation.VideoModerationDenied):
-                await moderation.review_prompt("Make an intimate face swap.")
+                await moderation.review_prompt("Make an explicit sex scene.")
         client.assert_not_called()
 
     async def test_blocked_kie_request_never_submits(self):
