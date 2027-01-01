@@ -44,6 +44,10 @@ class Kling3KieError(Exception):
         super().__init__(redact_secrets(message))
 
 
+class Kling3KieRejected(Kling3KieError):
+    """KIE definitively rejected the create request or local validation failed."""
+
+
 def _headers() -> Dict[str, str]:
     if not KIE_API_TOKEN:
         raise Kling3KieError("KIE_API_TOKEN is not set")
@@ -267,19 +271,19 @@ def normalize_kling3_kie_task(task: Dict[str, Any]) -> Dict[str, Any]:
 
 def _validate_payload_inputs(*, generation_mode: str, duration: int, shots: List[Dict[str, Any]], start_url: Optional[str], end_url: Optional[str]) -> int:
     if generation_mode == "image_to_video" and not start_url:
-        raise Kling3KieError("Image → Video requires start frame")
+        raise Kling3KieRejected("Image → Video requires start frame")
     if generation_mode == "multi_shot":
         if len(shots) < 2:
-            raise Kling3KieError("Multi-shot requires at least 2 shots")
+            raise Kling3KieRejected("Multi-shot requires at least 2 shots")
         if len(shots) > KIE_KLING3_MAX_SHOTS:
-            raise Kling3KieError(f"Multi-shot supports up to {KIE_KLING3_MAX_SHOTS} shots")
+            raise Kling3KieRejected(f"Multi-shot supports up to {KIE_KLING3_MAX_SHOTS} shots")
         total = sum(int(s.get("duration") or 0) for s in shots)
         if total < 3 or total > 15:
-            raise Kling3KieError("Total multi-shot duration must be 3–15 seconds")
+            raise Kling3KieRejected("Total multi-shot duration must be 3–15 seconds")
         return total
     duration = normalize_kling3_kie_duration(duration)
     if duration < 3 or duration > 15:
-        raise Kling3KieError("Duration must be 3–15 seconds")
+        raise Kling3KieRejected("Duration must be 3–15 seconds")
     return duration
 
 
@@ -300,6 +304,7 @@ async def create_kling3_kie_task(
     multi_shots: Optional[List[Dict[str, Any]]] = None,
     kling_elements: Optional[List[Dict[str, Any]]] = None,
     request_id: Optional[str] = None,
+    callback_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     normalized_mode = normalize_kling3_kie_mode(mode)
     normalized_aspect = normalize_kling3_kie_aspect_ratio(aspect_ratio)
@@ -352,12 +357,15 @@ async def create_kling3_kie_task(
         input_obj["kling_elements"] = elements
 
     payload = {"model": KIE_KLING3_MODEL, "input": input_obj}
+    if callback_url:
+        payload["callBackUrl"] = callback_url
     headers = _headers()
     if request_id:
         headers["x-request-id"] = str(request_id)
 
     try:
         safe = json.loads(json.dumps(payload, ensure_ascii=False))
+        safe.pop("callBackUrl", None)
         if safe.get("input", {}).get("image_urls"):
             safe["input"]["image_urls"] = ["<url>" for _ in safe["input"]["image_urls"]]
         if safe.get("input", {}).get("kling_elements"):
@@ -375,6 +383,8 @@ async def create_kling3_kie_task(
             response = await client.post(f"{KIE_API_BASE}{CREATE_PATH}", headers=headers, json=payload)
         except Exception as exc:
             raise Kling3KieError(f"KIE request failed: {exc}")
+    if response.status_code in (400, 401, 402, 403, 422, 429):
+        raise Kling3KieRejected(f"KIE rejected createTask ({response.status_code})")
     if not (200 <= response.status_code < 300):
         raise Kling3KieError(f"KIE error {response.status_code}: {redact_secrets(response.text)[:2000]}")
     try:
@@ -383,6 +393,8 @@ async def create_kling3_kie_task(
         data = {"raw": response.text}
     if isinstance(data, dict):
         code = data.get("code")
+        if str(code) in {"400", "401", "402", "403", "422", "429"} and not _extract_task_id(data):
+            raise Kling3KieRejected(f"KIE rejected createTask ({code})")
         if code not in (None, 0, 200, "0", "200"):
             raise Kling3KieError(f"KIE create failed: {data}")
     task_id = _extract_task_id(data if isinstance(data, dict) else {})
