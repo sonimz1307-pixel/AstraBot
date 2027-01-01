@@ -74,7 +74,8 @@ def quote(user_id, source_type, source_id, text, voice_id):
     row = _source(user_id, source_type, source_id)
     if float(row.get("duration_sec") or 0) > MAX_DURATION_SEC:
         raise ValueError("Озвучка поддерживает видео до 60 секунд.")
-    return (len(text) * token_rate() + 999) // 1000
+    billable_blocks = (len(text) + 999) // 1000
+    return billable_blocks * token_rate()
 
 
 async def launch(user_id, job_id, fields, quoted_tokens):

@@ -91,7 +91,12 @@ async def main() -> None:
     import video_voiceover
     from seedance_standard_toapis import consume
 
-    if video_voiceover.enabled():
+    if os.getenv("NABEX_VIDEO_VOICEOVER_ONLY") == "1":
+        if not video_voiceover.enabled():
+            raise RuntimeError("Video voiceover must be enabled for the dedicated worker.")
+        print(f"[video_edit] worker started queue={video_voiceover.QUEUE}", flush=True)
+        await consume(video_voiceover.QUEUE, video_voiceover.process)
+    elif video_voiceover.enabled():
         await asyncio.gather(_legacy_worker(), consume(video_voiceover.QUEUE, video_voiceover.process))
     else:
         await _legacy_worker()

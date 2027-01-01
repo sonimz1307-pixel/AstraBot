@@ -50,6 +50,14 @@ class VideoVoiceoverTests(unittest.IsolatedAsyncioTestCase):
     async def run_worker(self):
         await voiceover.process(self.job, voiceover.QUEUE)
 
+    def test_quote_charges_each_started_thousand_characters(self):
+        with patch.dict(os.environ, {"NABEX_VIDEO_VOICEOVER_TOKENS_PER_1000_CHARS": "2"}), patch.object(
+            voiceover, "_source", return_value={"duration_sec": 60},
+        ):
+            for length, expected in ((1, 2), (999, 2), (1000, 2), (1001, 4), (4000, 8)):
+                with self.subTest(length=length):
+                    self.assertEqual(voiceover.quote(7, "upload", "video", "а" * length, self.row["voice_id"]), expected)
+
     async def test_restart_before_result_publication_reuses_audio_and_output_id(self):
         self.render.side_effect = [InterruptedError("worker stopped"), None]
         with self.assertRaises(InterruptedError):
