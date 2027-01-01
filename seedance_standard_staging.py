@@ -45,6 +45,20 @@ def configure(service_id):
     if bot.get("username", "").casefold() != "nabexstagebot":
         raise RuntimeError("The Seedance acceptance launcher requires @NabexStageBot")
 
+    from happywan_first_frame_stage import QUEUE as happywan_frame_queue
+
+    os.environ.update(
+        NABEX_STAGE_HAPPYWAN_FIRST_FRAME="1",
+        HAPPYWAN_GENERATION_ENABLED="1",
+        HAPPYWAN_STAGING_MODE="1",
+        HAPPYWAN_PRODUCTION_MODE="0",
+        HAPPYWAN_STAGING_CONFIRMATION="I_CONFIRM_HAPPYWAN_STAGING_ONLY",
+        HAPPYWAN_STAGING_SUPABASE_HOST=STAGING_SUPABASE_HOST,
+        HAPPYWAN_STAGING_REDIS_HOST=STAGING_REDIS_HOST,
+        HAPPYWAN_REDIS_URL=redis_url,
+        HAPPYWAN_QUEUE_NAME=happywan_frame_queue,
+    )
+    os.environ.pop("TOAPIS_HAPPYWAN_KEY", None)
     os.environ["NABEX_STAGE_TOAPIS_REDIS_URL"] = redis_url
     for name in ("KIE_API_TOKEN", "KIE_API_KEY", "KIE_AI_API_KEY", "TOAPIS_SEEDANCE_FAST_KEY",
                  "TOAPIS_SEEDANCE25_KEY", "TOAPIS_SEEDANCE_KEY", "TOAPIS_TRIAL_KEY", "TOAPIS_STANDARD_TRIAL_KEY"):
@@ -138,6 +152,9 @@ def create_app():
     from kling45_render_staging import _store
     from toapis_video_staging_ui import magi2_video_studio_router
     app.include_router(magi2_video_studio_router(_store(), magi2_trial_key))
+    from happywan_first_frame_stage import FAIL_PROMPT as HAPPYWAN_FRAME_FAIL
+
+    happywan_frame_prompts = {"NABEX HappyWan stage first frame", HAPPYWAN_FRAME_FAIL}
     selected_until = 0.0
     prompt_until = 0.0
     stage_origin = "https://nabex-backend-stage.onrender.com"
@@ -214,6 +231,11 @@ def create_app():
 <label>Модель <select id="model"><option value="muse-video-2:5">Muse Video 2 · 720p · 5 сек. · 2 токена</option><option value="muse-video-2:10">Muse Video 2 · 720p · 10 сек. · 4 токена</option><option value="" selected>Выберите модель</option><option value="kling-3.0-new">Kling 3.0 New · 5 секунд</option><option value="seedance-kie-480p">Seedance 2.0 Fast · 480p · 4 секунды</option><option value="seedance-kie-1080p">Seedance 2.0 Standard · 1080p · 4 s</option><option value="seedance25-480p">Seedance 2.5 · 480p · 4 s</option><option value="seedance25-720p">Seedance 2.5 · 720p · 4 s</option></select></label><button type="button" data-test="failure">Проверить возврат</button>
 <button type="button" data-test="video">Создать видео с роботом</button>
 <p><a href="/staging/happywan">HappyWan Standard · тестовое видео</a></p>
+<form id="happywan-frame"><h2>HappyWan Standard · фото → видео</h2>
+<label>Первый кадр <input type="file" name="start_frame" accept="image/png,image/jpeg,image/webp" required></label>
+<button name="scenario" value="ready">Получить тестовый MP4</button>
+<button name="scenario" value="failure">Проверить возврат</button>
+<output aria-live="polite"></output></form>
 <form id="magi25-price"><h2>MAGI 2.5 · 5 секунд</h2>
 <label>Видеореференс (необязательно) <input type="file" accept="video/mp4,video/quicktime" multiple></label>
 <button>Создать за 7 ток.</button> <output aria-live="polite"></output></form>
@@ -286,6 +308,47 @@ document.querySelector('#open-kling-result').addEventListener('click', async () 
       await playKlingFixture(klingReceipt);
       status.textContent = klingReceipt+' · completed';
     } catch(error) { status.textContent = error.message; }
+});
+document.querySelector('#happywan-frame').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const out = form.querySelector('output');
+  const fields = new FormData(form);
+  const failure = event.submitter.value === 'failure';
+  for (const [key, value] of Object.entries({
+    provider:'happywan', model:'happywan/video', mode:'image_to_video',
+    prompt: failure ? 'NABEX HappyWan stage reject first frame' : 'NABEX HappyWan stage first frame',
+    duration:'5', resolution:'720P', aspect_ratio:'adaptive', max_tokens:'100',
+    client_request_id:crypto.randomUUID()
+  })) fields.set(key, value);
+  for (const button of form.querySelectorAll('button')) button.disabled = true;
+  out.textContent = 'Загружаем первый кадр…';
+  try {
+    const response = await fetch('/api/workspace/video/run', {method:'POST', body:fields});
+    const job = await response.json();
+    if (!response.ok || !job.generation_id) throw Error(JSON.stringify(job.detail || 'Заявка не принята'));
+    out.textContent = 'Заявка принята. Ждём результат…';
+    for (let attempt = 0; attempt < 90; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      const status = await fetch('/api/workspace/history/' + encodeURIComponent(job.generation_id));
+      const body = await status.json();
+      if (!status.ok) throw Error('Не удалось прочитать статус');
+      const row = body.item || body.generation || body;
+      if (row.status === 'failed') { out.textContent = 'Заглушка отклонила заявку.'; return; }
+      if (row.status === 'completed' && row.video_url) {
+        const link = document.createElement('a');
+        link.href = row.video_url;
+        link.textContent = 'Открыть MP4';
+        out.replaceChildren(link);
+        return;
+      }
+    }
+    out.textContent = 'Заявка принята. Статус ещё уточняется.';
+  } catch (error) {
+    out.textContent = error.message;
+  } finally {
+    for (const button of form.querySelectorAll('button')) button.disabled = false;
+  }
 });
 const openHappyWan = new URLSearchParams(location.search).get('flow') === 'happywan';
 function showTests(message) {
@@ -471,6 +534,17 @@ document.querySelector('#tests').addEventListener('click', async event => {
         if callback:
             user = callback.get("from") or {}
             chat = (callback.get("message") or {}).get("chat") or {}
+            if (
+                str(user.get("id")) == os.environ["KLING45_PILOT_TELEGRAM_ID"]
+                and chat.get("type") == "private" and chat.get("id") == user.get("id")
+                and (callback.get("data") in {"seedance_prompt:done", "seedance_refs:done"}
+                     or str(callback.get("data") or "").startswith("seedance25_confirm:run"))
+            ):
+                uid = int(user["id"])
+                state = _ensure_state(uid, uid)
+                flow = state.get("seedance_settings") or {}
+                if flow.get("provider_kind") == "happywan" and flow.get("happywan_mode") == "image":
+                    return len((state.get("seedance_i2v") or {}).get("image_file_ids") or []) == 1
             allowed = (
                 str(user.get("id")) == os.environ["KLING45_PILOT_TELEGRAM_ID"]
                 and chat.get("type") == "private"
@@ -489,6 +563,24 @@ document.querySelector('#tests').addEventListener('click', async event => {
         if str(user.get("id")) != os.environ["KLING45_PILOT_TELEGRAM_ID"] or chat.get("type") != "private":
             return False
         text = str(message.get("text") or "").strip().casefold()
+        if chat.get("id") == user.get("id"):
+            uid = int(user["id"])
+            if text in {"/happywan_frame", "/happywan_frame@nabexstagebot"}:
+                message.pop("text", None)
+                message["web_app_data"] = {"data": json.dumps({
+                    "type": "happywan_settings", "provider": "happywan", "flow": "image",
+                    "duration": 5, "resolution": "720P", "aspect_ratio": "adaptive",
+                })}
+                return True
+            state = _ensure_state(uid, uid)
+            flow = state.get("seedance_settings") or {}
+            if flow.get("provider_kind") == "happywan" and flow.get("happywan_mode") == "image":
+                prompt = message.get("caption") or message.get("text") or ""
+                images = (state.get("seedance_i2v") or {}).get("image_file_ids") or []
+                if message.get("photo") or message.get("document"):
+                    return not images and (not prompt or prompt in happywan_frame_prompts)
+                if prompt in happywan_frame_prompts:
+                    return len(images) == 1
         if text == "/kling_new_stage":
             message.pop("text", None)
             message["web_app_data"] = {"data": json.dumps({
@@ -762,6 +854,16 @@ document.querySelector('#tests').addEventListener('click', async event => {
             await request.body()
             form = await request.form()
             prompt = str(form.get("prompt") or "").strip().casefold()
+            if form.get("provider") == "happywan":
+                fields = {"provider", "model", "mode", "prompt", "duration", "resolution", "aspect_ratio",
+                          "max_tokens", "start_frame", "client_request_id"}
+                if (request.headers.get("origin") == stage_origin and set(form) <= fields
+                    and form.get("model") == "happywan/video" and form.get("mode") == "image_to_video"
+                    and form.get("duration") == "5" and form.get("resolution") == "720P"
+                    and form.get("aspect_ratio") == "adaptive" and form.get("prompt") in happywan_frame_prompts
+                    and len(form.getlist("start_frame")) == 1 and hasattr(form.get("start_frame"), "read")):
+                    return await call_next(request)
+                return JSONResponse({"detail": "Тест HappyWan принимает один первый кадр, 720p и 5 секунд."}, status_code=422)
             if (form.get("provider"), form.get("model")) == ("kling", "kling-3.0-new"):
                 fields = {"provider", "model", "mode", "prompt", "duration", "resolution",
                           "aspect_ratio", "max_tokens", "client_request_id"}

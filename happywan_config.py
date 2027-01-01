@@ -143,5 +143,11 @@ def happywan_worker_startup_allowed(env=None) -> bool:
 
 def new_happywan_backend():
     """Read the switch only when assembling a new queue payload."""
+    if os.getenv("NABEX_STAGE_HAPPYWAN_FIRST_FRAME") == "1":
+        from happywan_first_frame_stage import API, BACKEND, allowed
+
+        if not allowed(API):
+            raise RuntimeError("HappyWan first-frame routing requires the isolated staging API")
+        return BACKEND
     return "toapis" if os.getenv("HAPPYWAN_STANDARD_BACKEND", "").strip().lower() == "toapis" else "kie"
 

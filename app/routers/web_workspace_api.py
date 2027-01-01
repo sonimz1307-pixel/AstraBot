@@ -7602,6 +7602,14 @@ async def workspace_video_run(
                 for idx, raw in enumerate(reference_images) if raw
             ]
             wan3_reference_file_url = upload_wan3_file_reference_bytes(uid, wan3_reference_file_raw, filename=getattr(wan3_reference_file, "filename", None) or "") if wan3_reference_file_raw else ""
+        elif provider == "happywan" and os.getenv("NABEX_STAGE_HAPPYWAN_FIRST_FRAME") == "1":
+            from happywan_first_frame_stage import upload_frame
+
+            _, frame_type = validate_happywan_image_bytes(start_frame, getattr(start_file, "filename", "") or "")
+            start_frame_url = await asyncio.to_thread(upload_frame, uid, start_frame, frame_type)
+            end_frame_url = last_frame_url = None
+            reference_image_urls = []
+            wan3_reference_file_url = ""
         else:
             start_frame_url = _upload_workspace_input_image(uid, start_frame, filename=getattr(start_file, "filename", None), slot="video_start_frame") if start_frame else None
             end_frame_url = _upload_workspace_input_image(uid, end_frame, filename=getattr(end_file, "filename", None), slot="video_end_frame") if end_frame else None
