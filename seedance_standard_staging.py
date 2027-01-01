@@ -62,6 +62,44 @@ def configure(service_id):
 
 async def run_worker():
     configure("srv-d8md6pjtqb8s73bugts0")
+    import tempfile
+    from pathlib import Path
+    from uuid import uuid4
+    import video_voiceover
+
+    voiceover_stage_files = tempfile.TemporaryDirectory(prefix="nabex-stage-voiceover-")
+    voiceover_audio = str(Path(voiceover_stage_files.name) / "speech.mp3")
+    audio_fixture = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
+        "-t", "1", voiceover_audio,
+    )
+    if await audio_fixture.wait():
+        raise RuntimeError("Unable to build staging voiceover fixture")
+    os.environ["NABEX_VIDEO_VOICEOVER_PROVIDER"] = "stub"
+    os.environ["NABEX_VIDEO_VOICEOVER_STUB_AUDIO"] = voiceover_audio
+    instance = uuid4().hex
+
+    async def consume_voiceover():
+        from queue_redis import get_redis
+        from seedance_standard_toapis import consume
+
+        redis = await get_redis(voiceover.QUEUE)
+        synthesize = video_voiceover._synthesize
+
+        async def stage_synthesis(row, **kwargs):
+            audio = await synthesize(row, **kwargs)
+            if row["text"] == "NABEX VOICEOVER FAIL":
+                raise video_voiceover.ElevenTTSTaskFailed("Staging provider rejection")
+            if row["text"] == "NABEX VOICEOVER RESTART":
+                key = "nabex:stage:voiceover:first-instance:" + row["id"]
+                await redis.set(key, instance, nx=True, ex=3600)
+                if await redis.get(key) == instance:
+                    print(f"VOICEOVER_STAGE_WAITING_RESTART job={row['id']}", flush=True)
+                    await asyncio.Future()
+            return audio
+
+        video_voiceover._synthesize = stage_synthesis
+        await consume(voiceover.QUEUE, video_voiceover.process)
     from happywan_restart_stage import run as restart_probe
     from kling3_new_restart_stage import run as kling_restart_probe
     from kling3_new_queue_stage import consume as consume_kling3
@@ -99,6 +137,7 @@ async def run_worker():
     for model in ("seedance25-480p", "seedance25-720p"):
         await adapter._routing_backend("toapis", model=model)
     await asyncio.gather(
+        consume_voiceover(),
         verify_restart(),
         verify_kling_restart(),
         consume_kling3(redis),
