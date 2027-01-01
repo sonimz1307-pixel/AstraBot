@@ -47,6 +47,10 @@ CONFIRMATION = definitions("main.py", """
     _seedance25_confirm_kb _seedance25_confirmation_matches_callback _seedance25_draft_fingerprint
     _seedance25_confirmation_for_draft _seedance_start_generation_from_prompt
 """)
+REPEAT = definitions("main.py", """
+    _seedance25_open_completed_job _seedance_restore_submission_snapshot
+    _seedance_prompt_collect_kb _seedance_prompt_state_key _seedance_prompt_text_from_state
+""")
 
 
 def message(**fields):
@@ -75,6 +79,43 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.dispatch = self.s["_process_telegram_update_impl"]
         self.notice = self.s["_seedance25_send_required"]
         self.release = self.s["_seedance25_release_draft_update_lock"]
+
+    async def test_completed_seedance_repeat_is_bound_to_owner_and_job(self):
+        prior = {
+            "ts": time.time(), "job_id": "old-job", "mode": "seedance_omni",
+            "settings": {"provider_kind": "seedance25", "seedance_model": "seedance25-720p"},
+            "context": {"prompt_parts": ["original prompt"], "video_file_ids": ["original-video"]},
+        }
+        persisted = {"terminal": "completed", "repeat_owner": [8, 9], "recovery_snapshot": prior}
+        quote = AsyncMock(return_value={"ok": True})
+        send = AsyncMock()
+        scope = dict(
+            globals(), _now=time.time, SEEDANCE_RECOVERY_TTL_SECONDS=3600, SEEDANCE25_QUEUE_NAME="isolated",
+            get_reliable_job_state=AsyncMock(return_value=persisted),
+            _seedance_start_generation_from_prompt=quote, _seedance25_send_required=send,
+        )
+        exec(REPEAT, scope)
+        open_job = scope["_seedance25_open_completed_job"]
+        draft = {"mode": "chat", "seedance25_confirmation": {"nonce": "old-nonce"}}
+        original = copy.deepcopy(draft)
+        await open_job(8, 10, draft, "seedance25_again:run:old-job")
+        await open_job(8, 9, draft, "seedance25_again:run:other-job")
+        self.assertEqual(draft, original)
+        quote.assert_not_awaited()
+
+        await open_job(8, 9, draft, "seedance25_again:edit:old-job")
+        quote.assert_not_awaited()
+        buttons = send.await_args.kwargs["reply_markup"]["inline_keyboard"]
+        self.assertIn("seedance_refs:replace", [item["callback_data"] for row in buttons for item in row])
+        draft["seedance_omni"]["video_file_ids"].clear()
+        await open_job(8, 9, draft, "seedance25_again:run:old-job")
+        quote.assert_awaited_once_with(8, 9, draft, "original prompt", confirmed=False)
+        self.assertEqual(draft["seedance_omni"]["video_file_ids"], ["original-video"])
+        self.assertNotIn("seedance25_confirmation", draft)
+
+        prior["ts"] = time.time() - 7200
+        await open_job(8, 9, draft, "seedance25_again:run:old-job")
+        self.assertEqual(quote.await_count, 1)
 
     async def test_seedance26_telegram_displays_each_tariff_and_requotes_before_charge(self):
         notice = AsyncMock()

@@ -13,6 +13,38 @@ import worker_redactor
 
 
 class Seedance25WorkerModeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_seedance25_completed_video_has_repeat_actions_without_resubmitting(self):
+        job_id = uuid4().hex
+        snapshot = {"job_id": job_id}
+        video_url = "https://example.com/fixture.mp4"
+        job = {
+            "job_id": job_id, "chat_id": 42, "user_id": 42, "seedance_model": "seedance25-720p",
+            "recovery_snapshot": snapshot,
+        }
+        state = {"phase": "delivery_pending", "video_url": video_url}
+
+        async def save_state(**kwargs):
+            state.update(kwargs["updates"])
+            return dict(state)
+
+        with (
+            patch.object(worker_redactor, "get_reliable_job_state", new=AsyncMock(return_value=state)),
+            patch.object(worker_redactor, "set_reliable_job_state", side_effect=save_state),
+            patch.object(worker_redactor, "tg_send_video_url", new_callable=AsyncMock) as send,
+        ):
+            await worker_redactor._handle_seedance25(job)
+            await worker_redactor._handle_seedance25(job)
+
+        self.assertEqual(send.await_count, 1)
+        self.assertEqual(send.await_args.args, (42, video_url))
+        keyboard = send.await_args.kwargs["reply_markup"]["inline_keyboard"]
+        self.assertEqual([row[0]["callback_data"] for row in keyboard], [
+            f"seedance25_again:run:{job_id}", f"seedance25_again:edit:{job_id}",
+        ])
+        self.assertEqual(state["terminal"], "completed")
+        self.assertEqual(state["repeat_owner"], [42, 42])
+        self.assertEqual(state["recovery_snapshot"], snapshot)
+
     async def test_seedance26_sends_the_video_once_with_correct_model_and_caption(self):
         for quality in ("720p", "1080p", "4k"):
             with self.subTest(quality=quality):

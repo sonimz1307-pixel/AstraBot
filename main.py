@@ -5741,7 +5741,7 @@ def _seedance_refs_collect_kb() -> dict:
     }
 
 
-def _seedance_prompt_collect_kb(mode: str = "") -> dict:
+def _seedance_prompt_collect_kb(mode: str = "", *, offer_reference_replacement: bool = False) -> dict:
     rows = [
         [{"text": "✅ Запустить", "callback_data": "seedance_prompt:done"}],
         [{"text": "👁 Показать промпт", "callback_data": "seedance_prompt:show"}],
@@ -5749,6 +5749,8 @@ def _seedance_prompt_collect_kb(mode: str = "") -> dict:
     ]
     if str(mode or "").strip() in ("seedance_i2v", "seedance_omni"):
         rows.append([{"text": "⬅️ Вернуться к refs", "callback_data": "seedance_refs:back"}])
+        if offer_reference_replacement:
+            rows.append([{"text": "♻️ Заменить референсы", "callback_data": "seedance_refs:replace"}])
     rows.append([{"text": "❌ Отмена", "callback_data": "seedance_prompt:cancel"}])
     return {"inline_keyboard": rows}
 
@@ -6396,6 +6398,38 @@ def _seedance_restore_last_submission(st: Dict[str, Any], *, expected_job_id: st
         if expired:
             st.pop("seedance_last_submission", None)
     return restored
+
+
+async def _seedance25_open_completed_job(chat_id: int, user_id: int, st: Dict[str, Any], data: str) -> Dict[str, bool]:
+    _, _, action_and_id = data.partition(":")
+    action, _, job_id = action_and_id.partition(":")
+    if action not in {"run", "edit"} or not re.fullmatch(r"[A-Za-z0-9_-]{1,42}", job_id):
+        return {"ok": True}
+    state = await get_reliable_job_state(queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id)
+    if (
+        state.get("terminal") != "completed"
+        or state.get("repeat_owner") != [chat_id, user_id]
+        or not _seedance_restore_submission_snapshot(
+            st, state.get("recovery_snapshot"), expected_job_id=job_id,
+        )
+    ):
+        await _seedance25_send_required(
+            chat_id, "Этот запуск уже недоступен для повтора. Открой Seedance 2.5 и создай новый.",
+        )
+        return {"ok": True}
+
+    if action == "run":
+        return await _seedance_start_generation_from_prompt(
+            chat_id, user_id, st, _seedance_prompt_text_from_state(st), confirmed=False,
+        )
+
+    await _seedance25_send_required(
+        chat_id,
+        "Промпт, настройки и референсы восстановлены. Чтобы написать новый промпт, очисти текущий. "
+        "Когда всё будет готово, нажми «Запустить», чтобы увидеть цену и подтвердить.",
+        reply_markup=_seedance_prompt_collect_kb(st["mode"], offer_reference_replacement=True),
+    )
+    return {"ok": True}
 
 
 def _seedance_recovery_markup(st: Optional[Dict[str, Any]], user_id: int) -> dict:
@@ -11429,6 +11463,9 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
             return {"ok": True}
 
+        if chat_id and user_id and data.startswith("seedance25_again:"):
+            return await _seedance25_open_completed_job(chat_id, user_id, _ensure_state(chat_id, user_id), data)
+
         if chat_id and user_id and data.startswith("seedance25_recovery:"):
             st = _ensure_state(chat_id, user_id)
             _busy_end(user_id)
@@ -11619,7 +11656,16 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
             settings = refs_settings
 
-            if action == "back":
+            if action in {"back", "replace"}:
+                if action == "replace":
+                    if refs_provider != "seedance25":
+                        return {"ok": True}
+                    context = st.get(mode_now) or {}
+                    st[mode_now] = {
+                        "prompt": context.get("prompt"),
+                        "prompt_parts": list(context.get("prompt_parts") or []),
+                    }
+                    st.pop("seedance25_confirmation", None)
                 if mode_now == "seedance_i2v":
                     si = st.get("seedance_i2v") or {}
                     si["step"] = "need_images"
@@ -11632,7 +11678,8 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 await _seedance_send_for_provider(
                     refs_provider,
                     chat_id,
-                    "Ок, вернулся к загрузке refs. " + _seedance_collect_summary_text(mode_now, settings),
+                    ("Отправь новые референсы. " if action == "replace" else "Ок, вернулся к загрузке refs. ")
+                    + _seedance_collect_summary_text(mode_now, settings),
                     reply_markup=_seedance_refs_collect_kb(),
                 )
                 return {"ok": True}
@@ -21556,7 +21603,7 @@ def _seedance25_update_needs_shared_lookup(update: Dict[str, Any]) -> bool:
     callback = update.get("callback_query")
     if isinstance(callback, dict):
         data = str(callback.get("data") or "").strip()
-        return data.startswith(("seedance_prompt:", "seedance_refs:", "seedance25_confirm:"))
+        return data.startswith(("seedance_prompt:", "seedance_refs:", "seedance25_confirm:", "seedance25_again:"))
     message = update.get("message") or update.get("edited_message") or {}
     if not isinstance(message, dict):
         return False
@@ -21615,9 +21662,11 @@ async def process_telegram_update(update: Dict[str, Any], *, notify_draft_error:
             if lookup or reset_requested or local_draft:
                 message = update.get("message") or update.get("edited_message") or {}
                 text = _telegram_message_text(message)
+                callback = update.get("callback_query") or {}
+                repeat_requested = str(callback.get("data") or "").startswith("seedance25_again:")
                 draft_lock_owner = await _seedance25_acquire_draft_update_lock(
                     chat_id, user_id, update,
-                    required=local_draft or reset_requested or _seedance25_webapp_selection(message),
+                    required=local_draft or reset_requested or repeat_requested or _seedance25_webapp_selection(message),
                     navigation=text.startswith("/start") or _is_nav_or_menu_text(text),
                 )
             if draft_lock_owner and lookup and not local_draft:
