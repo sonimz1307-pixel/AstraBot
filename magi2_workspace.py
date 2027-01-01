@@ -237,6 +237,8 @@ def _settle(ww, uid, generation_id, tokens, fingerprint, action):
 
 
 async def _archive_exact_video(ww, uid, generation_id, url, duration, resolution, *, require_audio=False):
+    from video_moderation import review_output_file
+
     source, _, _ = await ww._download_video_to_tempfile(url)
     try:
         with TemporaryDirectory(prefix="nabex-magi2-") as directory:
@@ -245,6 +247,7 @@ async def _archive_exact_video(ww, uid, generation_id, url, duration, resolution
             if require_audio:
                 options.update(require_audio=True, upscale_1080p=True)
             path = await fit_duration(Path(source), output, duration, **options)
+            await review_output_file(str(path))
             uploaded = await asyncio.to_thread(
                 ww._upload_workspace_video_file,
                 local_path=str(path), user_id=uid, generation_id=generation_id,
