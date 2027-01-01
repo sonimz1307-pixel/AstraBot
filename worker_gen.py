@@ -1973,7 +1973,6 @@ async def _renew_seedance_delivery_lock(lock) -> None:
 
 async def recover_seedance_deliveries() -> None:
     from seedance_kie import SeedanceKieTaskFailed, resume_seedance_kie_task
-    from video_voiceover import telegram_result_keyboard
 
     redis = await get_redis(queue_name=GEN_QUEUE_NAME)
     async for key in redis.scan_iter(match=f"{_seedance_recovery_prefix()}*"):
@@ -1988,15 +1987,20 @@ async def recover_seedance_deliveries() -> None:
             pending = json.loads(raw)
             url = await asyncio.wait_for(resume_seedance_kie_task(pending["task_id"]), timeout=60)
             url = workspace_storage_public_url(url)
-            markup = await telegram_result_keyboard(
-                chat_id=pending["chat_id"], user_id=pending.get("user_id"), job_id=pending["task_id"],
-                video_url=url, provider="kie", model=pending.get("model", "seedance-2.0"),
-                duration_sec=pending.get("duration_sec"),
-            )
+            markup = None
+            if pending.get("user_id") == pending["chat_id"]:
+                from video_voiceover import telegram_result_keyboard
+
+                markup = await telegram_result_keyboard(
+                    chat_id=pending["chat_id"], user_id=pending["user_id"], job_id=pending["task_id"],
+                    video_url=url, provider="kie", model=pending.get("model", "seedance-2.0"),
+                    duration_sec=pending.get("duration_sec"),
+                )
+            options = {"reply_markup": markup} if markup else {}
             try:
-                await asyncio.wait_for(tg_send_video_from_url(pending["chat_id"], url, reply_markup=markup), timeout=60)
+                await asyncio.wait_for(tg_send_video_from_url(pending["chat_id"], url, **options), timeout=60)
             except Exception:
-                if not await asyncio.wait_for(tg_send_message(pending["chat_id"], url, reply_markup=markup), timeout=30):
+                if not await asyncio.wait_for(tg_send_message(pending["chat_id"], url, **options), timeout=30):
                     continue
             await redis.delete(key)
         except SeedanceKieTaskFailed:
