@@ -66,7 +66,7 @@ def _voiceover_user(user: Dict[str, Any]) -> int:
 
 @router.get("/voiceover/options")
 async def voiceover_options(user: Dict[str, Any] = Depends(get_current_workspace_user)):
-    return voiceover.options()
+    return {**voiceover.options(), "account_id": str(user["telegram_user_id"])}
 
 
 @router.post("/voiceover/quote")
@@ -96,6 +96,14 @@ async def voiceover_launch(payload: VoiceoverLaunch, user: Dict[str, Any] = Depe
 @router.get("/voiceover/jobs/{job_id}")
 async def voiceover_status(job_id: UUID, user: Dict[str, Any] = Depends(get_current_workspace_user)):
     row = await asyncio.to_thread(voiceover.get_job, str(job_id), _voiceover_user(user))
+    if row is None:
+        raise HTTPException(status_code=404, detail="Заявка на озвучку не найдена.")
+    return await asyncio.to_thread(voiceover.public_status, row)
+
+
+@router.post("/voiceover/jobs/{job_id}/resume")
+async def voiceover_resume(job_id: UUID, user: Dict[str, Any] = Depends(get_current_workspace_user)):
+    row = await voiceover.resume(str(job_id), _voiceover_user(user))
     if row is None:
         raise HTTPException(status_code=404, detail="Заявка на озвучку не найдена.")
     return await asyncio.to_thread(voiceover.public_status, row)
