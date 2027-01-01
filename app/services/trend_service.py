@@ -13,7 +13,6 @@ import logging
 import os
 import re
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from typing import Any, TypeVar
@@ -29,7 +28,6 @@ from app.services.trend_read_connection import fresh_workshop_connection, worksh
 
 
 LOG = logging.getLogger(__name__)
-_CATALOG_READS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="workshop-catalog")
 
 PHOTO_BUYER_MODEL = "gpt_image_2_kie"
 # Published version ID and required number of buyer photos by trend ID.
@@ -114,7 +112,11 @@ def entity_id(value: Any) -> str:
 
 def config(*, required: bool = False) -> dict:
     row = one("trend_settings", singleton=True)
-    settings = dict((row or {}).get("config") or {})
+    return _workshop_settings((row or {}).get("config"), required=required)
+
+
+def _workshop_settings(configured: dict | None, *, required: bool) -> dict:
+    settings = dict(configured or {})
     for env, key in (("TREND_MARKETPLACE_ENABLED", "marketplace_enabled"),
                      ("TREND_CREATION_ENABLED", "creation_enabled"),
                      ("CREATOR_PAYOUTS_ENABLED", "payouts_enabled")):
@@ -429,10 +431,7 @@ def public_trend(trend: dict, *, viewer_id: int | None = None, detailed: bool = 
     return result
 
 
-def _photo_catalog_rows(ids: tuple[str, ...], sort: str, q: str, settings: dict) -> list[dict]:
-    rows = (db().table("trends").select("*").in_("id", ids).eq("type", "photo")
-            .eq("status", "published").is_("deleted_at", "null")
-            .not_.is_("current_version_id", "null").execute().data or [])
+def _rank_photo_catalog_rows(rows: list[dict], sort: str, q: str, settings: dict) -> list[dict]:
     query = q[:120].casefold()
     rows = [
         row for row in rows
@@ -465,83 +464,57 @@ def list_public(
     offset: int = 0, limit: int = 24, photo_collection: str = "",
     launchable_photos: bool = False, photo_launch_enabled: bool = False,
 ) -> dict:
-    settings = config(required=True)
-    if media_type not in {"", "photo", "video"}:
-        raise TrendError("Неизвестный тип тренда.")
     safe_offset = max(0, min(offset, 10000))
     safe_limit = max(1, min(limit, 48))
     photo_filter = bool(photo_collection or launchable_photos)
+    photo_ids = None
+    if photo_filter:
+        photo_ids = list(PHOTO_COLLECTIONS.get(photo_collection, ()) if photo_collection else PHOTO_BUYER_RELEASE)
+        if media_type == "video" or (launchable_photos and not photo_launch_enabled):
+            photo_ids = []
+    bundle = rpc(
+        "catalog_bundle", media_type=media_type, sort=sort, query=q[:120], category=category[:80],
+        offset=safe_offset, limit=safe_limit, photo_ids=photo_ids, photo_launch_ids=list(PHOTO_BUYER_RELEASE),
+    )
+    settings = _workshop_settings(bundle["settings"], required=True)
+    if media_type not in {"", "photo", "video"}:
+        raise TrendError("Неизвестный тип тренда.")
+    rows = bundle["trends"]
     if photo_filter:
         if photo_collection and photo_collection not in PHOTO_COLLECTIONS:
             raise TrendError("Подборка фототрендов не найдена.", 404)
         if media_type == "video" or (launchable_photos and not photo_launch_enabled):
             return {"items": [], "next_cursor": None}
-        ids = PHOTO_COLLECTIONS.get(photo_collection, tuple(PHOTO_BUYER_RELEASE))
-        rows = _photo_catalog_rows(ids, sort, q, settings)
-    else:
-        rows = rpc("catalog", media_type=media_type, sort=sort, query=q[:120], category=category[:80],
-                   offset=safe_offset, limit=safe_limit) or []
-        if isinstance(rows, dict):
-            rows = [rows]
-    if not rows:
-        return {"items": [], "next_cursor": None}
-    cache = {"settings": settings, "versions": {}, "models": {}, "assets": {}, "creators": {}}
+        rows = _rank_photo_catalog_rows(rows, sort, q, settings)
 
-    def read_batches(*lookups):
-        client = db()
-        queries = {}
-        for index, (table, column, values) in enumerate(lookups):
-            ids = list({value for value in values if value is not None})
-            if ids:
-                # Bind each query to this attempt's session before dispatching it.
-                queries[index] = client.table(table).select("*").in_(column, ids)
-        pending = {index: _CATALOG_READS.submit(query.execute) for index, query in queries.items()}
-        # Drain every read before public_read can close the isolated retry session.
-        wait(pending.values())
-        return [(pending[index].result().data or []) if index in pending else [] for index in range(len(lookups))]
-
-    version_ids = [row.get("current_version_id") for row in rows]
-    creator_ids = [int(row["creator_id"]) for row in rows]
-    version_rows, creator_rows = read_batches(
-        ("trend_versions", "id", version_ids),
-        ("trend_creators", "user_id", creator_ids),
-    )
-    cache["versions"] = {str(v["id"]): v for v in version_rows}
-    # Cache missing rows too, to avoid a hidden N+1 fallback for invalid data.
-    for value in version_ids:
-        cache["versions"].setdefault(str(value or ""), {})
-    model_keys = [version["model_key"] for version in version_rows]
-    asset_ids = [version.get("preview_asset_id") for version in version_rows]
-    asset_ids.extend(row.get("video_cover_asset_id") for row in rows if row.get("type") == "video")
-    photo_version_ids = [
-        row.get("current_version_id") for row in rows
-        if row.get("type") == "photo" and row["id"] in PHOTO_BUYER_RELEASE
-    ]
-    model_rows, asset_rows, slot_rows = read_batches(
-        ("trend_enabled_models", "model_key", model_keys),
-        ("trend_assets", "id", asset_ids),
-        ("trend_input_slots", "trend_version_id", photo_version_ids),
-    )
-    cache["models"] = {model["model_key"]: model for model in model_rows}
-    for value in model_keys:
-        cache["models"].setdefault(value, {})
-    cache["assets"] = {asset["id"]: asset for asset in asset_rows}
-    for value in asset_ids:
-        if value:
-            cache["assets"].setdefault(value, None)
+    cache = {
+        "settings": settings,
+        "versions": {str(row["current_version_id"]): {} for row in rows},
+        "models": {},
+        "assets": {},
+        "creators": {},
+    }
+    # Populate missing entries too, so the shared projection never falls back to a database read.
+    cache["versions"].update((str(v["id"]), v) for v in bundle["versions"])
+    versions = [v for v in cache["versions"].values() if v]
+    cache["models"] = {v["model_key"]: {} for v in versions}
+    cache["models"].update((m["model_key"], m) for m in bundle["models"])
+    asset_ids = [v.get("preview_asset_id") for v in versions] + [r.get("video_cover_asset_id") for r in rows if r.get("type") == "video"]
+    cache["assets"] = {asset_id: None for asset_id in asset_ids if asset_id}
+    cache["assets"].update((a["id"], a) for a in bundle["assets"])
+    cache["creators"] = {int(r["creator_id"]): {"id": int(r["creator_id"]), "display_name": "Автор Nabex",
+                                                "username": "", "avatar_url": ""} for r in rows}
     active_creators = set()
-    for creator in creator_rows:
+    for creator in bundle["creators"]:
         creator_id = int(creator["user_id"])
         if creator.get("status") == "active":
             active_creators.add(creator_id)
         cache["creators"][creator_id] = {"id": creator_id, "display_name": creator.get("display_name") or "Автор Nabex",
             "username": creator.get("username") or "", "avatar_url": creator.get("avatar_url") or ""}
-    for value in creator_ids:
-        cache["creators"].setdefault(value, {"id": value, "display_name": "Автор Nabex", "username": "", "avatar_url": ""})
     items = [public_trend(row, cache=cache) for row in rows]
     photo_items = [item for item in items if item.get("type") == "photo" and item["id"] in PHOTO_BUYER_RELEASE]
     slots_by_version: dict[str, list] = {}
-    for slot in slot_rows:
+    for slot in bundle["slots"]:
         slots_by_version.setdefault(slot["trend_version_id"], []).append(slot)
     for item in photo_items:
         version_id = item["current_version_id"]
