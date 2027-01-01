@@ -85,7 +85,7 @@ def _normalize_clip(item: Dict[str, Any], index: int) -> Dict[str, Any]:
         "source_start": round(start_sec, 3),
         "source_end": round(end_sec, 3),
         "muted": bool(item.get("muted", False)),
-        "volume": max(0, min(100, int(item.get("volume") or 100))),
+        "volume": max(0, min(100, int(100 if item.get("volume") is None else item["volume"]))),
         "filter": str(item.get("filter") or "none").strip() or "none",
         "effect": str(item.get("effect") or "none").strip() or "none",
         "transition": {"type": transition_type, "duration": round(transition_duration, 3)},
@@ -111,6 +111,8 @@ def normalize_project_json(project_json: Optional[Dict[str, Any]], title: str = 
     payload = dict(_project_defaults(title))
     if isinstance(project_json, dict):
         payload.update({k: v for k, v in project_json.items() if k in {"title", "canvas", "text_overlays", "stickers"}})
+        if project_json.get("voiceover") is True:
+            payload["voiceover"] = True
 
     raw_clips = list((project_json or {}).get("video_clips") or []) if isinstance(project_json, dict) else []
     if len(raw_clips) > MAX_PROJECT_CLIPS:
@@ -398,11 +400,14 @@ def process_render_job(job_id: str) -> None:
             })
 
         final_video = str(Path(temp_dir) / "final_video.mp4")
+        voiceover = project_json.get("voiceover") is True
+        original_volume = clips[0]["volume"] if voiceover and len(clips) == 1 else 100
         _apply_audio_pipeline(
             video_path=base_video,
             output_path=final_video,
-            original_audio={"mute": False, "volume": 100},
+            original_audio={"mute": original_volume == 0, "volume": original_volume},
             audio_clips=audio_clips,
+            preserve_video_duration=voiceover,
         )
         update_render_job(job_id, {"progress": 85})
 

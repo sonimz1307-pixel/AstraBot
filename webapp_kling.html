@@ -562,6 +562,8 @@
 <body>
   <div class="wrap">
 
+    <button id="videoVoiceoverBtn" hidden type="button" class="kling-launcher">Озвучить видео</button>
+
     <!-- Provider compact tabs -->
     <div class="card providerCard" style="padding:12px 12px 10px;">
       <h3 style="margin-bottom:8px;">Модель видео</h3>
@@ -2468,6 +2470,17 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
 
     // Telegram init (safe)
     const tg = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+    qs('#videoVoiceoverBtn')?.addEventListener('click', () => {
+      const editor = '/workspace/video-editor-v2?mode=voiceover';
+      if (tg?.initData) {
+        window.location.href = editor + window.location.hash;
+      } else if (tg?.platform && tg.platform !== 'unknown') {
+        tg.sendData(JSON.stringify({ action: 'open_video_voiceover' }));
+        tg.close();
+      } else {
+        window.location.href = editor;
+      }
+    });
     document.getElementById('openKling4').addEventListener('click', () => {
       if (tg && tg.initData) {
         // Signed inline context can navigate directly on the same backend.
