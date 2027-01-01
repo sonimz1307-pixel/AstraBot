@@ -279,7 +279,32 @@ try {
         const quote = await page.evaluate(() => getVideoRunCost());
         assert.equal(quote.known, true);
         assert.equal(quote.tokens, tokens);
+        assert.equal(await page.locator('#videoRunPrimaryBtn').isDisabled(), false);
       }
+      await page.evaluate(() => {
+        state.video.duration = 10;
+        render();
+      });
+      assert.equal(await page.locator('#videoRunPrimaryBtn').isDisabled(), true);
+      assert.equal(await page.locator('#videoRunPrimaryBtn').textContent(), 'Тариф недоступен');
+      const unavailable = await page.evaluate(() => mobilePrimaryRunMeta());
+      assert.equal(unavailable.disabled, true);
+      assert.equal(unavailable.label, 'Тариф недоступен');
+
+      await page.evaluate(() => {
+        state.video.duration = 5;
+        state.video.mode = 'omni_reference';
+        const quotes = state.me.seedance26_token_table[state.video.model];
+        quotes['5,1'] = 110;
+        quotes['5,2'] = 125;
+        setFile('video.referenceVideos', [new File(['fixture'], 'reference.mp4', { type: 'video/mp4' })], true);
+        render();
+      });
+      assert.equal(await page.locator('#videoRunPrimaryBtn').isDisabled(), false);
+      assert.equal(await page.locator('#videoRunPrimaryBtn').textContent(), 'до 125 ток.');
+      const referenceQuote = await page.evaluate(() => mobilePrimaryRunMeta());
+      assert.equal(referenceQuote.disabled, false);
+      assert.equal(referenceQuote.label, 'до 125 ток.');
       assert.deepEqual(apiRequests, [], 'Price display must work without submitting a generation');
       assert.deepEqual(pageErrors, [], 'Seedance 2.6 quotes must not cause browser errors');
 

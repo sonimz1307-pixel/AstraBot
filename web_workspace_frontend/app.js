@@ -3365,7 +3365,7 @@ function getVideoRunCost() {
                    helper: 'Точное списание зависит от длительности входного видео.' };
         }
       }
-      return { known: false, label: 'Тариф недоступен', helper: 'Для этих параметров пока нет подтверждённой цены.' };
+      return { known: false, blocked: true, label: 'Тариф недоступен', helper: 'Для этих параметров пока нет подтверждённой цены.' };
     }
     if (!SEEDANCE25_WORKSPACE_TARIFF_APPROVED) {
       return {
@@ -4553,8 +4553,9 @@ function mobilePrimaryRunMeta() {
   if (state.studio === 'video') {
     const locked = isVideoRunLocked();
     const cost = getVideoRunCost();
-    const label = locked ? 'Идёт…' : (cost.known ? `${cost.tokens} ток.` : 'Запуск');
-    return { label, icon: locked ? '⏳' : '✦', disabled: locked, runnable: true };
+    const quotedSeedance = state.video.provider === 'seedance25' && isSeedance26Model();
+    const label = locked ? 'Идёт…' : (quotedSeedance ? cost.label : (cost.known ? `${cost.tokens} ток.` : 'Запуск'));
+    return { label, icon: locked ? '⏳' : '✦', disabled: locked || !!cost.blocked, runnable: true };
   }
   if (state.studio === 'image') {
     if (state.image.provider === 'nano_banana_3') {
@@ -8108,7 +8109,7 @@ function renderVideoInspector() {
     </div>
     ${renderVideoModeFields(videoModelConfig())}
     <div class="inspector-card studio-run-card">
-      <button class="btn primary full video-run-btn ${isVideoRunLocked() ? 'loading' : ''}" id="videoRunPrimaryBtn" data-action="run-video" ${isVideoRunLocked() ? 'disabled' : ''}>${escapeHtml(videoRunButtonLabel())}</button>
+      <button class="btn primary full video-run-btn ${isVideoRunLocked() ? 'loading' : ''}" id="videoRunPrimaryBtn" data-action="run-video" ${isVideoRunLocked() || getVideoRunCost().blocked ? 'disabled' : ''}>${escapeHtml(videoRunButtonLabel())}</button>
       <div class="help-text" style="margin-top:10px;">${escapeHtml(getVideoRunCost().helper || 'Стоимость генерации пересчитывается прямо в кнопке.')}</div>
     </div>
     ${renderMobileSettingsSaveCard()}

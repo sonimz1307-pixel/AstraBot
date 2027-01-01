@@ -3439,7 +3439,7 @@ function getVideoRunCost() {
                    helper: 'Точное списание зависит от длительности входного видео.' };
         }
       }
-      return { known: false, label: 'Тариф недоступен', helper: 'Для этих параметров пока нет подтверждённой цены.' };
+      return { known: false, blocked: true, label: 'Тариф недоступен', helper: 'Для этих параметров пока нет подтверждённой цены.' };
     }
     if (!SEEDANCE25_WORKSPACE_TARIFF_APPROVED) {
       return {
@@ -4559,7 +4559,8 @@ function mobilePrimaryRunMeta() {
   if (state.studio === 'video') {
     const locked = isVideoRunLocked();
     const cost = getVideoRunCost();
-    const label = locked ? 'Идёт…' : (cost.known ? `${cost.tokens} ток.` : (cost.blocked ? cost.label : 'Запуск'));
+    const quotedSeedance = state.video.provider === 'seedance25' && isSeedance26Model();
+    const label = locked ? 'Идёт…' : (quotedSeedance || cost.blocked ? cost.label : (cost.known ? `${cost.tokens} ток.` : 'Запуск'));
     return { label, icon: locked ? '⏳' : '✦', disabled: locked || !!cost.blocked, runnable: true };
   }
   if (state.studio === 'image') {
