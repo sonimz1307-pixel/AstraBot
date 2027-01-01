@@ -1845,6 +1845,12 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
             if recovery_lock is not None and not await recovery_lock.owned():
                 return
             if use_seedance_kie and not toapis_job_id and task_id and not isinstance(e, SeedanceKieTaskFailed):
+                if recovery_key:
+                    from kie_video_delivery import enabled as kie_recovery_enabled
+
+                    if kie_recovery_enabled():
+                        # The persisted task is retried by the moderation-aware recovery loop.
+                        return
                 try:
                     from seedance_kie import resume_seedance_kie_task
                     recovered_url = await resume_seedance_kie_task(task_id)
