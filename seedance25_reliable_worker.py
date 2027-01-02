@@ -38,15 +38,21 @@ async def _heartbeat(job: Dict[str, Any]) -> None:
             raise _LeaseLost(f"Seedance 2.5 reliable lease not confirmed job={job.get('job_id')}")
 
 
-async def _worker_slot(slot: int) -> None:
+async def _worker_slot(slot: int, intake=None) -> None:
+    from functools import partial
+    from worker_intake import WorkerIntake
+
+    controlled = intake is not None
+    intake = intake if controlled else WorkerIntake()
+    read_job = partial(intake.reliable, dequeue_reliable_job) if controlled else dequeue_reliable_job
     consumer = f"workspace_media:seedance25:{os.getpid()}:{slot}"
     print(f"[workspace_media] seedance25 reliable slot={slot} queue={SEEDANCE25_QUEUE_NAME}", flush=True)
-    while True:
+    async for _ in intake.cycles("redis:seedance25"):
         job: Optional[Dict[str, Any]] = None
         heartbeat: Optional[asyncio.Task] = None
         handler: Optional[asyncio.Task] = None
         try:
-            job = await dequeue_reliable_job(
+            job = await read_job(
                 queue_name=SEEDANCE25_QUEUE_NAME,
                 consumer_name=consumer,
                 timeout_sec=10,
@@ -160,7 +166,7 @@ async def _worker_slot(slot: int) -> None:
             await asyncio.sleep(2.0)
 
 
-async def run_seedance25_worker() -> None:
+async def run_seedance25_worker(*, intake=None) -> None:
     await asyncio.gather(*[
-        _worker_slot(slot) for slot in range(1, SEEDANCE25_CONCURRENCY + 1)
+        _worker_slot(slot, intake) for slot in range(1, SEEDANCE25_CONCURRENCY + 1)
     ])

@@ -311,7 +311,13 @@ async def _happywan_recovery_loop() -> None:
         await asyncio.sleep(60)
 
 
-async def _happywan_worker_slot(slot: int) -> None:
+async def _happywan_worker_slot(slot: int, intake=None) -> None:
+    from functools import partial
+    from worker_intake import WorkerIntake
+
+    controlled = intake is not None
+    intake = intake if controlled else WorkerIntake()
+    read_job = partial(intake.reliable, dequeue_reliable_job) if controlled else dequeue_reliable_job
     from app.services.workspace_worker_jobs import (
         process_tg_happywan_video_job,
         process_workspace_video_job,
@@ -319,12 +325,12 @@ async def _happywan_worker_slot(slot: int) -> None:
 
     consumer = f"workspace_media:happywan:{os.getpid()}:{slot}"
     print(f"[workspace_media] happywan reliable slot={slot} queue={HAPPYWAN_QUEUE_NAME}", flush=True)
-    while True:
+    async for _ in intake.cycles("redis:happywan"):
         job: Optional[Dict[str, Any]] = None
         heartbeat: Optional[asyncio.Task] = None
         handler_task: Optional[asyncio.Task] = None
         try:
-            job = await dequeue_reliable_job(
+            job = await read_job(
                 queue_name=HAPPYWAN_QUEUE_NAME,
                 consumer_name=consumer,
                 timeout_sec=10,
@@ -472,11 +478,11 @@ async def _happywan_worker_slot(slot: int) -> None:
             await asyncio.sleep(2.0)
 
 
-async def run_happywan_worker(*, enable_recovery: bool = True) -> None:
+async def run_happywan_worker(*, enable_recovery: bool = True, intake=None) -> None:
     """Start the HappyWan consumer; recovery can be disabled for an empty staging smoke test."""
     assert_happywan_queue_isolated(HAPPYWAN_QUEUE_NAME)
     for slot in range(1, HAPPYWAN_CONCURRENCY + 1):
-        asyncio.create_task(_happywan_worker_slot(slot))
+        asyncio.create_task(_happywan_worker_slot(slot, intake))
     if enable_recovery:
         asyncio.create_task(_happywan_recovery_loop())
     else:

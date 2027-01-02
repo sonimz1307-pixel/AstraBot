@@ -378,12 +378,13 @@ async def notify_started() -> None:
             LOG.warning("Kling4 Telegram start notice pending job=%s (%s)", candidate["id"], type(exc).__name__)
 
 
-def finished_notice_candidates() -> list[dict]:
+def finished_notice_candidates(only_ids=None) -> list[dict]:
     now = datetime.now(timezone.utc).isoformat()
     def query():
-        return db().table(JOBS).select("*").in_("status", ["completed", "failed"]) \
+        rows = db().table(JOBS).select("*").in_("status", ["completed", "failed"]) \
             .is_("notified_at", "null").not_.is_("telegram_chat_id", "null") \
             .lte("next_check_at", now).order("next_check_at").order("created_at").limit(5)
+        return rows.in_("id", only_ids) if only_ids is not None else rows
     try:
         # Do not send the result ahead of an in-flight acknowledgement. A crashed
         # acknowledgement sender can delay a ready result for at most two minutes.
@@ -395,12 +396,14 @@ def finished_notice_candidates() -> list[dict]:
         return query().execute().data or []
 
 
-async def notify_finished() -> None:
+async def notify_finished(only_ids=None) -> None:
     import httpx
     token = os.getenv("TELEGRAM_BOT_TOKEN", "")
     if not token:
         return
-    rows = await asyncio.to_thread(finished_notice_candidates)
+    if only_ids == []:
+        return
+    rows = await asyncio.to_thread(finished_notice_candidates, only_ids)
     for row in rows:
         delivered, delay = False, 300
         try:
@@ -436,7 +439,24 @@ async def notify_finished() -> None:
             LOG.warning("Kling4 Telegram delivery state pending job=%s (%s)", row["id"], type(exc).__name__)
 
 
-async def run_worker() -> None:
+def _claim_paused_kling4_poll(job_id, owner):
+    """Re-lease only an already-submitted job. Never grant submission."""
+    now = datetime.now(timezone.utc)
+    rows = (db().table(JOBS).update({
+        "lease_owner": owner, "lease_until": (now + timedelta(seconds=120)).isoformat(),
+    }).eq("id", job_id).eq("status", "processing").not_.is_("provider_task_id", "null")
+        .lte("next_check_at", now.isoformat())
+        .or_(f"lease_until.is.null,lease_until.lte.{now.isoformat()}").execute().data)
+    return {**rows[0], 'submit_authorized': False} if rows else None
+
+
+def _finished_kling4_deliveries(ids):
+    rows = (db().table(JOBS).select("id,status,telegram_chat_id,notified_at")
+            .in_("id", ids).in_("status", ["completed", "failed"]).execute().data)
+    return {str(row["id"]) for row in rows if row["telegram_chat_id"] is None or row["notified_at"]}
+
+
+async def run_worker(*, intake=None) -> None:
     """Run in worker_workspace_media.py; no separate Render service needed."""
     if not enabled():
         return
@@ -448,9 +468,22 @@ async def run_worker() -> None:
         while True:
             job = None
             try:
-                job = await asyncio.to_thread(rpc, "claim", owner=f"{owner}-{number}", max_active=cap)
-                if job:
-                    await process_claimed(job)
+                if intake:
+                    claim = await intake.receive(
+                        "sql:kling4", asyncio.to_thread, rpc, "claim",
+                        owner=f"{owner}-{number}", max_active=cap, wait=False,
+                    )
+                else:
+                    claim = await asyncio.to_thread(rpc, "claim", owner=f"{owner}-{number}", max_active=cap)
+                if claim:
+                    job = claim
+                    try:
+                        if intake:
+                            intake.sql_pending["kling4"].add(str(job["id"]))
+                        await process_claimed(job)
+                    finally:
+                        if intake:
+                            intake.finished("sql:kling4")
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -463,10 +496,38 @@ async def run_worker() -> None:
                         pass
             await asyncio.sleep(1 if job else 5)
 
+    async def drain_existing():
+        pending = intake.sql_pending["kling4"]
+        while True:
+            try:
+                if pending:
+                    batch = sorted(pending)[:100]
+                    pending.difference_update(await asyncio.to_thread(_finished_kling4_deliveries, batch))
+                    if not intake.open.is_set():
+                        for job_id in batch:
+                            if job_id not in pending or intake.open.is_set():
+                                continue
+                            async with intake.activity("sql:kling4_poll", admit=False):
+                                job = await asyncio.to_thread(_claim_paused_kling4_poll, job_id, f"{owner}-drain")
+                                if job:
+                                    await process_claimed(job)
+            except Exception as exc:
+                LOG.warning("Kling4 drain waiting for status (%s)", type(exc).__name__)
+            await asyncio.sleep(2)
+
     async def notification_loop(notify, interval):
         while True:
             try:
-                await notify()
+                if intake and notify is notify_finished and not intake.open.is_set():
+                    ids = sorted(intake.sql_pending["kling4"])[:100]
+                    if ids:
+                        async with intake.activity("sql:kling4_notice", admit=False):
+                            await notify_finished(ids)
+                elif intake:
+                    async with intake.activity("sql:kling4_notice"):
+                        await notify()
+                else:
+                    await notify()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -474,5 +535,7 @@ async def run_worker() -> None:
                 LOG.warning("Kling4 Telegram %s pending (%s)", notify.__name__, type(exc).__name__)
             await asyncio.sleep(interval)
 
-    await asyncio.gather(*(slot(i) for i in range(cap)),
-                         notification_loop(notify_started, 5), notification_loop(notify_finished, 15))
+    slots = [slot(i) for i in range(cap)]
+    if intake:
+        slots.append(drain_existing())
+    await asyncio.gather(*slots, notification_loop(notify_started, 5), notification_loop(notify_finished, 15))

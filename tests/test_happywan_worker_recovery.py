@@ -83,8 +83,8 @@ class HappyWanRecoveryTests(unittest.IsolatedAsyncioTestCase):
         child_tasks = []
         real_create_task = asyncio.create_task
 
-        async def fake_slot(slot):
-            started_slots.append(slot)
+        async def fake_slot(slot, intake):
+            started_slots.append((slot, intake))
             slot_started.set()
             await asyncio.Event().wait()
 
@@ -109,7 +109,7 @@ class HappyWanRecoveryTests(unittest.IsolatedAsyncioTestCase):
                     asyncio.gather(slot_started.wait(), recovery_started.wait()),
                     timeout=2,
                 )
-                self.assertEqual(set(started_slots), {1, 2})
+                self.assertEqual(set(started_slots), {(1, None), (2, None)})
                 queue_guard.assert_called_once_with(happywan_worker.HAPPYWAN_QUEUE_NAME)
                 self.assertEqual(len(child_tasks), 3)
             finally:
@@ -126,7 +126,8 @@ class HappyWanRecoveryTests(unittest.IsolatedAsyncioTestCase):
         child_tasks = []
         real_create_task = asyncio.create_task
 
-        async def fake_slot(slot):
+        async def fake_slot(slot, intake):
+            self.assertIsNone(intake)
             slot_started.set()
             await asyncio.Event().wait()
 
