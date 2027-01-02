@@ -26,8 +26,12 @@ def hd_enabled():
     return enabled() and os.getenv("TOAPIS_MIDJOURNEY_HD_ENABLED", "").strip() == "1"
 
 
+def video_enabled():
+    return os.getenv("TOAPIS_MIDJOURNEY_VIDEO_ENABLED", "").strip() == "1"
+
+
 def video_cost(quality):
-    if not enabled() or quality not in VIDEO_QUALITIES:
+    if not video_enabled() or quality not in VIDEO_QUALITIES:
         return None
     value = os.getenv(f"TOAPIS_MIDJOURNEY_VIDEO_{quality.upper()}_TOKENS", "").strip()
     return int(value) if re.fullmatch(r"[1-9][0-9]{0,5}", value) else None
