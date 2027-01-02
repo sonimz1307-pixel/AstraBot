@@ -1,9 +1,14 @@
 import asyncio
+from io import BytesIO
+import json
+import os
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
+from PIL import Image
 
+from happywan_config import new_happywan_image_backend
 import happywan_kie
 from happywan_transport import HappyWanFailed, HappyWanPending, poll_happywan, submit_happywan
 
@@ -97,6 +102,75 @@ class HappyWanTransportTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HappyWanPending):
                 await submit_happywan(**self.args, initial_submission=True)
         self.assertEqual(self.client.posts, 1)
+
+    def test_toapis_switch_is_opt_in_and_only_applies_to_image_to_video(self):
+        with patch.dict(os.environ, {"HAPPYWAN_STANDARD_IMAGE_BACKEND": ""}):
+            self.assertEqual(new_happywan_image_backend("image_to_video"), "kie")
+        with patch.dict(os.environ, {"HAPPYWAN_STANDARD_IMAGE_BACKEND": "toapis"}):
+            self.assertEqual(new_happywan_image_backend("image_to_video"), "toapis")
+            for mode in ("text_to_video", "omni_reference", "video_edit", "video_extend"):
+                self.assertEqual(new_happywan_image_backend(mode), "kie")
+
+    def test_toapis_frame_converts_jpeg_to_png_and_signs_for_24_hours(self):
+        source = BytesIO()
+        Image.new("RGB", (240, 320), "blue").save(source, format="JPEG")
+        bucket = Mock()
+        signed_url = "https://storage.example/storage/v1/object/sign/workspace-videos/test.png"
+        bucket.create_signed_url.return_value = {"signedURL": signed_url}
+        with patch("billing_db.supabase", Mock(**{"storage.from_.return_value": bucket})):
+            self.assertEqual(happywan_kie.upload_happywan_toapis_frame(42, source.getvalue()), signed_url)
+        (path, raw), options = bucket.upload.call_args
+        with Image.open(BytesIO(raw)) as uploaded:
+            self.assertEqual(uploaded.format, "PNG")
+            self.assertEqual(uploaded.size, (240, 320))
+        self.assertEqual(options["file_options"]["content-type"], "image/png")
+        bucket.create_signed_url.assert_called_once_with(path, 86400)
+
+    async def test_toapis_frame_submission_and_recovery_use_one_post(self):
+        from happywan_transport import TOAPIS_URL
+
+        calls = []
+        journal = Journal()
+        task_id = "tsk_vid_abc123"
+        result_url = "https://files2.toapis.xyz/result.mp4"
+        frame_url = "https://storage.example/storage/v1/object/sign/workspace-videos/frame.png"
+        failed = False
+
+        def provider(request):
+            calls.append(request.method)
+            if request.method == "POST":
+                self.assertEqual(str(request.url), TOAPIS_URL)
+                payload = json.loads(request.content)
+                self.assertEqual(payload["model"], "happywan")
+                self.assertEqual(payload["client_business_id"], "job-toapis")
+                self.assertEqual(payload["image_with_roles"], [{"role": "first_frame", "url": frame_url}])
+                return httpx.Response(200, json={"id": task_id})
+            self.assertEqual(str(request.url), f"{TOAPIS_URL}/{task_id}")
+            return httpx.Response(200, json={
+                "id": task_id, "status": "failed" if failed else "completed",
+                "result": {"data": [{"url": result_url}]},
+            })
+
+        http_client = httpx.AsyncClient
+        args = dict(user_id=42, job_id="job-toapis", charge_ref_id="charge-test", prompt="test", backend="toapis")
+        with (
+            patch.dict(os.environ, {"TOAPIS_HAPPYWAN_KEY": "test-only"}),
+            patch.object(happywan_kie, "HAPPYWAN_GENERATION_ENABLED", True),
+            patch.object(happywan_kie, "RedisHappyWanJournal", return_value=journal),
+            patch("queue_redis.get_redis", new=AsyncMock()),
+            patch("happywan_billing.mark_happywan_submission_started", return_value=True),
+            patch.object(httpx, "AsyncClient", side_effect=lambda **kw: http_client(
+                **kw, transport=httpx.MockTransport(provider),
+            )),
+        ):
+            initial = await happywan_kie.run_happywan_video(**args, first_frame_url=frame_url, initial_submission=True)
+            recovered = await happywan_kie.run_happywan_video(**args, resume_task_id=task_id)
+            self.assertEqual(initial, result_url)
+            self.assertEqual(recovered, result_url)
+            failed = True
+            with self.assertRaises(happywan_kie.HappyWanTaskFailedError):
+                await happywan_kie.run_happywan_video(**args, resume_task_id=task_id)
+        self.assertEqual(calls, ["POST", "GET", "GET", "GET"])
 
     async def test_http_and_application_rejections_reach_terminal_failure_after_restart(self):
         for status, body in ((401, {}), (402, {}), (200, {"code": 401}), (200, {"code": 402})):

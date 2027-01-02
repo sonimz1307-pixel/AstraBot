@@ -347,6 +347,41 @@ def upload_happywan_reference_bytes(user_id: int, kind: str, idx: int, raw: byte
     return upload_bytes_to_supabase(path, bytes(raw), content_type)
 
 
+def upload_happywan_toapis_frame(user_id: int, raw: bytes) -> str:
+    from hashlib import sha256
+    from io import BytesIO
+    from urllib.parse import urljoin
+
+    from PIL import Image, ImageOps
+    from billing_db import supabase
+
+    validate_happywan_image_bytes(raw)
+    try:
+        with Image.open(BytesIO(raw)) as image:
+            if not all(240 <= side <= 8000 for side in image.size):
+                raise HappyWanKieError("HappyWan frame must be 240–8000 pixels per side")
+            if image.format == "PNG":
+                image.verify()
+            else:
+                buffer = BytesIO()
+                ImageOps.exif_transpose(image).convert("RGB").save(buffer, format="PNG")
+                raw = buffer.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise HappyWanKieError("Invalid HappyWan frame") from exc
+    if len(raw) > 30 * 1024 * 1024:
+        raise HappyWanKieError("HappyWan PNG frame exceeds 30 MB")
+
+    bucket_name = os.getenv("WORKSPACE_VIDEOS_BUCKET", "").strip() or "workspace-videos"
+    bucket = supabase.storage.from_(bucket_name)
+    path = f"happywan_inputs/{int(user_id)}/{sha256(raw).hexdigest()}.png"
+    bucket.upload(path, raw, file_options={"content-type": "image/png", "upsert": "true"})
+    signed = bucket.create_signed_url(path, 24 * 60 * 60)
+    url = signed.get("signedURL") or signed.get("signedUrl")
+    if not url:
+        raise HappyWanKieError("Could not sign the HappyWan PNG frame")
+    return urljoin(os.getenv("SUPABASE_URL", "").rstrip("/") + "/", url)
+
+
 async def _notify_task_id(callback: Optional[Callable[[str], Any]], task_id: str) -> None:
     if not callback:
         return
@@ -395,6 +430,7 @@ async def run_happywan_video(
     on_task_id: Optional[Callable[[str], Any]] = None,
     resume_task_id: str = "",
     initial_submission: bool = False,
+    backend: str = "kie",
 ) -> str:
     # Turning off generation must stop new provider submissions, but an already
     # accepted KIE task still needs polling so we do not refund a live provider job.
@@ -415,11 +451,22 @@ async def run_happywan_video(
         raise HappyWanKieError("HappyWan generation is disabled pending safety verification")
     if tier != "standard":
         raise HappyWanKieError("HappyWan Prime is disabled until its separate input/output rates are verified")
-    if not KIE_API_TOKEN:
+    if backend not in {"kie", "toapis"}:
+        raise HappyWanTaskPendingError("Unknown stored HappyWan backend")
+    token = KIE_API_TOKEN
+    poll = poll_happywan
+    if backend == "toapis":
+        from happywan_transport import poll_toapis
+
+        token = os.getenv("TOAPIS_HAPPYWAN_KEY", "").strip()
+        poll = poll_toapis
+        if not token:
+            raise HappyWanTaskPendingError("HappyWan ToAPIs credentials unavailable")
+    if not token:
         raise HappyWanKieError("KIE API token is not configured")
     import httpx
     timeout = httpx.Timeout(max(60.0, HAPPYWAN_TIMEOUT_SECONDS + 120.0), connect=60.0)
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=backend == "kie") as client:
         if task_id:
             await _notify_task_id(on_task_id, task_id)
         else:
@@ -434,10 +481,16 @@ async def run_happywan_video(
                 audio_urls.append(await asyncio.to_thread(upload_happywan_reference_bytes, user_id, "audio", idx, raw))
             ff_url = str(first_frame_url or "").strip()
             lf_url = str(last_frame_url or "").strip()
-            if first_frame:
-                ff_url = await asyncio.to_thread(upload_happywan_reference_bytes, user_id, "frame", 1, bytes(first_frame))
-            if last_frame:
-                lf_url = await asyncio.to_thread(upload_happywan_reference_bytes, user_id, "frame", 2, bytes(last_frame))
+            if backend == "toapis":
+                if first_frame:
+                    ff_url = await asyncio.to_thread(upload_happywan_toapis_frame, user_id, first_frame)
+                if last_frame:
+                    lf_url = await asyncio.to_thread(upload_happywan_toapis_frame, user_id, last_frame)
+            else:
+                if first_frame:
+                    ff_url = await asyncio.to_thread(upload_happywan_reference_bytes, user_id, "frame", 1, bytes(first_frame))
+                if last_frame:
+                    lf_url = await asyncio.to_thread(upload_happywan_reference_bytes, user_id, "frame", 2, bytes(last_frame))
             request = build_happywan_request(
                 tier=tier, prompt=prompt, resolution=normalize_happywan_resolution(resolution),
                 duration=normalize_happywan_duration(duration), aspect_ratio=normalize_happywan_aspect_ratio(aspect_ratio),
@@ -449,6 +502,12 @@ async def run_happywan_video(
                 measured_audio_seconds=measured_audio_seconds,
                 output_format=output_format, return_last_frame=bool(return_last_frame),
             )
+            if backend == "toapis":
+                from happywan_transport import toapis_request
+
+                if not ff_url or image_urls or video_urls or audio_urls or mode != "auto":
+                    raise HappyWanKieError("ToAPIs HappyWan requires the photo-to-video mode")
+                request = toapis_request(request, job_id)
             from happywan_billing import mark_happywan_submission_started
             can_create = await asyncio.to_thread(
                 mark_happywan_submission_started, charge_ref_id, job_id=str(job_id)
@@ -456,7 +515,7 @@ async def run_happywan_video(
             try:
                 task_id = await submit_happywan(
                     client=client, journal=journal, job_id=job_id,
-                    payload=request, token=KIE_API_TOKEN, initial_submission=bool(can_create),
+                    payload=request, token=token, initial_submission=bool(can_create), backend=backend,
                 )
             except HappyWanFailed as exc:
                 raise HappyWanTaskFailedError(str(exc)) from exc
@@ -468,12 +527,12 @@ async def run_happywan_video(
         last_error = ""
         while True:
             try:
-                result = await poll_happywan(client=client, task_id=task_id, token=KIE_API_TOKEN)
+                result = await poll(client=client, task_id=task_id, token=token)
                 if result:
                     urls = result.get("result_urls") or []
                     if urls:
                         return str(urls[0])
-                    last_error = "KIE success response did not contain result URLs"
+                    last_error = "HappyWan success response did not contain result URLs"
             except HappyWanFailed as exc:
                 raise HappyWanTaskFailedError(str(exc)) from exc
             except HappyWanPending as exc:
