@@ -919,13 +919,53 @@
       + metric('Накоплено долями', earnings ? `${n(Math.max(0, earnings.pending_tenths) / 10)} ток.` : '—');
     message.hidden = Boolean(earnings);
   }
+  function studioLegalConsent() {
+    state.view = 'studio-legal';
+    app.innerHTML = `<div class="tw-empty">
+      <h1>Примите условия Nabex</h1>
+      <p>Чтобы открыть «Мои тренды», подтвердите условия для текущего аккаунта.</p>
+      <form id="tw-studio-legal-form" class="tw-stack">
+        <p><a href="/terms.html" target="_blank" rel="noopener">Условия использования</a> ·
+          <a href="/privacy.html" target="_blank" rel="noopener">Политика конфиденциальности</a> ·
+          <a href="/consent-personal-data.html" target="_blank" rel="noopener">Текст согласия</a></p>
+        <label class="tw-checkbox"><input type="checkbox" name="terms_accepted" required><span>Принимаю условия использования</span></label>
+        <label class="tw-checkbox"><input type="checkbox" name="personal_data_accepted" required><span>Даю согласие на обработку персональных данных</span></label>
+        <div class="tw-actions"><button type="submit" class="tw-button">Принять и продолжить</button></div>
+      </form>
+    </div>`;
+  }
+  async function acceptStudioLegalConsent(form) {
+    const button = form.querySelector('button[type="submit"]');
+    if (button.disabled || !form.reportValidity()) return;
+    button.disabled = true;
+    try {
+      const session = telegramSession;
+      const result = await timedApi('/api/workspace/legal/accept-current', {
+        terms_accepted: form.elements.terms_accepted.checked,
+        personal_data_accepted: form.elements.personal_data_accepted.checked,
+      }, 'POST', 12000);
+      if (nativeTelegram && telegramSession === session && result.access_token) setTelegramSession(result.access_token);
+      if (form.isConnected) await route();
+    } catch (error) {
+      if (form.isConnected) toast(error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  }
   async function studio() {
     state.view='studio';
     const request = ++studioRequest;
     const previousFilter=$('#tw-own-status')?.value || '';
     markNav('studio'); if (!needAuth()) { app.innerHTML='<div class="tw-empty"><h2>Мои тренды</h2><p>Войдите в Nabex, чтобы создавать рецепты и видеть статистику.</p><div class="tw-actions"><a class="tw-button" href="/index.html?auth=login#workspace">Войти</a></div></div>'; return; }
     const configRequest = studioConfig();
-    const data = await publicRead(`${CREATOR}/trends`, 8000, 3);
+    let data;
+    try {
+      data = await publicRead(`${CREATOR}/trends`, 8000, 3);
+    } catch (error) {
+      if (error.status !== 428 || error.data?.detail?.code !== 'LEGAL_CONSENT_REQUIRED') throw error;
+      if (state.view === 'studio' && request === studioRequest) studioLegalConsent();
+      return;
+    }
     if (state.view !== 'studio' || request !== studioRequest) return;
     if (state.config.marketplace_enabled === false) { workshopClosed(); return; }
     const snapshot=JSON.stringify(data);
@@ -1386,6 +1426,11 @@
     if(input.name==='mode'){const r=state.editor.recipe,next=input.value,previous=r.mode;if(!creationModes(modelOf()).includes(next)){input.value=previous;throw new Error('Выберите режим с материалами покупателя.');}r.mode=next;if(!r.slots?.length)r.slots=[defaultSlot()];}
     if(input.id==='tw-own-status'){const values=state.items.filter(i=>!input.value || creatorStatus(i)===input.value);$('#tw-own-list').innerHTML=values.length ? `<div class="tw-grid">${values.map(i=>card(i,true)).join('')}</div>` : '<div class="tw-empty">Трендов с этим статусом нет.</div>';}
   }catch(error){toast(error.message,true);}});
+  document.addEventListener('submit', event => {
+    if (event.target.id !== 'tw-studio-legal-form') return;
+    event.preventDefault();
+    void acceptStudioLegalConsent(event.target);
+  });
   document.addEventListener('submit',async event=>{const form=event.target;if(!['tw-search','tw-report-form','tw-payout-form','tw-editor-form'].includes(form.id))return;event.preventDefault();const button=form.querySelector('button[type="submit"],button:not([type])');if(button?.disabled)return;if(button)button.disabled=true;try{
     if(form.id==='tw-search')await navigateCatalog('q',form.elements.q.value.trim());
     if(form.id==='tw-report-form'){await api(`${API}/${encodeURIComponent(state.detail.id)}/reports`,{category:form.elements.category.value,comment:form.elements.comment.value});dialog.close();toast('Жалоба отправлена на рассмотрение.');}

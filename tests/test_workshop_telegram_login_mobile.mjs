@@ -37,6 +37,7 @@ try {
   const switchPage = await browser.newPage({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true});
   const authPath = '/api/workspace/auth/telegram/webapp';
   const logoutPath = '/api/workspace/logout';
+  const legalPath = '/api/workspace/legal/accept-current';
   const switchPosts = [];
   let failLogout = true;
   await switchPage.context().addCookies([{name: cookieName, value: otherSession, url: origin}]);
@@ -55,6 +56,9 @@ try {
     if (url.pathname === logoutPath && failLogout) {
       failLogout = false;
       return route.fulfill({status: 503, json: {detail: 'Выход временно недоступен'}});
+    }
+    if ([authPath, legalPath].includes(url.pathname)) {
+      return route.continue({headers: {...request.headers(), 'X-Workshop-Test-Drop-Cookie': '1'}});
     }
     return route.continue();
   });
@@ -75,17 +79,42 @@ try {
   assert.equal((await switchPage.context().cookies(origin)).find(cookie => cookie.name === cookieName)?.value, otherSession);
 
   const switched = switchPage.waitForResponse(r => new URL(r.url()).pathname === authPath);
+  const termsRequired = switchPage.waitForResponse(r => new URL(r.url()).pathname === '/api/creator/trends');
   await switchButton.tap();
-  assert.equal((await switched).status(), 200);
+  const exchange = await switched;
+  assert.equal(exchange.status(), 200);
+  const blocked = await termsRequired;
+  assert.equal(blocked.status(), 428);
+  assert.equal((await blocked.json()).detail.code, 'LEGAL_CONSENT_REQUIRED');
+  await switchPage.getByRole('heading', {name: 'Примите условия Nabex'}).waitFor();
+  const terms = switchPage.getByRole('checkbox', {name: 'Принимаю условия использования'});
+  const personalData = switchPage.getByRole('checkbox', {name: 'Даю согласие на обработку персональных данных'});
+  const continueButton = switchPage.getByRole('button', {name: 'Принять и продолжить'});
+  assert.equal(await terms.isChecked(), false);
+  assert.equal(await personalData.isChecked(), false);
+  await terms.check();
+  await continueButton.tap();
+  assert.deepEqual(switchPosts, [authPath, logoutPath, logoutPath, authPath], 'both boxes are required');
+  await personalData.check();
+  const accepted = switchPage.waitForResponse(r => new URL(r.url()).pathname === legalPath);
+  const loaded = switchPage.waitForResponse(r => new URL(r.url()).pathname === '/api/creator/trends');
+  await continueButton.tap();
+  const consent = await accepted;
+  assert.equal(consent.status(), 200);
+  assert.deepEqual(consent.request().postDataJSON(), {terms_accepted: true, personal_data_accepted: true});
+  assert.equal(await consent.request().headerValue('authorization'), 'Bearer ' + (await exchange.json()).access_token);
+  const drafts = await loaded;
+  assert.equal(drafts.status(), 200);
+  assert.equal(await drafts.request().headerValue('authorization'), 'Bearer ' + (await consent.json()).access_token);
   await switchPage.getByText('Черновик того же аккаунта', {exact: true}).first().waitFor();
-  assert.deepEqual(switchPosts, [authPath, logoutPath, logoutPath, authPath]);
+  assert.deepEqual(switchPosts, [authPath, logoutPath, logoutPath, authPath, legalPath]);
   assert.equal(new URLSearchParams(new URL(switchPage.url()).hash.slice(1)).has('tgWebAppData'), false);
   assert.deepEqual(await switchPage.evaluate(({sessionKey, otherSession}) => ({
     newSession: Boolean(sessionStorage.getItem(sessionKey)) && sessionStorage.getItem(sessionKey) !== otherSession,
     oldWorkspaceStateCleared: ['astrabot:authToken', 'astrabot:me', 'astrabot:partnerState'].every(key => !localStorage.getItem(key)),
   }), {sessionKey, otherSession}), {newSession: true, oldWorkspaceStateCleared: true});
   await switchPage.close();
-  console.log('Mobile Edge: Telegram account conflict, explicit logout, recovery after a failed logout and the second account’s trends.');
+  console.log('Mobile Edge: Telegram account switch recovers after failed logout, then handles 428 with explicit consent and opens the second account’s trends without cookies.');
 
   for (const [platform, dropMode] of [
     ['android', 'never'], ['ios', 'never'], ['android', 'always'], ['ios', 'always'],
