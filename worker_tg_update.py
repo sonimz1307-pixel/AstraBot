@@ -72,7 +72,10 @@ async def _recover_if_needed(last_recovery_ts: float) -> float:
     return now_ts
 
 
-async def main_loop() -> None:
+async def main_loop(intake=None) -> None:
+    from worker_intake import WorkerIntake
+
+    intake = intake if intake is not None else WorkerIntake()
     log_checkout_configuration()
     print(
         f"[tg_update_worker] started queue={TG_UPDATE_QUEUE_NAME} "
@@ -82,9 +85,11 @@ async def main_loop() -> None:
 
     last_recovery_ts = 0.0
 
-    while True:
+    async for _ in intake.cycles("redis:telegram_updates"):
         try:
             last_recovery_ts = await _recover_if_needed(last_recovery_ts)
+            if not intake.open.is_set():
+                continue
 
             job = await dequeue_tg_update_job(
                 timeout_sec=TG_UPDATE_DEQUEUE_TIMEOUT_SEC,
@@ -192,10 +197,10 @@ async def main_loop() -> None:
             await asyncio.sleep(TG_UPDATE_WORKER_SLEEP_SEC)
 
 
-async def run_worker() -> None:
+async def _run_consumers(intake) -> None:
     async with telegram_http_pool():
         if os.getenv("PARTNER_EVENTS_OWNER", "chat").strip() != "telegram":
-            await main_loop()
+            await main_loop(intake)
             return
         from worker_chat import _partner_events_worker_slot, _partner_token_refund_audit_loop
 
@@ -204,12 +209,19 @@ async def run_worker() -> None:
                     "YOOKASSA_NEW_SHOP_ID", "YOOKASSA_NEW_SECRET_KEY")
         if not all(os.getenv(name, "").strip() for name in required):
             print("[partner_worker] provider configuration incomplete; partner consumer stopped", flush=True)
-            await main_loop()
+            await main_loop(intake)
             return
         from app.services.partner_queue_health import report_once
         print("[partner_worker] owner=telegram", flush=True)
-        await asyncio.gather(main_loop(), report_once(), _partner_events_worker_slot(0),
+        await asyncio.gather(main_loop(intake), report_once(), _partner_events_worker_slot(0, intake),
                              _partner_token_refund_audit_loop())
+
+
+async def run_worker() -> None:
+    from worker_intake import WorkerIntake
+
+    intake = WorkerIntake()
+    await asyncio.gather(_run_consumers(intake), intake.serve("telegram"), intake.watch_pending())
 
 
 if __name__ == "__main__":
