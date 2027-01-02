@@ -45,6 +45,20 @@ def toapis_text_request(request, job_id):
     return payload
 
 
+def toapis_frame_request(request, job_id):
+    source = request["input"]
+    if not source.get("first_frame_url"):
+        raise ValueError("HappyWan photo-to-video requires a first frame")
+    frame_roles = [
+        {"role": role, "url": source[role + "_url"]}
+        for role in ("first_frame", "last_frame") if source.get(role + "_url")
+    ]
+    text_request = {**request, "input": {
+        key: value for key, value in source.items() if key not in {"first_frame_url", "last_frame_url"}
+    }}
+    return {**toapis_text_request(text_request, job_id), "image_with_roles": frame_roles}
+
+
 async def poll_toapis(*, client, task_id, token):
     if not _valid_toapis_task_id(task_id):
         raise HappyWanPending("Invalid stored ToAPIs task ID")
@@ -54,7 +68,7 @@ async def poll_toapis(*, client, task_id, token):
         body = response.json()
         if body.get("id") != task_id:
             raise ValueError("Task identity mismatch")
-        if body.get("status") in {"failed", "canceled", "cancelled"}:
+        if body.get("status") in {"failed", "error", "canceled", "cancelled"}:
             raise HappyWanFailed("ToAPIs confirmed terminal HappyWan failure")
         if body.get("status") == "completed":
             for item in (body.get("result") or {}).get("data") or []:

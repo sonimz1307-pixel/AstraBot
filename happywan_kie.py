@@ -347,6 +347,41 @@ def upload_happywan_reference_bytes(user_id: int, kind: str, idx: int, raw: byte
     return upload_bytes_to_supabase(path, bytes(raw), content_type)
 
 
+def upload_happywan_toapis_frame(user_id: int, raw: bytes) -> str:
+    from hashlib import sha256
+    from io import BytesIO
+    from urllib.parse import urljoin
+
+    from PIL import Image, ImageOps
+    from billing_db import supabase
+
+    validate_happywan_image_bytes(raw)
+    try:
+        with Image.open(BytesIO(raw)) as image:
+            if not all(240 <= side <= 8000 for side in image.size):
+                raise HappyWanKieError("HappyWan frame must be 240–8000 pixels per side")
+            if image.format == "PNG":
+                image.verify()
+            else:
+                buffer = BytesIO()
+                ImageOps.exif_transpose(image).convert("RGB").save(buffer, format="PNG")
+                raw = buffer.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise HappyWanKieError("Invalid HappyWan frame") from exc
+    if len(raw) > 30 * 1024 * 1024:
+        raise HappyWanKieError("HappyWan PNG frame exceeds 30 MB")
+
+    bucket_name = os.getenv("WORKSPACE_VIDEOS_BUCKET", "").strip() or "workspace-videos"
+    bucket = supabase.storage.from_(bucket_name)
+    path = f"happywan_inputs/{int(user_id)}/{sha256(raw).hexdigest()}.png"
+    bucket.upload(path, raw, file_options={"content-type": "image/png", "upsert": "true"})
+    signed = bucket.create_signed_url(path, 24 * 60 * 60)
+    url = signed.get("signedURL") or signed.get("signedUrl")
+    if not url:
+        raise HappyWanKieError("Could not sign the HappyWan PNG frame")
+    return urljoin(os.getenv("SUPABASE_URL", "").rstrip("/") + "/", url)
+
+
 async def _notify_task_id(callback: Optional[Callable[[str], Any]], task_id: str) -> None:
     if not callback:
         return
@@ -440,10 +475,16 @@ async def run_happywan_video(
                 audio_urls.append(await asyncio.to_thread(upload_happywan_reference_bytes, user_id, "audio", idx, raw))
             ff_url = str(first_frame_url or "").strip()
             lf_url = str(last_frame_url or "").strip()
-            if first_frame:
-                ff_url = await asyncio.to_thread(upload_happywan_reference_bytes, user_id, "frame", 1, bytes(first_frame))
-            if last_frame:
-                lf_url = await asyncio.to_thread(upload_happywan_reference_bytes, user_id, "frame", 2, bytes(last_frame))
+            if backend == "toapis":
+                if first_frame:
+                    ff_url = await asyncio.to_thread(upload_happywan_toapis_frame, user_id, first_frame)
+                if last_frame:
+                    lf_url = await asyncio.to_thread(upload_happywan_toapis_frame, user_id, last_frame)
+            else:
+                if first_frame:
+                    ff_url = await asyncio.to_thread(upload_happywan_reference_bytes, user_id, "frame", 1, bytes(first_frame))
+                if last_frame:
+                    lf_url = await asyncio.to_thread(upload_happywan_reference_bytes, user_id, "frame", 2, bytes(last_frame))
             request = build_happywan_request(
                 tier=tier, prompt=prompt, resolution=normalize_happywan_resolution(resolution),
                 duration=normalize_happywan_duration(duration), aspect_ratio=normalize_happywan_aspect_ratio(aspect_ratio),
@@ -456,8 +497,10 @@ async def run_happywan_video(
                 output_format=output_format, return_last_frame=bool(return_last_frame),
             )
             if backend == "toapis":
-                from happywan_transport import toapis_text_request
-                request = toapis_text_request(request, job_id)
+                from happywan_transport import toapis_frame_request, toapis_text_request
+
+                toapis_request = toapis_frame_request if ff_url else toapis_text_request
+                request = toapis_request(request, job_id)
             from happywan_billing import mark_happywan_submission_started
             can_create = await asyncio.to_thread(
                 mark_happywan_submission_started, charge_ref_id, job_id=str(job_id)
