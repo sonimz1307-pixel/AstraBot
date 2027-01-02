@@ -398,6 +398,7 @@ async def process_workspace_video_job(job: Dict[str, Any], on_provider_task_id: 
         measured_video_seconds=[float(x) for x in (job.get("reference_video_durations_sec") or [])],
         measured_audio_seconds=[float(x) for x in (job.get("reference_audio_durations_sec") or [])],
         initial_submission=bool(job.get("initial_submission")),
+        happywan_backend=job.get("happywan_backend") or "kie",
         tier=str(job.get("tier") or "standard").strip().lower() or "standard",
         job_id=str(job.get("job_id") or generation_id),
         happywan_charge=job.get("happywan_charge") if isinstance(job.get("happywan_charge"), dict) else None,
@@ -749,6 +750,7 @@ async def process_tg_happywan_video_job(
             on_task_id=_persist_task_id,
             resume_task_id=known_task_id,
             initial_submission=initial_submission,
+            backend=job.get("happywan_backend") or "kie",
         )
         if not video_url:
             raise HappyWanTaskPendingError(f"HappyWan returned no result URL for taskId={known_task_id or 'unknown'}")

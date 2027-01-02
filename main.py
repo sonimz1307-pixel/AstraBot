@@ -242,7 +242,7 @@ from wan3_billing import (
     Wan3InsufficientBalanceError, charge_wan3_once, mark_wan3_refund_pending, refund_wan3_once,
 )
 from wan3_queue_guard import wan3_queue_conflicts
-from happywan_config import HAPPYWAN_QUEUE_NAME, happywan_queue_redis_url_allowed
+from happywan_config import HAPPYWAN_QUEUE_NAME, happywan_queue_redis_url_allowed, new_happywan_image_backend
 from happywan_queue_guard import happywan_queue_conflicts
 from happywan_kie import (
     HAPPYWAN_GENERATION_ENABLED, happywan_tokens_for_seconds, happywan_tariff_summary,
@@ -8461,6 +8461,9 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             job["audio_durations_sec"] = list(so.get("audio_durations_sec") or [])[:max_audios]
         else:
             job["mode"] = "text_to_video"
+
+        if provider_kind == "happywan":
+            job["happywan_backend"] = new_happywan_image_backend(job["mode"])
 
         if provider_kind in {"wan3", "happywan"}:
             job["recovery_snapshot"] = _seedance_remember_last_submission(

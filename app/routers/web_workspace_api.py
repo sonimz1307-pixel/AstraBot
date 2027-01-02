@@ -108,7 +108,10 @@ from wan3_billing import (
 )
 from wan3_queue_guard import wan3_queue_conflicts
 import magi2_workspace
-from happywan_config import HAPPYWAN_QUEUE_NAME, happywan_queue_redis_url_allowed, happywan_staging_queue_redis_url_allowed
+from happywan_config import (
+    HAPPYWAN_QUEUE_NAME, happywan_queue_redis_url_allowed, happywan_staging_queue_redis_url_allowed,
+    new_happywan_image_backend,
+)
 from happywan_queue_guard import happywan_queue_conflicts
 from happywan_billing import (
     HappyWanBillingConflict, HappyWanBillingUnconfirmed, HappyWanInsufficientBalance,
@@ -3124,6 +3127,7 @@ async def _run_workspace_video_job(
     job_id: str = "",
     initial_submission: bool = False,
     tier: str = "standard",
+    happywan_backend: str = "kie",
     measured_video_seconds: Optional[List[float]] = None,
     measured_audio_seconds: Optional[List[float]] = None,
     happywan_charge: Optional[Dict[str, Any]] = None,
@@ -3520,6 +3524,7 @@ async def _run_workspace_video_job(
                 # do not route it through the Seedance/Wan task-id variable.
                 resume_task_id=str(resume_task_id or "").strip(),
                 initial_submission=bool(initial_submission),
+                backend=happywan_backend,
             )
 
         elif provider == "wan3":
@@ -7660,6 +7665,7 @@ async def workspace_video_run(
         charge_meta["generation_id"] = generation_id
     generation_inserted = False
     wan3_job_id = (requested_wan3_job_id or uuid4().hex) if provider == "wan3" else ""
+    happywan_backend = new_happywan_image_backend(mode) if provider == "happywan" else "kie"
     happywan_job_id = (requested_happywan_job_id or uuid4().hex) if provider == "happywan" else ""
     seedance25_job_id = (requested_seedance25_job_id or uuid4().hex) if provider == "seedance25" else ""
     wan3_enqueue_started = False
@@ -7784,6 +7790,14 @@ async def workspace_video_run(
                 for idx, raw in enumerate(reference_images) if raw
             ]
             wan3_reference_file_url = upload_wan3_file_reference_bytes(uid, wan3_reference_file_raw, filename=getattr(wan3_reference_file, "filename", None) or "") if wan3_reference_file_raw else ""
+        elif happywan_backend == "toapis":
+            from happywan_kie import upload_happywan_toapis_frame
+
+            start_frame_url = await asyncio.to_thread(upload_happywan_toapis_frame, uid, start_frame)
+            last_frame_url = await asyncio.to_thread(upload_happywan_toapis_frame, uid, last_frame) if last_frame else None
+            end_frame_url = None
+            reference_image_urls = []
+            wan3_reference_file_url = ""
         else:
             start_frame_url = _upload_workspace_input_image(uid, start_frame, filename=getattr(start_file, "filename", None), slot="video_start_frame") if start_frame else None
             end_frame_url = _upload_workspace_input_image(uid, end_frame, filename=getattr(end_file, "filename", None), slot="video_end_frame") if end_frame else None
@@ -7918,8 +7932,11 @@ async def workspace_video_run(
             "delayed_start_sec": int(veo_relax_delay_sec or 0),
         }
 
+        if provider == "happywan":
+            job["happywan_backend"] = happywan_backend
+
         if provider in {"seedance25", "wan3", "happywan"}:
-            # KIE refs are persisted in storage/upload records at
+            # Provider refs are persisted in storage/upload records at
             # this point. Release request-body bytes before enqueueing so the
             # web process does not retain large Omni media longer than needed.
             reference_images.clear()

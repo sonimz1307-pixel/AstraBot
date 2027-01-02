@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import queue_redis
+from happywan_config import new_happywan_image_backend
 
 
 def _extract_main_functions(names, scope):
@@ -154,6 +155,7 @@ class HappyWanTelegramHandlerE2ETests(unittest.IsolatedAsyncioTestCase):
             "mark_happywan_refund_pending": lambda *args, **kwargs: None,
             "mark_happywan_refund_reconciled": lambda *args, **kwargs: None,
             "refund_happywan_once": lambda *args, **kwargs: True,
+            "new_happywan_image_backend": new_happywan_image_backend,
             "enqueue_reliable_job": queue_redis.enqueue_reliable_job,
             "reliable_job_was_enqueued": queue_redis.reliable_job_was_enqueued,
             "_seedance_uses_kie_backend": lambda _settings: True,
@@ -240,6 +242,7 @@ class HappyWanTelegramHandlerE2ETests(unittest.IsolatedAsyncioTestCase):
         stream_key = queue_redis._reliable_stream_key(self.queue_name)
         self.assertEqual(await self.redis.xlen(stream_key), 1)
         index_confirmed_job.assert_awaited_once()
+        self.assertEqual(index_confirmed_job.await_args.args[2]["happywan_backend"], "kie")
 
         # Step 3: a repeated callback with the same nonce is idempotent:
         # one debit and one Redis stream entry remain.
