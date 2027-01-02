@@ -11,28 +11,30 @@ from unittest.mock import AsyncMock, patch
 
 class ConsumerTests(unittest.IsolatedAsyncioTestCase):
     async def test_telegram_owner(self):
-        tree = ast.parse(Path("worker_tg_update.py").read_text())
-        tree.body = [f for f in tree.body if isinstance(f, ast.AsyncFunctionDef) and f.name == "run_worker"]
+        tree = ast.parse(Path("worker_tg_update.py").read_text(encoding="utf-8"))
+        tree.body = [f for f in tree.body if isinstance(f, ast.AsyncFunctionDef) and f.name == "_run_consumers"]
         loop, slot, audit = AsyncMock(), AsyncMock(), AsyncMock()
+        intake = object()
         scope = dict(asyncio=asyncio, os=os, main_loop=loop, telegram_http_pool=nullcontext)
         exec(compile(tree, "worker_tg_update.py", "exec"), scope)
         worker = SimpleNamespace(_partner_events_worker_slot=slot, _partner_token_refund_audit_loop=audit)
         health = SimpleNamespace(report_once=AsyncMock())
         modules = {"worker_chat": worker, "app.services.partner_queue_health": health}
         with patch.dict(sys.modules, modules), patch.dict(os.environ, {}, clear=True):
-            await scope["run_worker"]()
+            await scope["_run_consumers"](intake)
             os.environ["PARTNER_EVENTS_OWNER"] = "telegram"
-            await scope["run_worker"]()
+            await scope["_run_consumers"](intake)
             slot.assert_not_awaited()
             audit.assert_not_awaited()
             for key in ("TBANK_TERMINAL_KEY", "TBANK_TERMINAL_PASSWORD", "YOOKASSA_SHOP_ID",
                         "YOOKASSA_SECRET_KEY", "YOOKASSA_NEW_SHOP_ID", "YOOKASSA_NEW_SECRET_KEY"):
                 os.environ[key] = "fixture"
-            await scope["run_worker"]()
-            slot.assert_awaited_once_with(0)
+            await scope["_run_consumers"](intake)
+            slot.assert_awaited_once_with(0, intake)
             audit.assert_awaited_once_with()
             health.report_once.assert_awaited_once_with()
             self.assertEqual(loop.await_count, 3)
+            self.assertTrue(all(call.args == (intake,) for call in loop.await_args_list))
 
     def test_chat_ownership(self):
         tree = ast.parse(Path("worker_chat.py").read_text(encoding="utf-8"))
