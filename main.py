@@ -8474,6 +8474,12 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             if mode_now == "seedance_t2v":
                 job["happywan_backend"] = _HAPPYWAN_TELEGRAM_STANDARD_BACKEND
                 charge_meta["happywan_backend"] = _HAPPYWAN_TELEGRAM_STANDARD_BACKEND
+            elif mode_now == "seedance_i2v":
+                from happywan_config import new_happywan_image_backend
+
+                happywan_image_backend = new_happywan_image_backend("image_to_video")
+                job["happywan_backend"] = happywan_image_backend
+                charge_meta["happywan_backend"] = happywan_image_backend
 
         if mode_now == "seedance_i2v":
             si = st.get("seedance_i2v") or {}
