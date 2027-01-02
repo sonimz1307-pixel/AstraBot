@@ -74,9 +74,13 @@ async def child(phase):
 
     from contextlib import ExitStack
     real_client = httpx.AsyncClient
+
+    def stub_client(**kwargs):
+        kwargs["transport"] = httpx.MockTransport(provider)
+        return real_client(**kwargs)
     with ExitStack() as mocks:
         for obj, name, replacement in (
-            (httpx,"AsyncClient",lambda **kw: real_client(transport=httpx.MockTransport(provider), **kw)),
+            (httpx,"AsyncClient",stub_client),
             (worker,"load_happywan_task_id",lambda *_: ""),
             (worker,"is_happywan_provider_submission_started",lambda *_: False),
             (worker,"persist_happywan_task_id",lambda *_: True),
@@ -89,71 +93,104 @@ async def child(phase):
         await asyncio.gather(*(worker._happywan_worker_slot(i) for i in (1,2)))
 
 
+
 async def run():
     guard()
     from redis.asyncio import Redis
-    from queue_redis import enqueue_reliable_job, get_reliable_job_state, _reliable_stream_key, _QUEUE_PREFIX
+    from happywan_transport import RedisHappyWanJournal
+    from queue_redis import (
+        enqueue_reliable_job, get_reliable_job_state, _reliable_group_name,
+        _reliable_state_key, _reliable_stream_key, _QUEUE_PREFIX,
+    )
+
     redis = Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
     commit = os.environ["RENDER_GIT_COMMIT"]
-    # One probe per staging release. Its process and stream cannot see other jobs.
-    if not await redis.set(PREFIX + ":started:" + commit, "1", nx=True, ex=86400):
+    lock = PREFIX + ":v2:started:" + commit
+    if not await redis.set(lock, "1", nx=True, ex=86400):
         await redis.aclose()
         return
-    # Resume the two specific fixtures left pending by the initial probe deadline.
-    queue = "stage-happywan-restart-965f9dcb25dc452a850372a0e3351b72"
-    stream = _reliable_stream_key(queue)
-    # Match the parent's actual Redis stream namespace in both child processes.
+
+    queue = "stage-happywan-restart-" + uuid4().hex
+    stream, group = _reliable_stream_key(queue), _reliable_group_name(queue)
     namespace = _QUEUE_PREFIX
     metrics = namespace + ":" + queue
-    seen = await redis.hgetall(metrics)
-    if all(seen.get(c+":delivery") == "1" for c in CHANNELS) and not await redis.xlen(stream):
-        await redis.aclose()
-        return
-    jobs = {}
-    for _, fields in await redis.xrange(stream, count=3):
-        job = json.loads(fields["payload"])
-        channel = {"workspace_video_run":"site","tg_happywan_video_run":"telegram"}[job["kind"]]
-        assert channel not in jobs and job["happywan_backend"] == "toapis"
-        assert job["user_id"] == 4242 and job["prompt"] == "NABEX robot"
-        state = await get_reliable_job_state(queue_name=queue,job_id=job["job_id"])
-        assert state["task_id"] == "tsk_vid_" + job["job_id"]
-        assert seen[channel+":post"] == "1" and seen[channel+":before"]
-        jobs[channel] = job
-    assert set(jobs) == set(CHANNELS)
-    env = {k:os.environ[k] for k in ("PATH","REDIS_URL","SUPABASE_URL","RENDER_SERVICE_ID","REDIS_QUEUE_PREFIX")}
-    env.update(REDIS_QUEUE_PREFIX=namespace, HAPPYWAN_PROBE_JOBS=json.dumps(jobs), HAPPYWAN_PROBE_METRICS=metrics,
-               HAPPYWAN_QUEUE_NAME=queue, HAPPYWAN_STAGING_MODE="true",
-               HAPPYWAN_STAGING_CONFIRMATION="I_CONFIRM_HAPPYWAN_STAGING_ONLY",
-               HAPPYWAN_STAGING_SUPABASE_HOST=DATABASE,HAPPYWAN_STAGING_REDIS_HOST=REDIS,
-               HAPPYWAN_GENERATION_ENABLED="true", HAPPYWAN_STANDARD_BACKEND="kie",
-               HAPPYWAN_CONCURRENCY="2", HAPPYWAN_RELIABLE_STALE_SEC="120",
-               TOAPIS_HAPPYWAN_KEY="fixture", PYTHONUNBUFFERED="1")
-    for phase in ("after",):
+    jobs = {channel: new_job(channel) for channel in CHANNELS}
+    env = {k: os.environ[k] for k in ("PATH", "REDIS_URL", "SUPABASE_URL", "RENDER_SERVICE_ID", "REDIS_QUEUE_PREFIX")}
+    env.update(
+        REDIS_QUEUE_PREFIX=namespace, HAPPYWAN_PROBE_JOBS=json.dumps(jobs),
+        HAPPYWAN_PROBE_METRICS=metrics, HAPPYWAN_QUEUE_NAME=queue,
+        HAPPYWAN_STAGING_MODE="true",
+        HAPPYWAN_STAGING_CONFIRMATION="I_CONFIRM_HAPPYWAN_STAGING_ONLY",
+        HAPPYWAN_STAGING_SUPABASE_HOST=DATABASE, HAPPYWAN_STAGING_REDIS_HOST=REDIS,
+        HAPPYWAN_GENERATION_ENABLED="true", HAPPYWAN_STANDARD_BACKEND="kie",
+        HAPPYWAN_CONCURRENCY="2", HAPPYWAN_RELIABLE_STALE_SEC="120",
+        TOAPIS_HAPPYWAN_KEY="fixture", PYTHONUNBUFFERED="1",
+    )
+    for name in ("REDIS_RELIABLE_STREAM_PREFIX", "REDIS_RELIABLE_GROUP_PREFIX", "REDIS_RELIABLE_STATE_PREFIX"):
+        if name in os.environ:
+            env[name] = os.environ[name]
+
+    async def exercise(phase):
         proc = await asyncio.create_subprocess_exec(sys.executable, "-m", "happywan_restart_stage", phase, env=env)
         try:
-            async with asyncio.timeout(420):
+            async with asyncio.timeout(50):
                 while True:
                     if proc.returncode is not None:
-                        raise RuntimeError("Probe consumer exited early")
-                    states = [await get_reliable_job_state(queue_name=queue,job_id=j["job_id"]) for j in jobs.values()]
-                    seen = await redis.hgetall(metrics)
-                    if all(s.get("task_id") == "tsk_vid_" + j["job_id"] and seen.get(c+":"+phase)
-                           for s,(c,j) in zip(states,jobs.items())):
-                        if phase == "before" or (all(s.get("terminal") == "completed" for s in states)
-                                                 and not await redis.xlen(_reliable_stream_key(queue))):
-                            break
-                    await asyncio.sleep(1)
+                        raise RuntimeError(f"Probe consumer exited in {phase} with status {proc.returncode}")
+                    stats = await redis.hgetall(metrics)
+                    states = {channel: await get_reliable_job_state(queue_name=queue, job_id=job["job_id"])
+                              for channel, job in jobs.items()}
+                    accepted = all(
+                        states[channel].get("task_id") == "tsk_vid_" + job["job_id"]
+                        and stats.get(channel + ":" + phase) for channel, job in jobs.items()
+                    )
+                    if accepted and (
+                        phase == "before" or (
+                            all(state.get("terminal") == "completed" for state in states.values())
+                            and not await redis.xlen(stream)
+                        )
+                    ):
+                        return stats
+                    await asyncio.sleep(0.2)
+        except TimeoutError as exc:
+            raise RuntimeError(f"Probe timed out in {phase}: metrics={stats}, phases="
+                               f"{[state.get('phase') for state in states.values()]}") from exc
         finally:
             if proc.returncode is None:
                 proc.kill()
             await proc.wait()
-    for c in CHANNELS:
-        assert seen[c+":post"] == seen[c+":delivery"] == "1"
-        # Linux PID namespaces may reuse a PID across Render instances.
-        print(f"HAPPYWAN_RESTART_PASS channel={c} job={jobs[c]['job_id']} posts=1 delivery=1 "
-              f"worker={seen[c+':before']}->{seen[c+':after']} terminal=completed pending=0 route=kie",flush=True)
-    await redis.expire(metrics,86400)
-    await redis.aclose()
+
+    try:
+        for job in jobs.values():
+            await enqueue_reliable_job(job, queue_name=queue)
+        before = await exercise("before")
+        if any(before.get(c + ":post") != "1" or before.get(c + ":delivery") for c in CHANNELS):
+            raise AssertionError(f"Expected a single acceptance and no delivery before restart: {before}")
+
+        # Reproduce lease expiry without waiting two minutes. The old process
+        # is already stopped. Only the two entries in this test queue are aged.
+        pending = await redis.xpending_range(stream, group, min="-", max="+", count=3)
+        if len(pending) != len(CHANNELS):
+            raise AssertionError(f"Expected {len(CHANNELS)} pending fixture entries, got {len(pending)}")
+        for entry in pending:
+            await redis.xclaim(stream, group, entry["consumer"], min_idle_time=0,
+                               message_ids=[entry["message_id"]], idle=125000, justid=True)
+
+        seen = await exercise("after")
+        for c in CHANNELS:
+            if seen.get(c + ":post") != "1" or seen.get(c + ":delivery") != "1":
+                raise AssertionError(f"{c}: expected exactly one submission and delivery: {seen}")
+            print(f"HAPPYWAN_RESTART_PASS channel={c} job={jobs[c]['job_id']} posts=1 delivery=1 "
+                  f"worker={seen[c+':before']}->{seen[c+':after']} terminal=completed pending=0 route=kie",
+                  flush=True)
+    finally:
+        journal = RedisHappyWanJournal(redis)
+        await redis.delete(
+            stream, metrics,
+            *(_reliable_state_key(queue, job["job_id"]) for job in jobs.values()),
+            *(journal._key(job["job_id"]) for job in jobs.values()),
+        )
+        await redis.aclose()
 
 
 if __name__ == "__main__":
