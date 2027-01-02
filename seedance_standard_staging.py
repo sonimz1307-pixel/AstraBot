@@ -106,6 +106,8 @@ async def run_worker():
 def create_app():
     magi2_trial_key = os.getenv("TOAPIS_TRIAL_KEY", "")
     configure(STAGING_SERVICE)
+    import midjourney_video_staging as midjourney_staging
+    midjourney_staging.enable_prices()
     origin = "https://nabex-backend-stage.onrender.com"
     os.environ["NABEX_VIDEO_VOICEOVER_PUBLIC_URL"] = origin
     os.environ["NABEX_VIDEO_VOICEOVER_ENABLED"] = "1"
@@ -141,6 +143,7 @@ def create_app():
     from starlette.middleware.base import BaseHTTPMiddleware
 
     app.include_router(create_existing_staging_app().router)
+    app.add_event_handler("startup", midjourney_staging.check_prices)
     from nano_pro_stage import routes
     routes(app)
     from happywan_toapis_stage import routes as happywan_routes
@@ -702,6 +705,9 @@ document.querySelector('#tests').addEventListener('click', async event => {
             header = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
             if compare_digest(sha256(header.encode()).hexdigest(), SECRET_HASH):
                 update = await request.json()
+                midjourney_response = await midjourney_staging.handle(update, os.environ['KLING45_PILOT_TELEGRAM_ID'])
+                if midjourney_response is not None:
+                    return JSONResponse(midjourney_response)
                 message = update.get("message") or {}
                 sender = message.get("from") or {}
                 chat = message.get("chat") or {}
