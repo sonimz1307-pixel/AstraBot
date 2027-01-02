@@ -28,6 +28,7 @@ TOKEN = "123456:local-test-bot-token"
 TELEGRAM_ID = 31001
 ACCOUNT_ID = 42001
 AUTH_PATH = "/api/workspace/auth/telegram/webapp"
+LEGAL_PATH = "/api/workspace/legal/accept-current"
 PROFILE = {"workspace_user_id": ACCOUNT_ID, "linked_telegram_user_id": TELEGRAM_ID, "username": "workshop_test"}
 DRAFT = {"id": "11111111-1111-4111-8111-111111111111", "title": "Черновик того же аккаунта", "type": "photo", "status": "draft"}
 SITE = ROOT / "production/timeweb/site"
@@ -42,6 +43,7 @@ STATIC.update({
 app = FastAPI()
 app.post(AUTH_PATH)(workspace.workspace_auth_telegram_webapp)
 app.post("/api/workspace/logout")(workspace.workspace_logout)
+app.post(LEGAL_PATH)(workspace.workspace_legal_accept_current)
 app.get("/api/workspace/me")(workspace.workspace_me)
 
 
@@ -80,7 +82,7 @@ class LocalWorkshop(BaseHTTPRequestHandler):
             self.reply(404, b"", "text/plain")
 
     def do_POST(self):
-        if self.path not in {AUTH_PATH, "/api/workspace/logout"}:
+        if self.path not in {AUTH_PATH, "/api/workspace/logout", LEGAL_PATH}:
             self.reply(405, b"", "text/plain")
             return
         self.forward("POST", self.path, self.rfile.read(int(self.headers.get("Content-Length", 0))))
@@ -216,6 +218,14 @@ def main():
         print("Telegram profile: the update retry keeps the account ID, performs no inserts, and opens My Trends.", flush=True)
         print("Telegram server: unsigned changes, expired data, repeated fields and foreign origin rejected; other sessions and consent gates preserved.", flush=True)
 
+        def record_consent(*, account_id, terms_accepted, personal_data_accepted, **_):
+            assert account_id == ACCOUNT_ID
+            assert terms_accepted is True and personal_data_accepted is True
+            legal.return_value = {"complete": True}
+            return legal.return_value
+
+        legal.return_value = {"complete": False}
+        accept = mocks.enter_context(patch.object(workspace, "ensure_current_legal_acceptance", side_effect=record_consent))
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -225,6 +235,7 @@ def main():
                                   "cookieName": auth.WORKSPACE_SESSION_COOKIE_NAME}),
                 encoding="utf-8", check=True, timeout=180,
             )
+            assert accept.call_count == 1
             assert resolve.call_count == 10  # Three HTTP logins, account switch and six mobile scenarios.
             assert all(call.args[0]["id"] == TELEGRAM_ID for call in resolve.call_args_list)
             assert all(call.args == (TELEGRAM_ID,) for call in find_user.call_args_list)
