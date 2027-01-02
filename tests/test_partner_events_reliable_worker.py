@@ -51,8 +51,9 @@ class PartnerEventsReliableWorkerTests(unittest.TestCase):
     def test_reliable_consumer_uses_stream_ack_recovery_and_dead_letter(self):
         slot = _function(self.tree, "_partner_events_worker_slot")
         calls = _called_names(slot)
+        self.assertIn("partial(intake.reliable, dequeue_reliable_job)", ast.unparse(slot))
         for required in (
-            "dequeue_reliable_job",
+            "read_job",
             "ack_reliable_job",
             "requeue_reliable_job",
             "enqueue_reliable_job",

@@ -91,7 +91,7 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("if happywan_worker_startup_allowed():", media_worker)
         self.assertIn("from happywan_worker import run_happywan_worker", media_worker)
         self.assertIn(
-            "consumers.append(asyncio.create_task(run_happywan_worker()))",
+            "consumers.append(asyncio.create_task(run_happywan_worker(intake=intake)))",
             media_worker,
         )
         self.assertLess(
