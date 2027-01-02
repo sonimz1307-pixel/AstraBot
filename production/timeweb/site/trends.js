@@ -111,6 +111,9 @@
     return error instanceof TypeError || ['AbortError', 'TimeoutError'].includes(error.name)
       || [502, 503, 504].includes(error.status);
   }
+  function isLegalConsentRequired(error) {
+    return error.status === 428 && error.data?.detail?.code === 'LEGAL_CONSENT_REQUIRED';
+  }
   async function timedApi(path, body, method, timeoutMs, initialRead) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -255,19 +258,26 @@
   }
   async function saveLike(trend, remove) {
     const path = API + '/' + encodeURIComponent(trend.id) + '/like';
-    const result = await api(path, remove ? undefined : {}, remove ? 'DELETE' : 'POST');
+    let result;
+    try {
+      result = await api(path, remove ? undefined : {}, remove ? 'DELETE' : 'POST');
+    } catch (error) {
+      if (!isLegalConsentRequired(error)) throw error;
+      showDialog(legalConsentForm('Чтобы менять лайки, подтвердите условия для текущего аккаунта.'));
+      return false;
+    }
     if (result.liked !== !remove || !Number.isSafeInteger(result.likes_count) || result.likes_count < 0) {
       throw new Error('Сервер не подтвердил изменение лайка. Обновите страницу и проверьте состояние.');
     }
     Object.assign(trend, {liked: result.liked, likes_count: result.likes_count});
     rememberLike(trend);
+    return true;
   }
   async function detailLike(button) {
     await accountReady;
     if (!button.isConnected || !canChangeLike()) return;
     const trend = state.detail;
-    await saveLike(trend, trend.liked);
-    if (button.isConnected) paintLike(button, trend);
+    if (await saveLike(trend, trend.liked) && button.isConnected) paintLike(button, trend);
   }
   async function loadLikes() {
     const items=state.items;
@@ -303,7 +313,7 @@
       if(row.id!==id||!b.isConnected)return;
       rememberLike(row);paintLike(b,row);return;
     }
-    await saveLike(t, pressed==='true');
+    if (!await saveLike(t, pressed==='true') || !b.isConnected) return;
     paintLike(b,t);
     if(state.view==='liked' && b.isConnected && t.liked===false){
       state.items=state.items.filter(item=>item.id!==id);
@@ -919,24 +929,26 @@
       + metric('Накоплено долями', earnings ? `${n(Math.max(0, earnings.pending_tenths) / 10)} ток.` : '—');
     message.hidden = Boolean(earnings);
   }
-  function studioLegalConsent() {
-    state.view = 'studio-legal';
-    app.innerHTML = `<div class="tw-empty">
-      <h1>Примите условия Nabex</h1>
-      <p>Чтобы открыть «Мои тренды», подтвердите условия для текущего аккаунта.</p>
-      <form id="tw-studio-legal-form" class="tw-stack">
+  function legalConsentForm(message) {
+    return `<h2>Примите условия Nabex</h2>
+      <p>${esc(message)}</p>
+      <form class="tw-stack" data-workshop-legal-consent>
         <p><a href="/terms.html" target="_blank" rel="noopener">Условия использования</a> ·
           <a href="/privacy.html" target="_blank" rel="noopener">Политика конфиденциальности</a> ·
           <a href="/consent-personal-data.html" target="_blank" rel="noopener">Текст согласия</a></p>
         <label class="tw-checkbox"><input type="checkbox" name="terms_accepted" required><span>Принимаю условия использования</span></label>
         <label class="tw-checkbox"><input type="checkbox" name="personal_data_accepted" required><span>Даю согласие на обработку персональных данных</span></label>
         <div class="tw-actions"><button type="submit" class="tw-button">Принять и продолжить</button></div>
-      </form>
-    </div>`;
+      </form>`;
   }
-  async function acceptStudioLegalConsent(form) {
+  function studioLegalConsent() {
+    state.view = 'studio-legal';
+    app.innerHTML = `<div class="tw-empty">${legalConsentForm('Чтобы открыть «Мои тренды», подтвердите условия для текущего аккаунта.')}</div>`;
+  }
+  async function acceptWorkshopLegalConsent(form) {
     const button = form.querySelector('button[type="submit"]');
     if (button.disabled || !form.reportValidity()) return;
+    const inDialog = form.closest('dialog') === dialog;
     button.disabled = true;
     try {
       const session = telegramSession;
@@ -945,7 +957,14 @@
         personal_data_accepted: form.elements.personal_data_accepted.checked,
       }, 'POST', 12000);
       if (nativeTelegram && telegramSession === session && result.access_token) setTelegramSession(result.access_token);
-      if (form.isConnected) await route();
+      if (!form.isConnected) return;
+      if (inDialog) {
+        if (!dialog.open) return;
+        dialog.close();
+        toast('Условия приняты. Нажмите на сердечко ещё раз.');
+      } else {
+        await route();
+      }
     } catch (error) {
       if (form.isConnected) toast(error.message, true);
     } finally {
@@ -962,7 +981,7 @@
     try {
       data = await publicRead(`${CREATOR}/trends`, 8000, 3);
     } catch (error) {
-      if (error.status !== 428 || error.data?.detail?.code !== 'LEGAL_CONSENT_REQUIRED') throw error;
+      if (!isLegalConsentRequired(error)) throw error;
       if (state.view === 'studio' && request === studioRequest) studioLegalConsent();
       return;
     }
@@ -1427,9 +1446,9 @@
     if(input.id==='tw-own-status'){const values=state.items.filter(i=>!input.value || creatorStatus(i)===input.value);$('#tw-own-list').innerHTML=values.length ? `<div class="tw-grid">${values.map(i=>card(i,true)).join('')}</div>` : '<div class="tw-empty">Трендов с этим статусом нет.</div>';}
   }catch(error){toast(error.message,true);}});
   document.addEventListener('submit', event => {
-    if (event.target.id !== 'tw-studio-legal-form') return;
+    if (!event.target.hasAttribute('data-workshop-legal-consent')) return;
     event.preventDefault();
-    void acceptStudioLegalConsent(event.target);
+    void acceptWorkshopLegalConsent(event.target);
   });
   document.addEventListener('submit',async event=>{const form=event.target;if(!['tw-search','tw-report-form','tw-payout-form','tw-editor-form'].includes(form.id))return;event.preventDefault();const button=form.querySelector('button[type="submit"],button:not([type])');if(button?.disabled)return;if(button)button.disabled=true;try{
     if(form.id==='tw-search')await navigateCatalog('q',form.elements.q.value.trim());
