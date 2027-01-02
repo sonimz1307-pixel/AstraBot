@@ -76,6 +76,11 @@ def configure(service_id):
 
 async def run_worker():
     configure("srv-d8md6pjtqb8s73bugts0")
+    from staging_worker_intake_check import check as check_intake
+    from worker_intake import WorkerIntake
+
+    await check_intake()
+    sitemedia_intake = WorkerIntake()
     import tempfile
     from pathlib import Path
     from uuid import NAMESPACE_URL, uuid4, uuid5
@@ -198,7 +203,9 @@ async def run_worker():
     if not happywan_stage_allowed(happywan_stage_worker):
         raise RuntimeError("HappyWan first-frame stub requires isolated staging")
     await asyncio.gather(
-        run_happywan_worker(),
+        run_happywan_worker(intake=sitemedia_intake),
+        sitemedia_intake.serve('sitemedia-stage'),
+        sitemedia_intake.watch_pending(),
         consume_voiceover(),
         enqueue_voiceover_fixtures(),
         verify_restart(),

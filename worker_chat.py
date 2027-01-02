@@ -1715,7 +1715,13 @@ async def _partner_events_lease_heartbeat(job: Dict[str, Any]) -> None:
             )
 
 
-async def _partner_events_worker_slot(slot: int) -> None:
+async def _partner_events_worker_slot(slot: int, intake=None) -> None:
+    from functools import partial
+    from worker_intake import WorkerIntake
+
+    controlled = intake is not None
+    intake = intake if controlled else WorkerIntake()
+    read_job = partial(intake.reliable, dequeue_reliable_job) if controlled else dequeue_reliable_job
     """Consume partner events with Redis Streams ACK/recovery semantics.
 
     Producers may continue writing to the legacy partner_events list: the
@@ -1727,12 +1733,12 @@ async def _partner_events_worker_slot(slot: int) -> None:
         f"queue={PARTNER_EVENTS_QUEUE_NAME} dead_letter={PARTNER_EVENTS_DEAD_LETTER_QUEUE_NAME}",
         flush=True,
     )
-    while True:
+    async for _ in intake.cycles("redis:partner"):
         job: Optional[Dict[str, Any]] = None
         heartbeat: Optional[asyncio.Task] = None
         handler_task: Optional[asyncio.Task] = None
         try:
-            job = await dequeue_reliable_job(
+            job = await read_job(
                 queue_name=PARTNER_EVENTS_QUEUE_NAME,
                 consumer_name=consumer,
                 timeout_sec=10,
