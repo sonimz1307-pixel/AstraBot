@@ -18,8 +18,8 @@ def ledger_counts(user_id, intent_id, cost):
     owner_id = billing_db.resolve_billing_user_id(user_id)
     response = (
         billing_db.supabase.table("bot_balance_ledger")
-        .select("id,user_id,reason,delta_tokens,ref_id")
-        .eq("user_id", owner_id).eq("ref_id", ref_id)
+        .select("id,telegram_user_id,reason,delta_tokens,ref_id")
+        .eq("telegram_user_id", owner_id).eq("ref_id", ref_id)
         .in_("reason", [DEBIT_REASON, REFUND_REASON]).execute()
     )
     rows = response.data or []
