@@ -32,13 +32,24 @@ try {
     [401, null, null, true],
     [401, null, null, true, true],
   ]) {
-    const context = await browser.newContext(mobileViews ? mobileContextOptions : {});
+    const context = await browser.newContext(mobileViews || sessionStatus === 200 ? mobileContextOptions : {});
+    if (sessionStatus === 200) {
+      await context.addInitScript(() => {
+        window.webkit = {messageHandlers: {performAction: {postMessage() {}}}};
+        if (!sessionStorage.getItem('nabex:workshopTelegramSession')) {
+          sessionStorage.setItem('nabex:workshopTelegramSession', 'test-telegram-session');
+        }
+      });
+    }
     const page = await context.newPage();
     const mutations = [];
     const likeMethods = [];
     const unexpected = [];
     let sessionReads = 0;
     let liked = false;
+    let consentAccepted = false;
+    let consentRequests = 0;
+    let likesSaved = 0;
     let views = trend.views_count;
     let viewRequests = 0;
     const guestSessions = new Set();
@@ -53,10 +64,22 @@ try {
         return route.abort();
       }
       if (request.method() !== 'GET') {
+        if (sessionStatus === 200 && url.pathname === '/api/workspace/legal/accept-current' && request.method() === 'POST') {
+          assert.equal(await request.headerValue('authorization'), 'Bearer test-telegram-session');
+          assert.deepEqual(request.postDataJSON(), {terms_accepted: true, personal_data_accepted: true});
+          consentRequests++;
+          consentAccepted = true;
+          return route.fulfill({json: {ok: true, access_token: 'test-telegram-renewed'}});
+        }
         if (sessionStatus === 200 && url.pathname === '/api/trends/' + trend.id + '/like'
           && ['POST', 'DELETE'].includes(request.method())) {
           likeMethods.push(request.method());
+          if (!consentAccepted) {
+            return route.fulfill({status: 428, json: {detail: {code: 'LEGAL_CONSENT_REQUIRED'}}});
+          }
+          assert.equal(await request.headerValue('authorization'), 'Bearer test-telegram-renewed');
           liked = request.method() === 'POST';
+          if (liked) likesSaved++;
           return route.fulfill({json: {liked, likes_count: Number(liked)}});
         }
         if (url.pathname === '/api/trends/' + trend.id + '/view' && request.method() === 'POST') {
@@ -232,8 +255,28 @@ try {
       await page.goto(origin + '/trends');
       await catalogHeart.and(page.locator('[aria-pressed="false"]')).waitFor();
       await viewBadge(4).waitFor();
+      const catalogTimeOrigin = await page.evaluate(() => performance.timeOrigin);
+      await catalogHeart.click();
+      const consent = page.getByRole('dialog');
+      await consent.getByRole('heading', {name: 'Примите условия Nabex'}).waitFor();
+      assert.equal(await catalogHeart.getAttribute('aria-pressed'), 'false');
+      assert.equal(likesSaved, 0);
+      const terms = consent.getByRole('checkbox', {name: 'Принимаю условия использования'});
+      const personalData = consent.getByRole('checkbox', {name: 'Даю согласие на обработку персональных данных'});
+      const accept = consent.getByRole('button', {name: 'Принять и продолжить'});
+      assert.equal(await terms.isChecked(), false);
+      assert.equal(await personalData.isChecked(), false);
+      await terms.check();
+      await accept.click();
+      assert.equal(consentRequests, 0);
+      await personalData.check();
+      await accept.click();
+      await consent.waitFor({state: 'hidden'});
+      assert.equal(consentRequests, 1);
+      assert.deepEqual(likeMethods, ['POST']);
       await catalogHeart.click();
       await catalogHeart.and(page.locator('[aria-pressed="true"]')).waitFor();
+      assert.equal(await page.evaluate(() => performance.timeOrigin), catalogTimeOrigin);
       await titleLink.click();
       await detailHeart.and(page.locator('[aria-pressed="true"]')).waitFor();
       await viewBadge(5).waitFor();
@@ -258,11 +301,12 @@ try {
       await emptyList.waitFor();
       await page.reload();
       await emptyList.waitFor();
-      assert.deepEqual(likeMethods, ['POST', 'DELETE']);
+      assert.deepEqual(likeMethods, ['POST', 'POST', 'DELETE']);
+      assert.equal(likesSaved, 1);
       assert.equal(viewRequests, 3);
       assert.deepEqual(mutations, []);
       assert.deepEqual(unexpected, []);
-      console.log('Workshop like sync: catalog, detail, favorites; no POST after removal and reload');
+      console.log('Workshop Telegram likes: 428 opens consent, one saved like on retry with the renewed session, catalog/detail/favorites agree');
       console.log('Workshop views: count increases only on confirmation; duplicate and 503 leave it unchanged');
       await context.close();
       continue;
