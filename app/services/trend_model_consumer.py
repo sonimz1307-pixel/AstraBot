@@ -33,7 +33,7 @@ def trend_capacity(total: int) -> int:
 
 
 async def run_model_group(name: str, model_keys: list[str], semaphore: asyncio.Semaphore,
-                          capacity: int) -> None:
+                          capacity: int, *, pause=None) -> None:
     if (os.getenv('TREND_MODEL_WORKER_ENABLED', '1') or '1').strip().lower() in {'0', 'false', 'off', 'no'}:
         return
     if capacity < 1 or not model_keys or not set(model_keys) <= MODELS:
@@ -77,19 +77,51 @@ async def run_model_group(name: str, model_keys: list[str], semaphore: asyncio.S
                 LOG.warning('Trend readiness deferred group=%s error=%s', name, type(exc).__name__)
             await asyncio.sleep(READY_SECONDS)
 
+    pending_delivery = set()
+
+    async def check_delivery():
+        while True:
+            if pending_delivery:
+                ids = list(pending_delivery)
+                try:
+                    def terminal():
+                        rows = []
+                        for start in range(0, len(ids), 100):
+                            rows.extend(finance._client().table("trend_runs").select("id,status").in_("id", ids[start:start + 100]).execute().data)
+                        return [row["id"] for row in rows if row["status"] in {"completed", "failed", "cancelled", "refunded"}]
+                    for run_id in await asyncio.to_thread(terminal):
+                        pending_delivery.remove(run_id)
+                        pause.finished("sql_delivery")
+                except Exception as exc:
+                    LOG.warning("SQL delivery status unavailable: %s", type(exc).__name__)
+            await asyncio.sleep(POLL_SECONDS)
+
     async def consume(slot: int) -> None:
         owner = f'{worker_id}:{slot}'
         while True:
             await enabled.wait()
+            if pause is not None:
+                await pause.open.wait()
             run = None
             try:
                 async with semaphore:
-                    run = await asyncio.to_thread(finance.claim_model_run, worker_id=owner,
+                    read = asyncio.to_thread
+                    if pause is not None:
+                        from functools import partial
+                        read = partial(pause.receive, "sql", read, wait=False)
+                    run = await read(finance.claim_model_run, worker_id=owner,
                                                   model_keys=model_keys, lease_seconds=LEASE_SECONDS)
                     if run:
                         # Prepare fresh URLs after claiming, never while queuing.
                         print(f'[trends/model] claimed group={name} run={run["id"]}', flush=True)
-                        await _with_lease(run, owner, defer_settlement=True)
+                        try:
+                            await _with_lease(run, owner, defer_settlement=True)
+                        finally:
+                            if pause is not None:
+                                if run["id"] not in pending_delivery:
+                                    pending_delivery.add(run["id"])
+                                    pause.active["sql_delivery"] += 1
+                                pause.finished("sql")
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -100,6 +132,8 @@ async def run_model_group(name: str, model_keys: list[str], semaphore: asyncio.S
             await asyncio.sleep(POLL_SECONDS if not run else 0.1)
 
     tasks = [asyncio.create_task(advertise())]
+    if pause is not None:
+        tasks.append(asyncio.create_task(check_delivery()))
     tasks.extend(asyncio.create_task(consume(slot)) for slot in range(1, slots + 1))
     try:
         await asyncio.gather(*tasks)

@@ -131,7 +131,7 @@ async def _handle(job: Dict[str, Any]) -> None:
         print(f"[workspace_media] skipped unsupported kind={kind} job={job.get('job_id')}", flush=True)
 
 
-async def _consume_queue(queue_name: str, label: str, *, promote_delayed: bool = False) -> None:
+async def _consume_queue(queue_name: str, label: str, *, promote_delayed: bool = False, intake=None) -> None:
     """Consume one Redis queue inside this worker process.
 
     Veo Relax intentionally uses its own queue, but this consumer runs inside the
@@ -157,6 +157,13 @@ async def _consume_queue(queue_name: str, label: str, *, promote_delayed: bool =
     limit = max(1, int(os.getenv("WORKSPACE_MEDIA_MAX_INFLIGHT_PER_QUEUE", str(default_limit))))
     tasks: set[asyncio.Task] = set()
 
+    async def handle_claimed(job):
+        try:
+            await _handle(job)
+        finally:
+            if intake:
+                intake.finished(label)
+
     def reap(done: set[asyncio.Task]) -> None:
         for task in done:
             tasks.discard(task)
@@ -173,9 +180,10 @@ async def _consume_queue(queue_name: str, label: str, *, promote_delayed: bool =
                 continue
             if promote_delayed:
                 await promote_due_delayed_jobs(queue_name=queue_name, limit=DELAYED_PROMOTE_BATCH_SIZE)
-            job: Optional[Dict[str, Any]] = await dequeue_job(timeout_sec=5 if promote_delayed else 10, queue_name=queue_name)
+            args = dict(timeout_sec=5 if promote_delayed else 10, queue_name=queue_name)
+            job = await intake.receive(label, dequeue_job, **args) if intake else await dequeue_job(**args)
             if job:
-                tasks.add(asyncio.create_task(_handle(job)))
+                tasks.add(asyncio.create_task(handle_claimed(job)))
     finally:
         # Legacy BLPOP jobs have no ACK; do not blindly requeue on cancellation.
         for task in tasks:
@@ -427,15 +435,21 @@ async def _wan3_refund_reconciler_loop() -> None:
         await asyncio.sleep(WAN3_REFUND_RECONCILE_SEC)
 
 
-async def _wan3_worker_slot(slot: int) -> None:
+async def _wan3_worker_slot(slot: int, intake=None) -> None:
+    from functools import partial
+    from worker_intake import WorkerIntake
+
+    controlled = intake is not None
+    intake = intake if controlled else WorkerIntake()
+    read_job = partial(intake.reliable, dequeue_reliable_job) if controlled else dequeue_reliable_job
     consumer = f"workspace_media:wan3:{os.getpid()}:{slot}"
     print(f"[workspace_media] wan3 reliable slot={slot} queue={WAN3_QUEUE_NAME}", flush=True)
-    while True:
+    async for _ in intake.cycles("redis:wan3"):
         job: Optional[Dict[str, Any]] = None
         heartbeat: Optional[asyncio.Task] = None
         handler_task: Optional[asyncio.Task] = None
         try:
-            job = await dequeue_reliable_job(
+            job = await read_job(
                 queue_name=WAN3_QUEUE_NAME,
                 consumer_name=consumer,
                 timeout_sec=10,
@@ -579,17 +593,23 @@ async def _kling45_lease_heartbeat(job: Dict[str, Any]) -> None:
             raise _Kling45LeaseLost(f"Kling 4.5 reliable lease lost for job={job.get('job_id')}")
 
 
-async def _kling45_worker_slot(slot: int) -> None:
+async def _kling45_worker_slot(slot: int, intake=None) -> None:
+    from functools import partial
+    from worker_intake import WorkerIntake
+
+    controlled = intake is not None
+    intake = intake if controlled else WorkerIntake()
+    read_job = partial(intake.reliable, dequeue_reliable_job) if controlled else dequeue_reliable_job
     from kling45_billing import load_kling45_task_id, persist_kling45_task_id, verify_kling45_source_charge
     from app.services.workspace_worker_jobs import process_tg_kling45_video_job
     consumer = f"workspace_media:kling45:{os.getpid()}:{slot}"
     print(f"[workspace_media] kling45 reliable slot={slot} queue={KLING45_QUEUE_NAME}", flush=True)
-    while True:
+    async for _ in intake.cycles("redis:kling45"):
         job: Optional[Dict[str, Any]] = None
         heartbeat: Optional[asyncio.Task] = None
         handler_task: Optional[asyncio.Task] = None
         try:
-            job = await dequeue_reliable_job(queue_name=KLING45_QUEUE_NAME, consumer_name=consumer, timeout_sec=10, stale_after_sec=KLING45_RELIABLE_STALE_SEC)
+            job = await read_job(queue_name=KLING45_QUEUE_NAME, consumer_name=consumer, timeout_sec=10, stale_after_sec=KLING45_RELIABLE_STALE_SEC)
             if not job:
                 continue
             if _job_kind(job) not in {"tg_kling45_video_run", "workspace_kling45_video_run"}:
@@ -711,6 +731,9 @@ def _assert_kling45_queue_isolated() -> None:
 
 
 async def main() -> None:
+    from worker_intake import WorkerIntake
+
+    intake = WorkerIntake()
     assert_wan3_queue_isolated(WAN3_QUEUE_NAME)
     if KLING45_WORKER_ENABLED:
         _assert_kling45_queue_isolated()
@@ -727,10 +750,10 @@ async def main() -> None:
     )
     media_promotes_delayed = WORKSPACE_VEO_RELAX_QUEUE_NAME == WORKSPACE_MEDIA_QUEUE_NAME
     consumers = [
-        asyncio.create_task(_consume_queue(WORKSPACE_MEDIA_QUEUE_NAME, "media", promote_delayed=media_promotes_delayed)),
+        asyncio.create_task(_consume_queue(WORKSPACE_MEDIA_QUEUE_NAME, "media", promote_delayed=media_promotes_delayed, intake=intake)),
     ]
     if WORKSPACE_VEO_RELAX_QUEUE_NAME != WORKSPACE_MEDIA_QUEUE_NAME:
-        consumers.append(asyncio.create_task(_consume_queue(WORKSPACE_VEO_RELAX_QUEUE_NAME, "veo_relax", promote_delayed=True)))
+        consumers.append(asyncio.create_task(_consume_queue(WORKSPACE_VEO_RELAX_QUEUE_NAME, "veo_relax", promote_delayed=True, intake=intake)))
     else:
         print(
             "[workspace_media] WARNING: WORKSPACE_VEO_RELAX_QUEUE_NAME equals WORKSPACE_MEDIA_QUEUE_NAME; "
@@ -738,7 +761,7 @@ async def main() -> None:
             flush=True,
         )
     if WORKSPACE_GROK15_QUEUE_NAME not in {WORKSPACE_MEDIA_QUEUE_NAME, WORKSPACE_VEO_RELAX_QUEUE_NAME}:
-        consumers.append(asyncio.create_task(_consume_queue(WORKSPACE_GROK15_QUEUE_NAME, "grok15")))
+        consumers.append(asyncio.create_task(_consume_queue(WORKSPACE_GROK15_QUEUE_NAME, "grok15", intake=intake)))
     else:
         print(
             "[workspace_media] WARNING: WORKSPACE_GROK15_QUEUE_NAME overlaps another queue; "
@@ -746,7 +769,7 @@ async def main() -> None:
             flush=True,
         )
     if TG_TTS_QUEUE_NAME not in {WORKSPACE_MEDIA_QUEUE_NAME, WORKSPACE_VEO_RELAX_QUEUE_NAME, WORKSPACE_GROK15_QUEUE_NAME}:
-        consumers.append(asyncio.create_task(_consume_queue(TG_TTS_QUEUE_NAME, "tg_tts")))
+        consumers.append(asyncio.create_task(_consume_queue(TG_TTS_QUEUE_NAME, "tg_tts", intake=intake)))
     else:
         print(
             "[workspace_media] WARNING: TG_TTS_QUEUE_NAME overlaps another queue; "
@@ -763,7 +786,7 @@ async def main() -> None:
             f"key_configured={bool(os.getenv('TOAPIS_HAPPYWAN_KEY', '').strip())}; legacy_backend=kie",
             flush=True,
         )
-        consumers.append(asyncio.create_task(run_happywan_worker()))
+        consumers.append(asyncio.create_task(run_happywan_worker(intake=intake)))
     else:
         print(
             "[workspace_media] HappyWan worker disabled; requires explicit staging or Production mode, confirmation, and exact Supabase/Redis host allowlists.",
@@ -771,15 +794,15 @@ async def main() -> None:
         )
     # Seedance 2.5 uses its own reliable Redis Stream and bounded consumer slots.
     from seedance25_reliable_worker import run_seedance25_worker
-    consumers.append(asyncio.create_task(run_seedance25_worker()))
+    consumers.append(asyncio.create_task(run_seedance25_worker(intake=intake)))
     # Wan 3.0 has a separate reliable queue and semaphore, but stays inside
     # this existing worker process. It never consumes regular video/Seedance slots.
     for slot in range(1, WAN3_CONCURRENCY + 1):
-        consumers.append(asyncio.create_task(_wan3_worker_slot(slot)))
+        consumers.append(asyncio.create_task(_wan3_worker_slot(slot, intake)))
     # Kling 4.5 uses a dedicated reliable Redis Stream in this existing worker process.
     if KLING45_WORKER_ENABLED:
         for slot in range(1, KLING45_CONCURRENCY + 1):
-            consumers.append(asyncio.create_task(_kling45_worker_slot(slot)))
+            consumers.append(asyncio.create_task(_kling45_worker_slot(slot, intake)))
     else:
         print("[workspace_media] Kling 4.5 worker disabled; set KLING45_WORKER_ENABLED=1 only after staging validation.", flush=True)
     # Reconcile the only cross-system uncertainty: charge committed in Supabase
@@ -787,11 +810,11 @@ async def main() -> None:
     # created; this lightweight loop runs inside the existing media process.
     consumers.append(asyncio.create_task(_wan3_refund_reconciler_loop()))
     from app.services.trend_model_consumer import run_model_group
-    consumers.append(asyncio.create_task(run_model_group('wan3', ['wan3'], wan3_sem, WAN3_CONCURRENCY)))
+    consumers.append(asyncio.create_task(run_model_group('wan3', ['wan3'], wan3_sem, WAN3_CONCURRENCY, pause=intake)))
     # Same existing Render worker; separate durable DB queue and global KIE cap.
     from app.services.kling4_service import run_worker as run_kling4_worker
-    consumers.append(asyncio.create_task(run_kling4_worker()))
-    await asyncio.gather(*consumers)
+    consumers.append(asyncio.create_task(run_kling4_worker(intake=intake)))
+    await asyncio.gather(*consumers, intake.serve('sitemedia'), intake.watch_pending())
 
 
 if __name__ == "__main__":
