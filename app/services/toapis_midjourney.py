@@ -70,8 +70,8 @@ async def _request(method, path, payload=None):
     return result
 
 
-async def _submit(action, payload):
-    response = await _request("POST", f"generations/{action}", {"model": "midjourney", **payload})
+async def _submit(action, payload, *, request=None):
+    response = await (request or _request)("POST", f"generations/{action}", {"model": "midjourney", **payload})
     task_id = response.get("id")
     expected_prefix = "tsk_vid_" if action == "video" else "tsk_img_"
     if not owns_task(task_id) or not task_id.startswith(expected_prefix):
@@ -105,7 +105,7 @@ async def follow_up(task_id, action, *, speed="fast", index=None, prompt=None):
     return await _submit(action, payload)
 
 
-async def animate(image_url, prompt, *, quality, end_url=None):
+async def animate(image_url, prompt, *, quality, end_url=None, request=None):
     if quality not in VIDEO_QUALITIES or not valid_media_url(image_url) or (end_url and not valid_media_url(end_url)):
         raise ToAPIsMidjourneyError("Expected a hosted image and Midjourney 480p or 720p")
     if not prompt or len(prompt) > 1024:
@@ -113,13 +113,13 @@ async def animate(image_url, prompt, *, quality, end_url=None):
     payload = {"prompt": prompt, "image_urls": [image_url], "video_type": VIDEO_QUALITIES[quality], "batch_size": 1}
     if end_url:
         payload["image_urls"].append(end_url)
-    return await _submit("video", payload)
+    return await _submit("video", payload, request=request)
 
 
-async def get_task(task_id):
+async def get_task(task_id, *, request=None):
     if not owns_task(task_id):
         raise ToAPIsMidjourneyError("Invalid ToAPIs Midjourney task ID")
-    result = await _request("GET", task_id)
+    result = await (request or _request)("GET", task_id)
     status = str(result.get("status") or "").lower()
     if status in {"queued", "in_progress", "pending", "processing"}:
         return {"job_id": task_id, "status": status}
