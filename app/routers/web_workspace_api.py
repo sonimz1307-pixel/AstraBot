@@ -7804,6 +7804,9 @@ async def workspace_video_run(
         charge_meta["generation_id"] = generation_id
     generation_inserted = False
     wan3_job_id = (requested_wan3_job_id or uuid4().hex) if provider == "wan3" else ""
+    from happywan_config import new_happywan_image_backend
+
+    happywan_image_backend = new_happywan_image_backend(mode) if provider == "happywan" else "kie"
     happywan_job_id = (requested_happywan_job_id or uuid4().hex) if provider == "happywan" else ""
     seedance25_job_id = (requested_seedance25_job_id or uuid4().hex) if provider == "seedance25" else ""
     wan3_enqueue_started = False
@@ -7926,6 +7929,14 @@ async def workspace_video_run(
                 for idx, raw in enumerate(reference_images) if raw
             ]
             wan3_reference_file_url = upload_wan3_file_reference_bytes(uid, wan3_reference_file_raw, filename=getattr(wan3_reference_file, "filename", None) or "") if wan3_reference_file_raw else ""
+        elif happywan_image_backend == "toapis":
+            from happywan_kie import upload_happywan_toapis_frame
+
+            start_frame_url = await asyncio.to_thread(upload_happywan_toapis_frame, uid, start_frame)
+            last_frame_url = await asyncio.to_thread(upload_happywan_toapis_frame, uid, last_frame) if last_frame else None
+            end_frame_url = None
+            reference_image_urls = []
+            wan3_reference_file_url = ""
         else:
             start_frame_url = _upload_workspace_input_image(uid, start_frame, filename=getattr(start_file, "filename", None), slot="video_start_frame") if start_frame else None
             end_frame_url = _upload_workspace_input_image(uid, end_frame, filename=getattr(end_file, "filename", None), slot="video_end_frame") if end_frame else None
@@ -8091,6 +8102,9 @@ async def workspace_video_run(
             if mode == "text_to_video":
                 job["happywan_backend"] = _HAPPYWAN_WORKSPACE_STANDARD_BACKEND
                 charge_meta["happywan_backend"] = _HAPPYWAN_WORKSPACE_STANDARD_BACKEND
+            elif mode == "image_to_video":
+                job["happywan_backend"] = happywan_image_backend
+                charge_meta["happywan_backend"] = happywan_image_backend
             target_queue = HAPPYWAN_QUEUE_NAME
         else:
             target_queue = WORKSPACE_MEDIA_QUEUE_NAME

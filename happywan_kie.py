@@ -344,6 +344,41 @@ def upload_happywan_reference_bytes(user_id: int, kind: str, idx: int, raw: byte
     return upload_bytes_to_supabase(path, bytes(raw), content_type)
 
 
+def upload_happywan_toapis_frame(user_id: int, raw: bytes) -> str:
+    from hashlib import sha256
+    from io import BytesIO
+    from urllib.parse import urljoin
+
+    from PIL import Image, ImageOps
+    from billing_db import supabase
+
+    validate_happywan_image_bytes(raw)
+    try:
+        with Image.open(BytesIO(raw)) as image:
+            if not all(240 <= side <= 8000 for side in image.size):
+                raise HappyWanKieError("HappyWan frame must be 240–8000 pixels per side")
+            if image.format == "PNG":
+                image.verify()
+            else:
+                buffer = BytesIO()
+                ImageOps.exif_transpose(image).convert("RGB").save(buffer, format="PNG")
+                raw = buffer.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise HappyWanKieError("Invalid HappyWan frame") from exc
+    if len(raw) > 30 * 1024 * 1024:
+        raise HappyWanKieError("HappyWan PNG frame exceeds 30 MB")
+
+    bucket_name = os.getenv("WORKSPACE_VIDEOS_BUCKET", "").strip() or "workspace-videos"
+    bucket = supabase.storage.from_(bucket_name)
+    path = f"happywan_inputs/{int(user_id)}/{sha256(raw).hexdigest()}.png"
+    bucket.upload(path, raw, file_options={"content-type": "image/png", "upsert": "true"})
+    signed = bucket.create_signed_url(path, 24 * 60 * 60)
+    url = signed.get("signedURL") or signed.get("signedUrl")
+    if not url:
+        raise HappyWanKieError("Could not sign the HappyWan PNG frame")
+    return urljoin(os.getenv("SUPABASE_URL", "").rstrip("/") + "/", url)
+
+
 async def _notify_task_id(callback: Optional[Callable[[str], Any]], task_id: str) -> None:
     if not callback:
         return
